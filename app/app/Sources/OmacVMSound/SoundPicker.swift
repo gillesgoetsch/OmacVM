@@ -349,10 +349,21 @@ enum AX {
         return names as? [String] ?? []
     }
 
+    /// At most this many elements per read: Control Center's Sound list has
+    /// a few hundred; more is not the list this code knows (and the answer
+    /// to the VM stays small).
+    static let maxElements = 2000
+
     static func walk(_ e: AXUIElement, _ depth: Int, _ visit: (AXUIElement, Int) -> Void) {
-        guard depth < 24 else { return }
+        var seen = 0
+        walk(e, depth, &seen, visit)
+    }
+
+    private static func walk(_ e: AXUIElement, _ depth: Int, _ seen: inout Int, _ visit: (AXUIElement, Int) -> Void) {
+        guard depth < 24, seen < maxElements else { return }
+        seen += 1
         visit(e, depth)
-        for c in children(e) { walk(c, depth + 1, visit) }
+        for c in children(e) { walk(c, depth + 1, &seen, visit) }
     }
 
     static func find(_ root: AXUIElement, identifier: String, depth: Int = 0) -> AXUIElement? {

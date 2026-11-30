@@ -7,7 +7,8 @@ import CoreAudio
 /// most USB interfaces do, a display's speakers and AirPlay do not, and
 /// macOS shows no slider then.
 public enum SoundOutput {
-    private static var balanceAddress = AudioObjectPropertyAddress(
+    /// A copy per call (`var a = balanceAddress`): requests come on their own threads.
+    private static let balanceAddress = AudioObjectPropertyAddress(
         mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
         mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
 
@@ -36,10 +37,11 @@ public enum SoundOutput {
     public static var balance: (value: Double, settable: Bool)? { device().flatMap { balance(of: $0) } }
 
     private static func balance(of device: AudioObjectID) -> (value: Double, settable: Bool)? {
-        guard AudioObjectHasProperty(device, &balanceAddress) else { return nil }
+        var a = balanceAddress
+        guard AudioObjectHasProperty(device, &a) else { return nil }
         var v = Float32(0), size = UInt32(MemoryLayout<Float32>.size), settable: DarwinBoolean = false
-        guard AudioObjectGetPropertyData(device, &balanceAddress, 0, nil, &size, &v) == noErr else { return nil }
-        AudioObjectIsPropertySettable(device, &balanceAddress, &settable)
+        guard AudioObjectGetPropertyData(device, &a, 0, nil, &size, &v) == noErr else { return nil }
+        AudioObjectIsPropertySettable(device, &a, &settable)
         return (Double(v), settable.boolValue)
     }
 
@@ -48,7 +50,7 @@ public enum SoundOutput {
     /// panel's drag and this write, and the value is for the one it showed.
     public static func setBalance(_ value: Double, output: String) -> Bool {
         guard let device = device(), uid(of: device) == output, balance(of: device)?.settable == true else { return false }
-        var v = Float32(max(0, min(1, value)))
-        return AudioObjectSetPropertyData(device, &balanceAddress, 0, nil, UInt32(MemoryLayout<Float32>.size), &v) == noErr
+        var a = balanceAddress, v = Float32(max(0, min(1, value)))
+        return AudioObjectSetPropertyData(device, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &v) == noErr
     }
 }
