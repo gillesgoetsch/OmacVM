@@ -580,7 +580,7 @@ enum RenderVMWindow {
     /// VM's resources and graphics file are put back after.
     /// Battery saver (BatterySaverGroup): closed with nothing on, and open on
     /// a Mac like an M1 Max (a display that can show HDR, no AV1 decoder):
-    /// three on (the line says "3 of 7 on."), HDR off so HDR only in full
+    /// three on (the line says "3 of 8 on."), HDR off so HDR only in full
     /// screen is greyed with its reason. The group's top row and switch must
     /// be there and inside the window; then the top row's (i).
     private static func batterySaverPictures(_ state: AppState, _ folder: URL, _ usual: Preview) {
@@ -611,7 +611,7 @@ enum RenderVMWindow {
     }
 
     /// VoiceOver: in the open group, the top switch ("Battery saver", its
-    /// hint "3 of 7 on"), its (i), the disclosure ("Battery saver
+    /// hint "3 of 8 on"), its (i), the disclosure ("Battery saver
     /// switches") and every shown switch below with its own label and (i).
     /// Read from the window's accessibility tree, as VoiceOver reads it.
     private static func batterySaverAccessibility(_ state: AppState, _ folder: URL, _ usual: Preview) {
@@ -669,7 +669,7 @@ enum RenderVMWindow {
             seen.contains { $0.label == label && roles.contains($0.role) && (hint == nil || $0.hint == hint) }
         }
         var missing: [String] = []
-        if !has(BatterySaver.title, ["AXCheckBox"], hint: "3 of 7 on") { missing.append("switch \"Battery saver\" with the hint \"3 of 7 on\"") }
+        if !has(BatterySaver.title, ["AXCheckBox"], hint: "3 of 8 on") { missing.append("switch \"Battery saver\" with the hint \"3 of 8 on\"") }
         if !has("About \(BatterySaver.title)", ["AXButton"]) { missing.append("(i) \"About Battery saver\"") }
         if !has("Battery saver switches", ["AXDisclosureTriangle", "AXButton", "AXGroup", "AXOutline", "AXRow"]) { missing.append("disclosure \"Battery saver switches\"") }
         for c in BatterySaver.Child.allCases {

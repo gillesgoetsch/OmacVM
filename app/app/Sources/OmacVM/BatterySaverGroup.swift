@@ -2,7 +2,7 @@ import Foundation
 import OmacVMFeatures
 import SwiftUI
 
-/// Battery saver (OmacVMFeatures/BatterySaver.swift has the rules): the seven
+/// Battery saver (OmacVMFeatures/BatterySaver.swift has the rules): the eight
 /// battery-saving switches as they stand for this VM on this Mac, and the top
 /// switch's writes. It keeps nothing of its own: it reads each switch where
 /// its own row reads it (the app's keys, the VM's record and pending file) and
@@ -29,6 +29,7 @@ enum BatterySaverModel {
                   enabled: vp9.enabled, on: vp9.on),
             .init(.pointerPlane, enabled: !Settings.macPointer, on: Settings.pointerPlane),
             .init(.presentTiles, enabled: !safe, on: Settings.presentTiles),
+            .init(.presentDirect, enabled: !safe, on: Settings.presentDirect),
         ]
     }
 
@@ -41,6 +42,7 @@ enum BatterySaverModel {
             case .hdrFullScreenOnly: Settings.hdrFullScreenOnly = on
             case .pointerPlane: Settings.pointerPlane = on
             case .presentTiles: Settings.presentTiles = on
+            case .presentDirect: Settings.presentDirect = on
             case .fewerAnimations, .youtubeVP9: break
             }
         }
@@ -64,7 +66,7 @@ enum BatterySaverModel {
 }
 
 /// The Battery saver card (after Display): the top switch with its own (i)
-/// and a disclosure chevron, and the seven rows under it when open, each the
+/// and a disclosure chevron, and the eight rows under it when open, each the
 /// same row as before (its title, line, (i) and switch), indented, without
 /// its own "experimental" (the top row has it once; each (i) still says it).
 /// The open/closed state is window chrome, kept app-wide in one key, not a
@@ -102,6 +104,7 @@ struct BatterySaverGroup: View {
                     if shown.contains(.youtubeVP9) { YouTubeVP9Row(state: state, badge: nil, groupBusy: busy) }
                     PointerPlaneRow(tick: state.tick, badge: nil)
                     PresentTilesRow(tick: state.tick, badge: nil)
+                    PresentDirectRow(tick: state.tick, badge: nil)
                 }
                 .padding(.leading, Self.indent)
             }

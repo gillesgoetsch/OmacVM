@@ -2,7 +2,7 @@ import Foundation
 
 /// Battery saver (the VM window's group of the experimental switches that
 /// save battery; docs/design/battery-saver.md): one switch at the top for the
-/// seven below it, each of which still switches alone. The group keeps no
+/// eight below it, each of which still switches alone. The group keeps no
 /// setting of its own: its position is what the switches below say, and
 /// flipping it writes each of them through that switch's own path (the
 /// app's keys, or the VM's record for Prefer VP9 on YouTube and Fewer
@@ -12,7 +12,7 @@ public enum BatterySaver {
     /// The switches in the group, in the window's order: the ones that work
     /// at once first, the ones that count from the next start of the VM last.
     public enum Child: String, CaseIterable, Sendable {
-        case vcpuClockSaver, pauseWhileHidden, fewerAnimations, hdrFullScreenOnly, youtubeVP9, pointerPlane, presentTiles
+        case vcpuClockSaver, pauseWhileHidden, fewerAnimations, hdrFullScreenOnly, youtubeVP9, pointerPlane, presentTiles, presentDirect
 
         public var title: String {
             switch self {
@@ -23,6 +23,7 @@ public enum BatterySaver {
             case .youtubeVP9: return "Prefer VP9 on YouTube"
             case .pointerPlane: return "Pointer on its own layer"
             case .presentTiles: return "Draw only what changed"
+            case .presentDirect: return "Show frames directly"
             }
         }
 
@@ -79,5 +80,5 @@ public enum BatterySaver {
     }
 
     /// The top switch's (i).
-    public static let info = "Experimental. One place for the switches that save battery. The switch at the top turns them all on or off together; each one below can also be switched alone, and its (i) says what it does, what it saved in measurements and what it trades. Switches this Mac cannot use are not shown. A switch that needs something first (HDR and 10-bit colour on) stays off and says what it needs, and the top switch never turns those needs on for it. VM CPU clock saver, Pause drawing while hidden, Fewer animations and HDR only in full screen work at once in a running VM; Prefer VP9 on YouTube counts when Chrome or Chromium next starts; Pointer on its own layer and Draw only what changed count from the next start of the VM. GPU safe mode turns some of them off; their lines say so."
+    public static let info = "Experimental. One place for the switches that save battery. The switch at the top turns them all on or off together; each one below can also be switched alone, and its (i) says what it does, what it saved in measurements and what it trades. Switches this Mac cannot use are not shown. A switch that needs something first (HDR and 10-bit colour on) stays off and says what it needs, and the top switch never turns those needs on for it. VM CPU clock saver, Pause drawing while hidden, Fewer animations and HDR only in full screen work at once in a running VM; Prefer VP9 on YouTube counts when Chrome or Chromium next starts; Pointer on its own layer, Draw only what changed and Show frames directly count from the next start of the VM. GPU safe mode turns some of them off; their lines say so."
 }

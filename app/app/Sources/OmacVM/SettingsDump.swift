@@ -31,6 +31,7 @@ enum SettingsDump {
             "vcpuClockSaver": Settings.vcpuClockSaver,
             "pointerPlane": Settings.pointerPlane,
             "presentTiles": Settings.presentTiles,
+            "presentDirect": Settings.presentDirect,
             "partialPresent": Settings.partialPresent,
             "ghosttyGPU": Settings.ghosttyGPU,
             "mediaControls": Settings.mediaControls,
