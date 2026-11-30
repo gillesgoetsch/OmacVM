@@ -432,6 +432,11 @@ expect(FewerAnimations.info.hasPrefix("Experimental.") && FewerAnimations.info.c
        FewerAnimations.info.contains("stays Omarchy's") && !FewerAnimations.info.contains("Needs Omarchy 4.5"),
        "fewer-animations (i): experimental, the Air's border figure, only the border, Omarchy's toggle stays Omarchy's")
 
+expect(PresentDirectInfo.text.hasPrefix("Experimental.") && PresentDirectInfo.text.contains("No saving measured yet") &&
+       PresentDirectInfo.text.contains("Off: every frame is copied as before.") && PresentDirectInfo.text.contains("GPU safe mode turns it off") &&
+       !PresentDirectInfo.text.contains("NO_SAVING"),
+       "show frames directly (i): experimental, says plainly that no saving was measured here, what off does")
+
 // Battery saver: the top switch of the battery-saving switches.
 typealias BS = BatterySaver
 let allOff: [BS.Item] = BS.Child.allCases.map { BS.Item($0, on: false) }
