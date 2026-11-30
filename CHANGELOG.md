@@ -3,6 +3,19 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **Show frames directly (experimental)** (#864, by @rubas): a new switch in Battery saver, off by
+  default. With it on, the VM's own picture of its screen goes on the window as it is, without a
+  copy on the Mac's GPU first. No saving measured yet. The trade: the VM's own frames come late a
+  little more often. Not yet tested with HDR on an XDR display or on M1 and M2 Macs. Off: every frame is copied
+  as before. Counts from the next start of the VM.
+- **The end of a scroll always shows** (#866, by @rubas): when the window skipped a frame to keep
+  up, the last frame of a scroll or the last lines a terminal printed could stay hidden until the
+  VM drew again. Needs the app update.
+- **Omanotch: a quick drag reorders** (#867, by @rubas): a quick drag of an icon along the strip
+  beside the notch no longer turns into a click where it ends.
+
 ## 3.6.0
 
 The Mac's own pointer on Omarchy, Mac key layouts for new VMs, dragging icons in the notch strip,
