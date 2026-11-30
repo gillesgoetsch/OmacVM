@@ -771,6 +771,30 @@ enum Settings {
         }
         return (true, "the VM's driver says what changed, QEMU shows it in tiles")
     }
+    /// Show frames directly (experimental, off by default; #864): virglrenderer
+    /// makes the VM's screen buffers IOSurfaces and QEMU puts the one the VM
+    /// shows on the window as it is, without drawing it into a picture of its
+    /// own (OMACVM_GL_PRESENT_DIRECT=1, virgl-scanout-iosurface.patch and
+    /// omacvm-cocoa-present-direct.patch). Off: no IOSurface buffers, every
+    /// frame drawn as before. Not in GPU safe mode. The VM window's switch
+    /// (PresentDirectRow) or defaults write org.omacvm.app presentDirect
+    /// -bool true. Read at each start (presentDirectStart).
+    static var presentDirect: Bool {
+        get { UserDefaults.standard.bool(forKey: "presentDirect") }
+        set { UserDefaults.standard.set(newValue, forKey: "presentDirect") }
+    }
+    /// Show frames directly for one start of the VM: the switch on and QEMU's
+    /// IOSurface present (GPU safe mode's CAOpenGLLayer, or
+    /// OMACVM_GL_PRESENT=layer, draws every frame). Runner takes QEMU's
+    /// environment and the qemu.log line from this one answer.
+    static func presentDirectStart() -> (on: Bool, why: String) {
+        if !presentDirect { return (false, "switch off") }
+        if gpuSafeMode { return (false, "GPU safe mode") }
+        if ProcessInfo.processInfo.environment["OMACVM_GL_PRESENT"] == "layer" {
+            return (false, "OMACVM_GL_PRESENT=layer: frames in a CAOpenGLLayer")
+        }
+        return (true, "the VM's screen buffers go on the window as they are")
+    }
     /// Partial present (ADR 0051; on by default from 3.5.0): QEMU draws only
     /// the part of each frame the VM changed into the window's picture
     /// (OMACVM_GL_PRESENT_DAMAGE=1), the rest of that picture is already the

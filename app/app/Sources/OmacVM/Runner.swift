@@ -492,6 +492,8 @@ final class Runner {
         extraBright = Settings.extraBrightnessStart()
         // Draw only what changed: one answer for the guest, QEMU and qemu.log.
         tiles = Settings.presentTilesStart()
+        // Show frames directly: one answer for QEMU and qemu.log.
+        direct = Settings.presentDirectStart()
         // Partial present: one answer for QEMU and qemu.log (not for HDR starts yet).
         partial = Settings.partialPresentStart(hdr: hdr.on)
         // Drag and drop: this app's side listens before QEMU starts (QEMU
@@ -670,6 +672,10 @@ final class Runner {
         if tiles.on {
             env["OMACVM_GL_PRESENT_TILES"] = env["OMACVM_GL_PRESENT_TILES"] == "check" ? "check" : "1"
         }
+        // Show frames directly (Settings.presentDirectStart, experimental; #864):
+        // virglrenderer makes the VM's screen buffers IOSurfaces and QEMU shows
+        // them as they are. Off (an inherited value too): every frame drawn as before.
+        env["OMACVM_GL_PRESENT_DIRECT"] = direct.on ? "1" : nil
         // Partial present (Settings.partialPresentStart, on by default for SDR
         // starts; ADR 0051): QEMU draws only what the VM changed into the
         // window's picture and says once a minute how the frames went. An
@@ -740,6 +746,10 @@ final class Runner {
         log.write(Data("OmacVM: partial present: \(partial.on ? "on" : "off") (\(partial.why))\n".utf8))
         if Settings.presentTiles {
             log.write(Data("OmacVM: tiled present: \(tiles.on ? "on" : "off") (\(tiles.why))\n".utf8))
+        }
+        // Show frames directly, while the switch is on (virglrenderer and QEMU's minute lines follow).
+        if Settings.presentDirect {
+            log.write(Data("OmacVM: direct present: \(direct.on ? "on" : "off") (\(direct.why))\n".utf8))
         }
         // A wireless output at the start (#548): QEMU opens it with larger buffers.
         if audioFramesStart > 0 {
@@ -945,6 +955,8 @@ final class Runner {
     private(set) var hdr: (on: Bool, why: String) = (false, "switch off")
     /// Draw only what changed at this start (Settings.presentTilesStart), set in start().
     private(set) var tiles: (on: Bool, why: String) = (false, "switch off")
+    /// Show frames directly at this start (Settings.presentDirectStart), set in start().
+    private(set) var direct: (on: Bool, why: String) = (false, "switch off")
     /// Partial present at this start (Settings.partialPresentStart), set in start().
     private(set) var partial: (on: Bool, why: String) = (false, "switch off")
     /// Ghostty on the Mac's GPU at this start (Settings.ghosttyGPUStart), set in arguments().
@@ -1290,11 +1302,14 @@ final class Runner {
         // GPU safe mode, not today's setting (that counts from the next start).
         let safeMode = !ExtraBrightness.start(on: true, display: true, gpuSafeMode: Settings.gpuSafeMode,
                                               layerPresent: ProcessInfo.processInfo.environment["OMACVM_GL_PRESENT"] == "layer").on
+        let front: @MainActor () -> Bool = { [weak self] in (self?.qemuIsActive ?? false) || Self.testAnyWindow }
+        let folder = config.folder
         let app = NativeControlBridge.AppSide(
-            extraBrightness: { [weak self] in
+            front: front,
+            bridgeOn: { MacLinks.load(folder: folder).bridge },
+            extraBrightness: {
                 ExtraBrightnessGuest.Context(display: Mac.hasExtraBrightnessDisplay, safeMode: safeMode,
-                                             front: (self?.qemuIsActive ?? false) || Self.testAnyWindow,
-                                             on: Settings.extraBrightness)
+                                             front: front(), on: Settings.extraBrightness)
             },
             setExtraBrightness: { [weak self] on in
                 guard on != Settings.extraBrightness else { return }

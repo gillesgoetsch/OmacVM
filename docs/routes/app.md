@@ -183,7 +183,10 @@ VM runs, and goes back by itself when a new version does not start
   starts Chromium (`omacvm-chrome-webgpu`: Google Chrome) with its
   compositor on Vulkan, which Chrome needs before it gives pages the Mac's
   GPU for WebGPU; the normal Chromium entry stays as it is (that mode costs
-  WebGL about a fifth and decodes video on the CPU, and Chrome's other
+  more the larger the window: close to normal in a small window, less than
+  half the WebGL and scroll speed and about 40 % of a 60 fps video's frames
+  dropped in a full-size window on a large Retina display, as video decodes
+  on the CPU there (measured by @rubas, #863); and Chrome's other
   route, ANGLE on Vulkan, has no WebGL 2 on Venus); Firefox gets WebGPU on
   (`dom.webgpu.enabled`; Omarchy has no Firefox, it counts once you add
   it). `omacvm check` has a "WebGPU in Chromium" row.
@@ -199,7 +202,7 @@ VM runs, and goes back by itself when a new version does not start
   The VM gets OpenCL (rusticl on Zink), WebGPU in Firefox, and a
   "Chromium (WebGPU)" menu entry that starts Chromium with WebGPU on the
   Mac's GPU (the normal Chromium keeps its software WebGPU: its Vulkan mode
-  costs WebGL about a fifth), with OmacVM's own Mesa (pinned 26.2.4 with
+  costs more the larger the window, see above), with OmacVM's own Mesa (pinned 26.2.4 with
   five patches) in `/opt/omacvm-mesa`, and Vulkan whatever the Graphics
   setting. The first time the VM builds that Mesa: about 3 minutes on an M4
   Max and a 140 MB download (Mesa's source and Rust; Omarchy has LLVM and

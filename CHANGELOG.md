@@ -3,6 +3,30 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.6.1
+
+Apple Watch for Touch ID, AirPlay and headphone modes in the Audio panel, and a few fixes.
+All need the app update; the guest parts come with Update VM.
+
+- **Touch ID takes your Apple Watch** (#865, by @rubas): sudo, polkit and 1Password in the VM
+  also accept a double-click on an Apple Watch that may approve for the Mac, also with the lid
+  closed. With the lid closed and no watch, the VM now says so and asks for your password.
+- **AirPlay, headphone modes and balance in the Audio panel** (#862, by @rubas): the panel lists
+  the Mac's AirPlay speakers and TVs, shows AirPods' modes (Transparency, Noise Cancellation,
+  Spatial Audio and so on) and a balance slider when the output has one. AirPlay and modes need
+  OmacVM allowed under Accessibility; OmacVM opens Control Center out of sight for about a second
+  to read or switch, and keys typed in that second do not reach the VM. The panel is calmer too.
+- **omacvm build skips names that are taken** (#868, by @d521bb85): a folder left by a stopped
+  build counts as taken, so the build picks the next free name instead of stopping after the
+  questions. The folder stays as it is.
+- **The end of a scroll always shows** (#866, by @rubas): the last frame of a scroll or the last
+  lines a terminal printed no longer stay hidden until the VM draws again.
+- **Omanotch: a quick drag reorders** (#867, by @rubas): a quick drag of an icon along the strip
+  beside the notch no longer turns into a click where it ends.
+- **Show frames directly (experimental)** (#864, by @rubas): a new switch in Battery saver, off by
+  default. With it on, the VM's frames go on the window without a copy on the Mac's GPU first. No
+  saving measured yet. Not yet tested with HDR on an XDR display or on M1 and M2 Macs.
+
 ## 3.6.0
 
 The Mac's own pointer on Omarchy, Mac key layouts for new VMs, dragging icons in the notch strip,

@@ -26,10 +26,15 @@ expect() {   # WHAT WANT GOT
 
 # The app's modules, then its sources with this test's main, as an app of its own id.
 mkdir -p "$T/mods"
-for m in OmacVMUpdate OmacVMNet OmacVMUSB OmacVMFolder OmacVMFeatures OmacVMAuth OmacVMBuildProgress OmacVMWindow OmacVMDesktop OmacVMAudio OmacVMIcon OmacVMMedia OmacVMDrop; do
+# The app's modules, in the order Package.swift lists them for the OmacVM target.
+mods=$(sed -n 's/.*executableTarget(name: "OmacVM", dependencies: \[\(.*\)\]).*/\1/p' "$R/app/app/Package.swift" | tr -d '"' | tr ',' ' ')
+[ -n "$mods" ] || { echo "FAIL no module list for the OmacVM target in Package.swift"; exit 1; }
+libs=()
+for m in $mods; do
   swiftc -swift-version 5 -parse-as-library -module-cache-path "$T/mc" -I "$T/mods" -module-name $m -emit-module \
     -emit-module-path "$T/mods/$m.swiftmodule" -emit-library -static -o "$T/lib$m.a" "$R"/app/app/Sources/$m/*.swift 2>"$T/cc.log" ||
     { cat "$T/cc.log"; echo "FAIL $m does not build"; exit 1; }
+  libs+=(-l$m)
 done
 srcs=()
 for f in "$R"/app/app/Sources/OmacVM/*.swift; do
@@ -43,8 +48,7 @@ cat > "$T/Info.plist" <<PLIST
 <key>OmacVMGesturesDomain</key><string>$G</string>
 </dict></plist>
 PLIST
-swiftc -swift-version 5 -module-cache-path "$T/mc" -I "$T/mods" -L "$T" -lOmacVMUpdate -lOmacVMNet -lOmacVMUSB -lOmacVMFolder \
-  -lOmacVMFeatures -lOmacVMAuth -lOmacVMBuildProgress -lOmacVMWindow -lOmacVMDesktop -lOmacVMAudio -lOmacVMIcon -lOmacVMMedia -lOmacVMDrop \
+swiftc -swift-version 5 -module-cache-path "$T/mc" -I "$T/mods" -L "$T" "${libs[@]}" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$T/Info.plist" \
   -o "$T/t" "${srcs[@]}" "$R/src/tests/app-settings/main.swift" 2>"$T/cc.log" || { cat "$T/cc.log"; echo "FAIL the test app does not build"; exit 1; }
 
@@ -79,6 +83,7 @@ expect "fresh: Pause drawing while hidden off" false "$(val app.pauseWhileHidden
 expect "fresh: VM CPU clock saver off" false "$(val app.vcpuClockSaver)"
 expect "fresh: Pointer on its own layer off" false "$(val app.pointerPlane)"
 expect "fresh: Draw only what changed off" false "$(val app.presentTiles)"
+expect "fresh: Show frames directly off" false "$(val app.presentDirect)"
 expect "fresh: Copy only what changed on (partialPresent)" true "$(val app.partialPresent)"
 expect "fresh: Ghostty on the Mac's GPU off" false "$(val app.ghosttyGPU)"
 expect "fresh: AirPods and media controls on" true "$(val app.mediaControls)"
@@ -116,7 +121,7 @@ done
 
 # (b) Changes as the window makes them, read by the next launches; (c) per VM.
 mkdir -p "$H/Shared"
-for kv in "startFullScreen false" "keepDockAway false" "audioThread false" "gpuOffMainLoop false" "shareKeyboard true" "vkWindowsNoCopy false" "hdr true" "extraBrightness true" "hdrFullScreenOnly true" "pauseWhileHidden true" "vcpuClockSaver true" "pointerPlane true" "presentTiles true" "partialPresent false" "ghosttyGPU true" "mediaControls false" "closeAction ask" "appIconTheme flexoki-light" \
+for kv in "startFullScreen false" "keepDockAway false" "audioThread false" "gpuOffMainLoop false" "shareKeyboard true" "vkWindowsNoCopy false" "hdr true" "extraBrightness true" "hdrFullScreenOnly true" "pauseWhileHidden true" "vcpuClockSaver true" "pointerPlane true" "presentTiles true" "presentDirect true" "partialPresent false" "ghosttyGPU true" "mediaControls false" "closeAction ask" "appIconTheme flexoki-light" \
           "escapeSwipe all" "mouseSwipeFingers 3" "swipeOut true" "updateChecks false"; do
   run set $kv || { echo "FAIL set $kv"; fail=1; }
 done
@@ -139,6 +144,7 @@ for launch in 1 2; do
   expect "launch $launch: VM CPU clock saver on" true "$(val app.vcpuClockSaver)"
   expect "launch $launch: Pointer on its own layer on" true "$(val app.pointerPlane)"
   expect "launch $launch: Draw only what changed on" true "$(val app.presentTiles)"
+  expect "launch $launch: Show frames directly on" true "$(val app.presentDirect)"
   expect "launch $launch: Copy only what changed off" false "$(val app.partialPresent)"
   expect "launch $launch: Ghostty on the Mac's GPU on" true "$(val app.ghosttyGPU)"
   expect "launch $launch: AirPods and media controls off" false "$(val app.mediaControls)"
@@ -293,6 +299,28 @@ for want in false true; do
     expect "Draw only what changed $want, $step: the switch still $want" $want "$(val app.presentTiles)"
   done
 done
+# (g1) Show frames directly: a start asks QEMU for it (OMACVM_GL_PRESENT_DIRECT=1) only with the
+# switch on, GPU safe mode off and the IOSurface present; GPU safe mode leaves the switch as set.
+for want in false true; do
+  run set presentDirect $want || { echo "FAIL set presentDirect $want"; fail=1; }
+  for step in "plain" "GPU safe mode on" "GPU safe mode off" "layer present"; do
+    case $step in
+      "GPU safe mode on") defaults write "$D" gpuSafeMode -bool true ;;
+      "GPU safe mode off") defaults delete "$D" gpuSafeMode ;;
+    esac
+    if [[ $step == "layer present" ]]; then s=$(OMACVM_GL_PRESENT=layer run direct); else s=$(run direct); fi
+    case $want/$step in
+      false/*) w="direct false (switch off)" ;;
+      true/"GPU safe mode on") w="direct false (GPU safe mode)" ;;
+      true/"layer present") w="direct false (OMACVM_GL_PRESENT=layer: frames in a CAOpenGLLayer)" ;;
+      true/*) w="direct true (the VM's screen buffers go on the window as they are)" ;;
+    esac
+    expect "Show frames directly $want, $step: the start's answer" "$w" "$s"
+    dump
+    expect "Show frames directly $want, $step: the switch still $want" $want "$(val app.presentDirect)"
+  done
+done
+run set presentDirect false
 # (g2) Copy only what changed (partial present): a start asks QEMU for it (OMACVM_GL_PRESENT_DAMAGE=1)
 # only with the switch on, GPU safe mode off, the IOSurface present, no inherited =0, and not for an HDR
 # start (owed: its check on an HDR display); GPU safe mode leaves the switch as set.
@@ -357,6 +385,11 @@ grep -q 'partial = Settings.partialPresentStart(hdr: hdr.on)' "$RUNNER" &&
   grep -q 'OmacVM: partial present: \\(partial.on ? "on" : "off") (\\(partial.why))' "$RUNNER" &&
   echo "ok   Runner: OMACVM_GL_PRESENT_DAMAGE=1 from this start's answer (HDR from the same start), the qemu.log line" ||
   { echo "FAIL Runner: OMACVM_GL_PRESENT_DAMAGE not from Settings.partialPresentStart(hdr:), or no qemu.log line"; fail=1; }
+grep -q 'direct = Settings.presentDirectStart()' "$RUNNER" &&
+  grep -q 'env\["OMACVM_GL_PRESENT_DIRECT"\] = direct.on ? "1" : nil' "$RUNNER" &&
+  grep -q 'OmacVM: direct present: \\(direct.on ? "on" : "off") (\\(direct.why))' "$RUNNER" &&
+  echo "ok   Runner: OMACVM_GL_PRESENT_DIRECT=1 only from this start's answer (off removes an inherited one), the qemu.log line" ||
+  { echo "FAIL Runner: OMACVM_GL_PRESENT_DIRECT not from Settings.presentDirectStart(), or no qemu.log line"; fail=1; }
 expect "Runner: QEMU's tiles from the start answer, the guest's omacvm.damage=1 from it or partial present's" "1 1" \
   "$(grep -c 'if tiles.on {' "$RUNNER") $(grep -c 'if tiles.on || partial.on {' "$RUNNER")"
 grep -q 'a += \["-smbios", "type=11,value=omacvm.damage=1"\]' "$RUNNER" && grep -q 'env\["OMACVM_GL_PRESENT_TILES"\] = env\["OMACVM_GL_PRESENT_TILES"\] == "check" ? "check" : "1"' "$RUNNER" &&
@@ -423,8 +456,8 @@ fi
 run set hdr false; run set hdrFullScreenOnly false
 run battery on Alpha > "$T/bs.txt" || { echo "FAIL battery on Alpha"; fail=1; }
 dump
-expect "Battery saver on: the app's keys on" "true true true true" \
-  "$(val app.vcpuClockSaver) $(val app.pauseWhileHidden) $(val app.pointerPlane) $(val app.presentTiles)"
+expect "Battery saver on: the app's keys on" "true true true true true" \
+  "$(val app.vcpuClockSaver) $(val app.pauseWhileHidden) $(val app.pointerPlane) $(val app.presentTiles) $(val app.presentDirect)"
 expect "Battery saver on: HDR not turned on, HDR only in full screen stays off" "false false" "$(val app.hdr) $(val app.hdrFullScreenOnly)"
 expect "Battery saver on: Fewer animations for Alpha (its record and pending file), Beta as it was" "true on false" \
   "$(val vms.0.fewerAnimations) $(tr -d '\n' < "$V/Alpha/fewer-animations-pending") $(val vms.1.fewerAnimations)"
@@ -432,8 +465,8 @@ defaults write "$D" gpuSafeMode -bool true
 run battery off Alpha > "$T/bs.txt" || { echo "FAIL battery off Alpha"; fail=1; }
 defaults delete "$D" gpuSafeMode
 dump
-expect "Battery saver off (GPU safe mode on): every key off, the greyed ones too" "false false false false false" \
-  "$(val app.vcpuClockSaver) $(val app.pauseWhileHidden) $(val app.pointerPlane) $(val app.presentTiles) $(val vms.0.fewerAnimations)"
+expect "Battery saver off (GPU safe mode on): every key off, the greyed ones too" "false false false false false false" \
+  "$(val app.vcpuClockSaver) $(val app.pauseWhileHidden) $(val app.pointerPlane) $(val app.presentTiles) $(val app.presentDirect) $(val vms.0.fewerAnimations)"
 expect "Battery saver off: switched back before a start, no pending file" none "$([[ -e $V/Alpha/fewer-animations-pending ]] && echo there || echo none)"
 expect "Battery saver: no key of its own in the dump" "" "$(val app.batterySaver)$(val app.batterySaverExpanded)"
 

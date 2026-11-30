@@ -418,6 +418,27 @@ struct PresentTilesRow: View {
     }
 }
 
+/// Show frames directly (Settings.presentDirect, experimental, off by
+/// default; #864): read by each start of the VM.
+struct PresentDirectRow: View {
+    var tick = 0
+    /// nil in the Battery saver group (its top row has it).
+    var badge: String? = "experimental"
+    @State private var on = Settings.presentDirect
+
+    static let info = PresentDirectInfo.text
+
+    var body: some View {
+        SettingRow(title: "Show frames directly", badge: badge,
+                   subtitle: Settings.gpuSafeMode ? "Off while GPU safe mode is on." : "The VM's own picture goes on the window, without a copy. From the next start of the VM.",
+                   info: Self.info, probe: "present-direct") {
+            RowSwitch(title: "Show frames directly", isOn: $on, enabled: !Settings.gpuSafeMode)
+        }
+        .onChange(of: on) { _, v in if v != Settings.presentDirect { Settings.presentDirect = v } }
+        .onChange(of: tick) { _, _ in on = Settings.presentDirect }
+    }
+}
+
 /// The sound on its own thread (Settings.audioThread, on by default from
 /// 3.1.17): read by each start of the VM, so a change counts from the next one.
 struct SoundThreadRow: View {

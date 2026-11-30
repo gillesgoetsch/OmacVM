@@ -27,6 +27,11 @@ MainActor.assumeIsolated {
         print("extra \(x.on) (\(x.why)), hdr \(h.on) (\(h.why)), tiles \(t.on) (\(t.why))")
         exit(0)
     }
+    if a[1] == "direct" {   // Show frames directly at a start (Runner.start)
+        let d = Settings.presentDirectStart()
+        print("direct \(d.on) (\(d.why))")
+        exit(0)
+    }
     if a[1] == "partial" {   // Partial present at a start (Runner.start); HDR start 1/0 as Settings.hdrStart says
         let p = Settings.partialPresentStart(hdr: a.count > 2 && a[2] == "1")
         print("partial \(p.on) (\(p.why))")
@@ -76,6 +81,7 @@ MainActor.assumeIsolated {
         case "vcpuClockSaver": Settings.vcpuClockSaver = value == "true"
         case "pointerPlane": Settings.pointerPlane = value == "true"
         case "presentTiles": Settings.presentTiles = value == "true"
+        case "presentDirect": Settings.presentDirect = value == "true"
         case "partialPresent": Settings.partialPresent = value == "true"
         case "ghosttyGPU": Settings.ghosttyGPU = value == "true"
         case "mediaControls": Settings.mediaControls = value == "true"

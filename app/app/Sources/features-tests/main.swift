@@ -432,41 +432,48 @@ expect(FewerAnimations.info.hasPrefix("Experimental.") && FewerAnimations.info.c
        FewerAnimations.info.contains("stays Omarchy's") && !FewerAnimations.info.contains("Needs Omarchy 4.5"),
        "fewer-animations (i): experimental, the Air's border figure, only the border, Omarchy's toggle stays Omarchy's")
 
+expect(PresentDirectInfo.text.hasPrefix("Experimental.") && PresentDirectInfo.text.contains("No saving measured yet") &&
+       PresentDirectInfo.text.contains("Off: every frame is copied as before.") && PresentDirectInfo.text.contains("GPU safe mode turns it off") &&
+       !PresentDirectInfo.text.contains("NO_SAVING"),
+       "show frames directly (i): experimental, says plainly that no saving was measured here, what off does")
+
 // Battery saver: the top switch of the battery-saving switches.
 typealias BS = BatterySaver
 let allOff: [BS.Item] = BS.Child.allCases.map { BS.Item($0, on: false) }
 expect(BS.Child.allCases.map(\.title) == ["VM CPU clock saver", "Pause drawing while hidden", "Fewer animations", "HDR only in full screen",
-                                          "Prefer VP9 on YouTube", "Pointer on its own layer", "Draw only what changed"],
-       "battery saver: the seven switches, the ones that work at once first")
-expect(!BS.isOn(allOff) && BS.subtitle(allOff) == BS.offText && BS.accessibilityHint(allOff) == "0 of 7 on",
+                                          "Prefer VP9 on YouTube", "Pointer on its own layer", "Draw only what changed",
+                                          "Show frames directly"],
+       "battery saver: the eight switches, the ones that work at once first")
+expect(!BS.isOn(allOff) && BS.subtitle(allOff) == BS.offText && BS.accessibilityHint(allOff) == "0 of 8 on",
        "battery saver: all off: off, the plain line")
-expect(BS.changes(allOff, to: true) == BS.Child.allCases, "battery saver on from all off: all seven")
+expect(BS.changes(allOff, to: true) == BS.Child.allCases, "battery saver on from all off: all eight")
 // The M1 Max of the design: HDR display, no AV1 decoder, HDR off (HDR only in full screen greyed), three on.
 let m1: [BS.Item] = [BS.Item(.vcpuClockSaver, on: true), BS.Item(.pauseWhileHidden, on: true), BS.Item(.fewerAnimations, on: true),
                      BS.Item(.hdrFullScreenOnly, enabled: false, on: false), BS.Item(.youtubeVP9, on: false),
-                     BS.Item(.pointerPlane, on: false), BS.Item(.presentTiles, on: false)]
-expect(BS.isOn(m1) && BS.subtitle(m1) == "3 of 7 on." && BS.accessibilityHint(m1) == "3 of 7 on",
+                     BS.Item(.pointerPlane, on: false), BS.Item(.presentTiles, on: false),
+                     BS.Item(.presentDirect, on: false)]
+expect(BS.isOn(m1) && BS.subtitle(m1) == "3 of 8 on." && BS.accessibilityHint(m1) == "3 of 8 on",
        "battery saver, some on: on, the count over the shown switches, and VoiceOver says it")
-expect(BS.changes(m1, to: true) == [.youtubeVP9, .pointerPlane, .presentTiles],
+expect(BS.changes(m1, to: true) == [.youtubeVP9, .pointerPlane, .presentTiles, .presentDirect],
        "battery saver on: only the shown, switchable ones that are off; never HDR only in full screen while HDR is off")
 expect(BS.changes(m1, to: false) == [.vcpuClockSaver, .pauseWhileHidden, .fewerAnimations], "battery saver off: every one that is on")
-// After the top switch on the M1 Max: 6 of 7 (the greyed one stays off): never a false "all on".
+// After the top switch on the M1 Max: 7 of 8 (the greyed one stays off): never a false "all on".
 let m1on = m1.map { BS.Item($0.child, shown: $0.shown, enabled: $0.enabled, on: $0.on || $0.enabled) }
-expect(BS.subtitle(m1on) == "6 of 7 on." && BS.accessibilityHint(m1on) == "6 of 7 on", "battery saver: a greyed switch keeps all on from showing")
+expect(BS.subtitle(m1on) == "7 of 8 on." && BS.accessibilityHint(m1on) == "7 of 8 on", "battery saver: a greyed switch keeps all on from showing")
 // A greyed switch that is on (clock saver, then GPU safe mode): off still writes its key; it counts.
 let safe: [BS.Item] = [BS.Item(.vcpuClockSaver, enabled: false, on: true)] + allOff.dropFirst()
 expect(BS.changes(safe, to: false) == [.vcpuClockSaver] && BS.changes(safe, to: true) == Array(BS.Child.allCases.dropFirst()),
        "battery saver: a greyed switch that is on goes off with the top switch, and is never turned on by it")
-// A Mac mini M4: AV1 decoder (no VP9 row), no HDR display: five shown, hidden ones out of every count and change.
+// A Mac mini M4: AV1 decoder (no VP9 row), no HDR display: six shown, hidden ones out of every count and change.
 let mini: [BS.Item] = BS.Child.allCases.map { c in
     BS.Item(c, shown: c != .youtubeVP9 && c != .hdrFullScreenOnly, on: c == .pointerPlane) }
-expect(BS.subtitle(mini) == "1 of 5 on." && !BS.changes(mini, to: true).contains(.youtubeVP9) &&
-       !BS.changes(mini, to: true).contains(.hdrFullScreenOnly) && BS.changes(mini, to: true).count == 4,
-       "battery saver on a Mac mini: n of 5, the hidden ones never switched")
+expect(BS.subtitle(mini) == "1 of 6 on." && !BS.changes(mini, to: true).contains(.youtubeVP9) &&
+       !BS.changes(mini, to: true).contains(.hdrFullScreenOnly) && BS.changes(mini, to: true).count == 5,
+       "battery saver on a Mac mini: n of 6, the hidden ones never switched")
 let hiddenOn: [BS.Item] = [BS.Item(.youtubeVP9, shown: false, on: true)] + allOff.filter { $0.child != .youtubeVP9 }
 expect(!BS.isOn(hiddenOn) && BS.changes(hiddenOn, to: false).isEmpty, "battery saver: a hidden switch neither counts nor goes off")
 let allOn: [BS.Item] = BS.Child.allCases.map { BS.Item($0, on: true) }
-expect(BS.subtitle(allOn) == BS.allOnText && BS.accessibilityHint(allOn) == "7 of 7 on" && BS.changes(allOn, to: true).isEmpty,
+expect(BS.subtitle(allOn) == BS.allOnText && BS.accessibilityHint(allOn) == "8 of 8 on" && BS.changes(allOn, to: true).isEmpty,
        "battery saver: all on: the next-start line, nothing to switch on")
 expect(BS.Child.allCases.filter(\.isVMFeature) == [.fewerAnimations, .youtubeVP9], "battery saver: the VM's own two switches")
 expect(BS.info.hasPrefix("Experimental.") && BS.info.contains("never turns those needs on") && BS.info.contains("next start of the VM"),
