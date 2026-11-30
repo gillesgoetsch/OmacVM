@@ -841,7 +841,9 @@ With the sync thread's fences (`gpu-native`) the same runtime gives about
   --skia-graphite-dawn-backend=vulkan` with `MESA_VK_WSI_DEBUG=sw`: Chrome
   refuses Vulkan on Wayland, and Venus' DRI3 present to Xwayland is half as
   fast as its software path. WebGL stays on virgl and is copied into the
-  compositor (about a fifth slower), so the default Chromium is unchanged.
+  compositor; the cost grows with the window (close to normal in a small
+  window, less than half the speed in a full-size one on a large Retina
+  display, #863), so the default Chromium is unchanged.
 - Copying a WebGPU canvas into a 2D canvas returns zeros in every Chrome
   mode in the VM (also the default): open.
 - Kernel launches cross the Venus ring like draw calls: launch-heavy
