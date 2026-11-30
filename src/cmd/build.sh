@@ -241,7 +241,7 @@ if vm_taken "$VM"; then
     hd "You already have a VM named '$VM'"
   elif [[ -f $VM_DIR/$VM/vm.env && ! -f $VM_DIR/$VM/disk.img ]]; then
     hd "A half-built '$VM' folder is already at $(sed "s|^$HOME|~|" <<<"$VM_DIR/$VM")"
-    say "    Remove it first to reuse '$VM', or pick another name."
+    say "    It stays as it is; pick another name."
   else
     hd "$(sed "s|^$HOME|~|" <<<"$VM_DIR/$VM") already exists"
   fi

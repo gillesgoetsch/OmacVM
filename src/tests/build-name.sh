@@ -178,6 +178,16 @@ pty_out=$(HOME=$H PATH="$T/bin:$PATH" OMACVM_SYSTEM_APPS="$T/sysapps" \
   python3 "$T/tty-run.py" "$R/omacvm" build --dry-run --build 2>&1)
 pty_rc=$?
 expect "interactive dry-run with half-built Omarchy: exit 0" 0 "$pty_rc"
+
+# 8. Nothing in an existing folder is touched: --yes --dry-run and the runs
+# above leave the half-built folder exactly as it was.
+tree() { (cd "$H/OmacVM" && find . -print0 | sort -z | xargs -0 stat -f '%N %z %m'); }
+before=$(tree)
+out=$(HOME=$H PATH="$T/bin:$PATH" OMACVM_SYSTEM_APPS="$T/sysapps" \
+  "$R/omacvm" build --yes --dry-run --build 2>&1)
+expect "--yes --dry-run with half-built Omarchy: uses Omarchy 2" yes "$(has "Omarchy 2" "$out")"
+expect "half-built folder untouched" "$before" "$(tree)"
+expect "half-built vm.env unchanged" "NAME='Omarchy'" "$(cat "$H/OmacVM/Omarchy/vm.env")"
 expect "interactive dry-run: mentions half-built folder" yes \
   "$(has "half-built" "$pty_out")"
 expect "interactive dry-run: asks for new VM name" yes \
