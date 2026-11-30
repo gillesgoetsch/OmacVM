@@ -275,3 +275,9 @@ hidden; the group shows 5 children and counts "n of 5".
 - The VM features go through `FeatureSwitch` (`FeatureSwitch.swift`), the same helper
   their own rows use: while the VM runs, one `omacvm enable|disable F...` for both (one
   apply transaction); the two rows show their spinner meanwhile (`groupBusy`).
+
+## Addendum (3.6.1): Show frames directly
+
+Show frames directly (#864, experimental, off by default) joins the group as its eighth child,
+after Draw only what changed: it counts from the next start of the VM and GPU safe mode greys it
+out, like Draw only what changed. The counts in the line and the hint are of eight now.
