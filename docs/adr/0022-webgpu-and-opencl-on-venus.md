@@ -101,9 +101,20 @@ the driver ID is asked for whenever `VK_KHR_driver_properties` is there.
   through MoltenVK's SPIRV-Cross compiles that kernel better than naga's MSL).
 - Without `mesa-venus-opaque-fd-semaphores.patch` Chrome in the same mode
   gets no adapter at all; with it, the Venus adapter (tested both ways).
-- The launcher costs WebGL about a fifth (Aquarium 14.3 vs 18.4 fps,
-  unlocked): WebGL stays on virgl and its frames reach the Vulkan
-  compositor by copy. Hence a separate launcher, default Chromium unchanged.
+- The launcher's cost grows with the window's size: WebGL stays on virgl
+  and its frames reach the Vulkan compositor by copy, through Xwayland.
+  In a small window it is close to normal Chromium; a full-size window on a
+  large Retina display loses more than half. Measured by @rubas (#863),
+  OmacVM 3.5.1, Chrome for Testing 158, a 2536x1390 window at scale 2 on a
+  60 Hz headless output, 3 rounds, normal Chromium vs the launcher:
+  Speedometer 3.1 24.1 vs 18.8; WebGL Aquarium 30k fish 50.3 vs 22.1 fps;
+  scroll median frame time 12 vs 33 ms; YouTube VP9 1080p60 and 2160p60
+  0.2 to 0.4 % vs about 40 % dropped frames (VA-API vs libvpx); 2160p60
+  CPU 22 vs 208 % of one core in the browser plus 40 % in Xwayland. In a
+  1261x601 window the launcher held 60 fps in a WebGPU canvas and in the
+  scroll and dropped no 1080p60 frames. (The first rows, unlocked, gave
+  Aquarium 14.3 vs 18.4 fps.) Hence a separate launcher, default Chromium
+  unchanged.
 - The launcher decodes video on the CPU (`--disable-accelerated-video-decode`
   on X11, from 3.2.15). Arch's Chromium keeps OmacVM's V4L2 decoder (ADR
   0025) on under Graphite, but Graphite cannot draw its frames here: Dawn in
@@ -115,9 +126,17 @@ the driver ID is asked for whenever `VK_KHR_driver_properties` is there.
   WebGPU canvas and through `importExternalTexture`; a 2160p60 one decodes
   at 59.5 fps, 53.9 shown (M1 Max, KosmicKrisp, 3 GB VM with 4 CPUs). WebGPU
   matmul and Aquarium in the launcher are the same with and without the
-  switch. Google Chrome there should decode on the CPU already: Chromium
-  153's source refuses VA-API under Graphite (read in the source; no row
-  with Chrome 156 checked its decoder).
+  switch. Google Chrome decodes on the CPU there even without the switch:
+  Chrome 158 under Graphite uses `FFmpegVideoDecoder` (H.264) and
+  `VpxVideoDecoder` (VP9), and `gpu_mojo_media_client_linux.cc` allows
+  VA-API only with Ganesh on GL or Vulkan (@rubas, #863).
+- No route found for WebGPU with Chrome's normal Wayland compositor and
+  VA-API (Chrome 158, @rubas, #863): the Vulkan/GL interop on Wayland gives
+  pages no adapter (ANGLE on virgl has no `GL_EXT_memory_object_fd` or
+  `GL_EXT_semaphore_fd`); ANGLE on Vulkan on Wayland fails in
+  `vkCreateDevice`; Graphite on Dawn Vulkan on Wayland crashes the GPU
+  process at start; Ganesh Vulkan on X11 with VA-API fails in
+  `CreateSharedImage`; Dawn's GL ES backend needs ES 3.1 (virgl has 3.0).
 - Copying a WebGPU canvas into a 2D canvas (`drawImage`) gives zeros in
   every Chrome mode in the VM, also the default one: open.
 - OpenCL 3.0 device "zink ... (MOLTENVK)"; Geekbench 7 GPU OpenCL passes
