@@ -1,6 +1,9 @@
 From: OmacVM
 Subject: [PATCH] cocoa: the guest's scanout IOSurface as the layer's contents
 
+Only with OMACVM_GL_PRESENT_DIRECT=1 (OmacVM.app's experimental "Show frames
+directly", off by default): virgl makes no IOSurface without it, so every
+frame takes the drawn path below as before.
 What: a scanout buffer that virgl made as an IOSurface
 (virgl-scanout-iosurface.patch) goes on the layer as it is: no draw into the
 present's surfaces, which are then not made at all. It waits for the guest's GPU
@@ -11,7 +14,8 @@ HDR on; the layer then shows it with EDR). The buffer sent last, flushed again w
 nothing written, is not sent again (a write moves it to another IOSurface): the
 guest flushes most buffers twice.
 Drawn instead, from the IOSurface as a RECTANGLE texture: a frame of extra
-brightness (the brightness shader reading a RECTANGLE texture). Such a frame waits
+brightness (the brightness shader reading a RECTANGLE texture), and a scanout of
+only part of the buffer (the layer would show all of it). Such a frame waits
 for the guest's writes on the GPU and keeps the IOSurface in use until its draw is
 done; if it cannot be drawn, the last good frame stays. A second output's window,
 the CAOpenGLLayer path (GPU safe mode) and the boot logo's probe read the buffer's
@@ -255,7 +259,7 @@ index 6218ad7..6d6cf91 100644
      double sum = 0;
      int black = 0;
      for (int j = 1; j <= 5; j += 2) {
-@@ -10648,12 +10669,518 @@ static void omacvm_frame_log(GLuint src, uint32_t w, uint32_t h, bool deep, cons
+@@ -10648,12 +10669,519 @@ static void omacvm_frame_log(GLuint src, uint32_t w, uint32_t h, bool deep, cons
              black += px[0] < 0.004f && px[1] < 0.004f && px[2] < 0.004f;
          }
      }
@@ -277,9 +281,10 @@ index 6218ad7..6d6cf91 100644
 + * buffer sent last, flushed again with nothing written, is not sent again. Once a minute
 + * qemu.log says how the frames went.
 + */
-+enum { PD_DIRECT, PD_BRIGHT, PD_SAME, PD_N };
++enum { PD_DIRECT, PD_BRIGHT, PD_SAME, PD_DRAWN, PD_N };
 +static const char *const present_direct_names[PD_N] = {
 +    "on the layer as they are", "drawn for extra brightness", "the buffer sent last",
++    "drawn (the scanout is not the whole buffer)",
 +};
 +/* QEMU thread: the IOSurface sent to the layer last, as it is (NULL after a drawn frame) */
 +static IOSurfaceRef present_direct_last;
@@ -775,7 +780,7 @@ index 6218ad7..6d6cf91 100644
  /* QEMU thread, BQL held. Returns false when nothing could be shown. */
  static bool cocoa_gl_present(void)
  {
-@@ -10689,8 +11216,11 @@ static bool cocoa_gl_present(void)
+@@ -10689,8 +11217,11 @@ static bool cocoa_gl_present(void)
          return true;
      }
  
@@ -788,7 +793,7 @@ index 6218ad7..6d6cf91 100644
          if (!texture.id) {
              return false;
          }
-@@ -10699,6 +11229,7 @@ static bool cocoa_gl_present(void)
+@@ -10699,6 +11230,7 @@ static bool cocoa_gl_present(void)
          h = texture.height;
          /* The surface's first row is the top of the window. */
          flip = !texture.y_0_top;
@@ -796,7 +801,7 @@ index 6218ad7..6d6cf91 100644
      } else if (omacvm_splash_wanted(NULL, surface)) {
          /* No picture of the guest's: the boot logo (or black), view-sized. */
          splash = true;
-@@ -10724,7 +11255,10 @@ static bool cocoa_gl_present(void)
+@@ -10724,7 +11256,10 @@ static bool cocoa_gl_present(void)
  
      /* A 10-bit scanout keeps its depth: half-float surfaces. */
      GLint ifmt = 0;
@@ -808,7 +813,7 @@ index 6218ad7..6d6cf91 100644
          glBindTexture(GL_TEXTURE_2D, src);
          glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &ifmt);
          glBindTexture(GL_TEXTURE_2D, 0);
-@@ -10771,8 +11305,10 @@ static bool cocoa_gl_present(void)
+@@ -10771,8 +11306,10 @@ static bool cocoa_gl_present(void)
      }
      if (src && present_first_on) {
          int64_t fnow = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
@@ -821,7 +826,7 @@ index 6218ad7..6d6cf91 100644
          if (first == OMACVM_HF_FIRST_HOLD) {
              if (present_first.since == fnow &&
                  (++present_first_holds == 1 || present_first_holds % 100 == 0)) {
-@@ -10790,6 +11326,36 @@ static bool cocoa_gl_present(void)
+@@ -10790,6 +11327,40 @@ static bool cocoa_gl_present(void)
                          (int)(OMACVM_HF_FIRST_MAX_NS / SCALE_MS));
          }
      }
@@ -835,7 +840,11 @@ index 6218ad7..6d6cf91 100644
 +         * use count) or on the layer: nothing was written since (a write into a buffer in
 +         * use moves it). A frame the queue dropped is sent again.
 +         */
-+        int why = linear && omacvm_rect_programs() ? PD_BRIGHT :
++        /* the layer shows the whole IOSurface: only for a scanout of all of it, else drawn */
++        bool whole = IOSurfaceGetWidth(gsurf) == w && IOSurfaceGetHeight(gsurf) == h &&
++                     !gl_scanout_x && !gl_scanout_y && gl_scanout_w == w && gl_scanout_h == h;
++        int why = !whole ? PD_DRAWN :
++                  linear && omacvm_rect_programs() ? PD_BRIGHT :
 +                  gsurf == present_direct_last && how == present_direct_last_how &&
 +                  (gsurf == qatomic_read(&present_shown) || IOSurfaceGetUseCount(gsurf)) ?
 +                      PD_SAME : PD_DIRECT;
@@ -858,7 +867,7 @@ index 6218ad7..6d6cf91 100644
      if (!cocoa_gl_present_alloc(w, h, deep, linear)) {
          if (!(deep || linear) || !cocoa_gl_present_alloc(w, h, false, false)) {
              CGLSetCurrentContext(prev);
-@@ -10914,7 +11480,7 @@ static bool cocoa_gl_present(void)
+@@ -10914,7 +11485,7 @@ static bool cocoa_gl_present(void)
       * OmacVM: the tiled present (present_tiles_on). Before surface n is
       * taken: a frame in tiles leaves it untouched for the next whole frame.
       */
@@ -867,7 +876,7 @@ index 6218ad7..6d6cf91 100644
          !present_pd_unflushed && !splash && !boost && gl_scanout_borrow &&
          w == present_w && h == present_h &&
          gl_scanout_x == 0 && gl_scanout_y == 0 &&
-@@ -10975,6 +11541,8 @@ static bool cocoa_gl_present(void)
+@@ -10975,6 +11546,8 @@ static bool cocoa_gl_present(void)
                      pd.w, pd.h, w, h);
      }
  
@@ -876,7 +885,7 @@ index 6218ad7..6d6cf91 100644
      glBindFramebuffer(GL_FRAMEBUFFER, present_fbo);
      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                             GL_TEXTURE_RECTANGLE, present_tex[n], 0);
-@@ -11007,7 +11575,24 @@ static bool cocoa_gl_present(void)
+@@ -11007,7 +11580,24 @@ static bool cocoa_gl_present(void)
                                                                 : GL_LINEAR;
          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, blit_filter);
          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, blit_filter);
@@ -902,7 +911,7 @@ index 6218ad7..6d6cf91 100644
              qemu_gl_run_texture_blit(present_gls, flip);
          }
          if (!gl_scanout_borrow && omacvm_console_check_on()) {
-@@ -11016,79 +11601,32 @@ static bool cocoa_gl_present(void)
+@@ -11016,79 +11606,32 @@ static bool cocoa_gl_present(void)
      }
      glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
      glDisable(GL_SCISSOR_TEST);
@@ -993,7 +1002,7 @@ index 6218ad7..6d6cf91 100644
      return true;
  }
  
-@@ -11427,6 +11965,7 @@ static void present_frame_show(PresentFrame *f)
+@@ -11427,6 +11970,7 @@ static void present_frame_show(PresentFrame *f)
          cocoa_gl_present_show_tiles(f);
      } else if (f->surf) {
          cocoa_gl_present_show(f->surf, f->filter, f->flushed, f->linear);
@@ -1001,7 +1010,7 @@ index 6218ad7..6d6cf91 100644
      }
  }
  
-@@ -13068,10 +13607,16 @@ static void omacvm_head_render(OmacVMHead *hd, NSSize size)
+@@ -13068,10 +13612,16 @@ static void omacvm_head_render(OmacVMHead *hd, NSSize size)
      if (hd->borrow) {
          DisplayGLTexture texture = hd->borrow(hd->scanout_id);
  
