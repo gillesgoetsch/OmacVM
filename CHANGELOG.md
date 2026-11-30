@@ -3,46 +3,29 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## 3.6.1 (unreleased)
+## 3.6.1
 
-- **Touch ID takes your Apple Watch, also with the lid closed** (#865, by @rubas). sudo, polkit and 1Password in the VM
-  now also accept a double-click on an Apple Watch that may approve for the Mac (System Settings →
-  Touch ID & Password → Apple Watch). With the MacBook's lid closed, macOS turns Touch ID off, so the
-  watch answers alone, in macOS's own dialog. Before, the request went to the password and the VM
-  said nothing, as if you had cancelled. With the lid closed and no watch, the VM now says "Touch ID
-  not available (Mac lid closed, no Apple Watch ready), use your password". It needs the app update
-  and Update VM.
-- **AirPlay and balance in the Audio panel** (#862, by @rubas). The Audio panel in Omarchy's bar now lists the Mac's
-  AirPlay speakers and TVs after the Mac's own outputs, so you can click to switch. When the Mac's
-  output supports it, such as headphones, the panel also shows a left/right Balance slider. AirPlay
-  needs OmacVM allowed under Accessibility on the Mac (System Settings › Privacy & Security ›
-  Accessibility), the same permission Keyboard access already uses. Because macOS offers no other
-  way, OmacVM opens Control Center out of sight for about a second to read the list or switch, and
-  keys typed during that second do not reach the VM. The panel reads the list each time it opens.
-  Needs the app update and Update VM.
-- **Headphone modes in the Audio panel** (#862, by @rubas). When AirPods or other headphones with modes are the Mac's
-  output, the Audio panel shows their macOS modes under their row, in the Mac's own words and
-  language. On AirPods Pro: Listening Mode (Transparency, Adaptive, Noise Cancellation), Spatial
-  Audio and Conversation Awareness. A group shows only while macOS offers one of its options. Click
-  to switch, or pick with h and l and press Enter. It uses the same Control Center access as
-  AirPlay, with the same permission and the same second without keys. Needs the app update and
-  Update VM.
-- **A calmer Audio panel** (#862, by @rubas), as the Mac's Sound module: no status line under its title and no
-  numbers beside the sliders. Needs Update VM.
-- **omacvm build skips names whose folder is already there** (#868, by @d521bb85). A folder left in the
-  VMs folder by a stopped build (no disk yet) or any other file of that name now counts as taken, also
-  without regard to case: the build picks the next free name ("Omarchy 2") or asks for one up front,
-  instead of stopping after the questions. The folder stays as it is.
-- **Show frames directly (experimental)** (#864, by @rubas): a new switch in Battery saver, off by
-  default. With it on, the VM's own picture of its screen goes on the window as it is, without a
-  copy on the Mac's GPU first. No saving measured yet. The trade: the VM's own frames come late a
-  little more often. Not yet tested with HDR on an XDR display or on M1 and M2 Macs. Off: every frame is copied
-  as before. Counts from the next start of the VM.
-- **The end of a scroll always shows** (#866, by @rubas): when the window skipped a frame to keep
-  up, the last frame of a scroll or the last lines a terminal printed could stay hidden until the
-  VM drew again. Needs the app update.
+Apple Watch for Touch ID, AirPlay and headphone modes in the Audio panel, and a few fixes.
+All need the app update; the guest parts come with Update VM.
+
+- **Touch ID takes your Apple Watch** (#865, by @rubas): sudo, polkit and 1Password in the VM
+  also accept a double-click on an Apple Watch that may approve for the Mac, also with the lid
+  closed. With the lid closed and no watch, the VM now says so and asks for your password.
+- **AirPlay, headphone modes and balance in the Audio panel** (#862, by @rubas): the panel lists
+  the Mac's AirPlay speakers and TVs, shows AirPods' modes (Transparency, Noise Cancellation,
+  Spatial Audio and so on) and a balance slider when the output has one. AirPlay and modes need
+  OmacVM allowed under Accessibility; OmacVM opens Control Center out of sight for about a second
+  to read or switch, and keys typed in that second do not reach the VM. The panel is calmer too.
+- **omacvm build skips names that are taken** (#868, by @d521bb85): a folder left by a stopped
+  build counts as taken, so the build picks the next free name instead of stopping after the
+  questions. The folder stays as it is.
+- **The end of a scroll always shows** (#866, by @rubas): the last frame of a scroll or the last
+  lines a terminal printed no longer stay hidden until the VM draws again.
 - **Omanotch: a quick drag reorders** (#867, by @rubas): a quick drag of an icon along the strip
   beside the notch no longer turns into a click where it ends.
+- **Show frames directly (experimental)** (#864, by @rubas): a new switch in Battery saver, off by
+  default. With it on, the VM's frames go on the window without a copy on the Mac's GPU first. No
+  saving measured yet. Not yet tested with HDR on an XDR display or on M1 and M2 Macs.
 
 ## 3.6.0
 
