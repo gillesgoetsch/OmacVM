@@ -58,11 +58,49 @@ func cameraPermission() -> String {
 /// suspended (a MacBook's own camera with the lid closed).
 struct CameraChoice: Equatable {
   let id: String, builtIn: Bool, usable: Bool
+  var name = ""
 }
 
-/// The camera the VM gets: the built-in one while it can be used, else
+/// The camera the person chose for the VM (Settings, Camera), kept in the
+/// app's defaults: cameraID (macOS's unique ID) and cameraName (its name).
+/// None: Automatic. The name finds the camera again when its ID changed (a
+/// USB or display camera's ID holds the port it is plugged into).
+///   defaults write org.omacvm.app cameraName "Opal Composer"
+///   defaults delete org.omacvm.app cameraName; defaults delete org.omacvm.app cameraID
+struct CameraPreference: Equatable {
+  static let idKey = "cameraID", nameKey = "cameraName"
+  /// Posted by save: a camera running for a VM is picked again at once.
+  static let changed = Notification.Name("org.omacvm.camera.choice-changed")
+  var id = "", name = ""
+
+  static func load(_ defaults: UserDefaults = .standard) -> CameraPreference? {
+    let p = CameraPreference(id: defaults.string(forKey: idKey) ?? "", name: defaults.string(forKey: nameKey) ?? "")
+    return p.id.isEmpty && p.name.isEmpty ? nil : p
+  }
+
+  /// nil: Automatic (both keys removed).
+  static func save(_ p: CameraPreference?, _ defaults: UserDefaults = .standard) {
+    if let p, !(p.id.isEmpty && p.name.isEmpty) {
+      defaults.set(p.id, forKey: idKey); defaults.set(p.name, forKey: nameKey)
+    } else {
+      defaults.removeObject(forKey: idKey); defaults.removeObject(forKey: nameKey)
+    }
+    NotificationCenter.default.post(name: changed, object: nil)
+  }
+
+  func matches(id: String, name: String) -> Bool {
+    (!self.id.isEmpty && id == self.id) || (!self.name.isEmpty && name == self.name)
+  }
+}
+
+/// The camera the VM gets: the chosen one while it can be used (by its ID,
+/// else by its name), else the built-in one while it can be used, else
 /// macOS's default camera, else the first one that can be used; nil: none.
-func pickCamera(_ cameras: [CameraChoice], systemDefault: String?) -> String? {
+func pickCamera(_ cameras: [CameraChoice], systemDefault: String?, preferred: CameraPreference? = nil) -> String? {
+  if let p = preferred {
+    if !p.id.isEmpty, let c = cameras.first(where: { $0.id == p.id && $0.usable }) { return c.id }
+    if !p.name.isEmpty, let c = cameras.first(where: { $0.name == p.name && $0.usable }) { return c.id }
+  }
   if let c = cameras.first(where: { $0.builtIn && $0.usable }) { return c.id }
   if let d = systemDefault, cameras.contains(where: { $0.id == d && $0.usable }) { return d }
   return cameras.first { $0.usable }?.id
@@ -81,11 +119,15 @@ func cameraUsable(_ d: AVCaptureDevice) -> Bool {
   return true
 }
 
-/// The camera the VM gets now (pickCamera).
-func cameraDevice() -> AVCaptureDevice? {
+/// The camera the VM gets now (pickCamera). skipPreferred: as if Automatic
+/// (the chosen camera gave no picture; see CameraHub.failed).
+func cameraDevice(skipPreferred: Bool = false) -> AVCaptureDevice? {
   let devices = cameraDevices()
-  let choices = devices.map { CameraChoice(id: $0.uniqueID, builtIn: $0.deviceType == .builtInWideAngleCamera, usable: cameraUsable($0)) }
-  guard let id = pickCamera(choices, systemDefault: AVCaptureDevice.default(for: .video)?.uniqueID) else { return nil }
+  let choices = devices.map {
+    CameraChoice(id: $0.uniqueID, builtIn: $0.deviceType == .builtInWideAngleCamera, usable: cameraUsable($0), name: $0.localizedName)
+  }
+  guard let id = pickCamera(choices, systemDefault: AVCaptureDevice.default(for: .video)?.uniqueID,
+                            preferred: skipPreferred ? nil : CameraPreference.load()) else { return nil }
   return devices.first { $0.uniqueID == id }
 }
 
@@ -99,7 +141,10 @@ protocol CameraSource: AnyObject {
   var onFrame: ((Data) -> Void)? { get set }
   var onFailure: ((String) -> Void)? { get set }
   /// A camera was connected (to try again at once while one is missing).
-  var onCameraAdded: (() -> Void)? { get set }
+  /// true: it is the chosen camera and not the one running now (switch to it).
+  var onCameraAdded: ((Bool) -> Void)? { get set }
+  /// The next starts pick as if Automatic (the chosen camera gave no picture).
+  var skipPreferred: Bool { get set }
   func start(_ done: @escaping (Result<String, CameraError>) -> Void)
   func stop()
 }
@@ -115,15 +160,28 @@ final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
   private var addedWatch: NSObjectProtocol?
   private var timer: DispatchSourceTimer?
   private var reportedBadFrame = false
+  private var runningID: String?   // the camera of the session now; on queue
+  private let skipLock = NSLock()
+  private var skip = false
   let test = ProcessInfo.processInfo.environment["OMACVM_CAMERA"] == "test"
   var onFrame: ((Data) -> Void)?
   var onFailure: ((String) -> Void)?
-  var onCameraAdded: (() -> Void)?
+  var onCameraAdded: ((Bool) -> Void)?
+  var skipPreferred: Bool {
+    get { skipLock.lock(); defer { skipLock.unlock() }; return skip }
+    set { skipLock.lock(); skip = newValue; skipLock.unlock() }
+  }
 
   override init() {
     super.init()
     addedWatch = NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasConnectedNotification, object: nil, queue: nil) {
-      [weak self] _ in self?.onCameraAdded?()
+      [weak self] n in
+      guard let self else { return }
+      let added = n.object as? AVCaptureDevice
+      self.queue.async {
+        let chosen = added.map { CameraPreference.load()?.matches(id: $0.uniqueID, name: $0.localizedName) ?? false } ?? false
+        self.onCameraAdded?(chosen && self.runningID != added?.uniqueID)
+      }
     }
   }
 
@@ -157,6 +215,7 @@ final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     timer?.cancel(); timer = nil
     session?.stopRunning()
     session = nil
+    runningID = nil
     observers.forEach { NotificationCenter.default.removeObserver($0) }
     observers = []
     suspendWatch?.invalidate(); suspendWatch = nil
@@ -179,7 +238,8 @@ final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
   }
 
   private func makeSession() throws -> AVCaptureSession {
-    guard let device = cameraDevice() else { throw CameraError(reason: "no-camera", message: "this Mac has no camera") }
+    guard let device = cameraDevice(skipPreferred: skipPreferred) else { throw CameraError(reason: "no-camera", message: "this Mac has no camera") }
+    runningID = device.uniqueID
     let input = try AVCaptureDeviceInput(device: device)
     let output = AVCaptureVideoDataOutput()
     output.alwaysDiscardsLateVideoFrames = true
@@ -360,6 +420,7 @@ final class CameraHub: @unchecked Sendable {
   private var lastFrame = 0.0
   private var framed = false   // a frame since this start
   private var watchdog: DispatchSourceTimer?
+  private var choiceWatch: NSObjectProtocol?
   let maxConnections = 8
 
   init(log: @escaping (String) -> Void, source: CameraSource = CameraCapture(), firstRetry: Double = 2, frameTimeout: Double = 5,
@@ -371,8 +432,11 @@ final class CameraHub: @unchecked Sendable {
     self.frameTimeout = frameTimeout
     self.firstFrameTimeout = firstFrameTimeout
     capture.onFrame = { [weak self] in self?.frame($0) }
-    capture.onFailure = { [weak self] in self?.failed($0) }
-    capture.onCameraAdded = { [weak self] in self?.retryNow() }
+    capture.onFailure = { [weak self] m in self?.failed(m, noPicture: false) }
+    capture.onCameraAdded = { [weak self] in self?.cameraAdded($0) }
+    choiceWatch = NotificationCenter.default.addObserver(forName: CameraPreference.changed, object: nil, queue: nil) {
+      [weak self] _ in self?.choiceChanged()
+    }
   }
 
   var canAttach: Bool { lock.lock(); defer { lock.unlock() }; return channels.count < maxConnections }
@@ -380,7 +444,8 @@ final class CameraHub: @unchecked Sendable {
   /// GET /camera/status: permission, camera, how many VMs read it now.
   func status() -> [String: Any] {
     lock.lock(); let on = state == "streaming", readers = wanting.count, n = channels.count; lock.unlock()
-    return ["permission": capture.test ? "test" : cameraPermission(), "camera": capture.test ? "test picture" : (cameraDevice()?.localizedName as Any? ?? NSNull()),
+    return ["permission": capture.test ? "test" : cameraPermission(), "camera": capture.test ? "test picture" : (cameraDevice(skipPreferred: capture.skipPreferred)?.localizedName as Any? ?? NSNull()),
+            "chosen": CameraPreference.load()?.name ?? "automatic",
             "on": on, "readers": readers, "connections": n]
   }
 
@@ -485,15 +550,20 @@ final class CameraHub: @unchecked Sendable {
 
   private func stopCapture() {
     lock.lock(); let was = state; state = "idle"; retryDelay = firstRetry; problem = ""; lock.unlock()
+    capture.skipPreferred = false   // the next use tries the chosen camera again
     guard was != "idle" else { return }
     capture.stop()
     log("off (no VM reads it)")
   }
 
-  private func failed(_ message: String) {
+  /// noPicture: streaming but no frame (a virtual camera whose app is not
+  /// running gives none): the next starts take the Automatic camera, until the
+  /// VM stops reading or the chosen camera is connected again.
+  private func failed(_ message: String, noPicture: Bool = false) {
     lock.lock()
     let was = state
     guard was == "streaming" else { lock.unlock(); return }
+    if noPicture { capture.skipPreferred = true }
     state = "idle"
     let targets = wanting.compactMap { channels[$0] }
     let new = problem != message; problem = message
@@ -516,19 +586,33 @@ final class CameraHub: @unchecked Sendable {
       let limit = self.framed ? self.frameTimeout : self.firstFrameTimeout, name = self.cameraName
       self.lock.unlock()
       if !streaming { t?.cancel(); return }
-      if quiet > limit { self.failed("no picture from \(name) for \(Int(limit.rounded())) s") }
+      if quiet > limit { self.failed("no picture from \(name) for \(Int(limit.rounded())) s", noPicture: true) }
     }
     lock.lock(); watchdog?.cancel(); watchdog = t; lock.unlock()
     t.resume()
   }
 
   /// A camera was connected: while VMs want one and none runs, try at once.
-  private func retryNow() {
+  /// chosen: it is the chosen camera and another one runs: switch to it.
+  private func cameraAdded(_ chosen: Bool) {
+    if chosen { capture.skipPreferred = false }
     lock.lock()
     let go = state == "idle" && !wanting.isEmpty
-    if go { state = "starting"; retryDelay = firstRetry }
+    let change = chosen && state == "streaming" && !wanting.isEmpty
+    if go || change { state = "starting"; retryDelay = firstRetry }
     lock.unlock()
     if go { log("a camera was connected: trying again"); startCapture() }
+    else if change { capture.stop(); log("the chosen camera was connected: switching to it"); startCapture() }
+  }
+
+  /// Settings' Camera changed: a running camera is picked again at once.
+  private func choiceChanged() {
+    capture.skipPreferred = false
+    lock.lock()
+    let change = state == "streaming" && !wanting.isEmpty
+    if change { state = "starting"; retryDelay = firstRetry }
+    lock.unlock()
+    if change { capture.stop(); log("the camera choice changed: picking again"); startCapture() }
   }
 
   /// The camera failed while VMs still want it (another app took it, the
