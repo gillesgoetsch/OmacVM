@@ -59,10 +59,11 @@ EOF
 printf '#!/bin/bash\n[[ -s $2 ]] || { echo "objdump: $2: file format not recognized" >&2; exit 1; }\necho "  SONAME               $(head -n1 "$2")"\n' > "$T/bin/objdump"
 cat > "$T/bin/nm" <<'EOF'
 #!/bin/bash
-[[ -s $3 ]] || { echo "nm: $3: no symbols" >&2; exit 1; }
 if [[ $2 == --undefined-only ]]; then
-  awk '{ print "                 U " $0 }' "$3"
+  [[ -r $3 ]] || { echo "nm: $3: unreadable" >&2; exit 1; }
+  awk 'NF > 0 { print "                 U " $0 }' "$3"
 else
+  [[ -s $3 ]] || { echo "nm: $3: no symbols" >&2; exit 1; }
   awk 'NR > 1 { if ($0 ~ /^[A-Za-z] /) print "0000000000001000 " $0; else print "0000000000001000 T " $0 }' "$3"
 fi
 EOF
@@ -185,6 +186,27 @@ out=$(run --lib); expect "another soname: --lib names nothing" "1:" "$?:$out"
 guest
 out=$(FAKE_BUILD=$'libaquamarine.so.14\n_ZN10Aquamarine8CBackend6createEv\n_ZN10Aquamarine17CDRMAtomicRequest17planePropsHotspotEv' run)
 has "a symbol of the installed library missing: not installed" "lacks symbols of the installed library" "$out"
+guest
+printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+: > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run); expect "an unimported weak function with empty Hyprland imports may go: exit 0" 0 $?
+expect "a cached build with dropped-weak loads while Hyprland does not import it" "$T/root/$AQ/$V" "$(run --lib)"
+printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv' > "$T/root/usr/bin/Hyprland"
+out=$(run --env); expect "a later Hyprland importing a dropped weak symbol: --env names nothing" "1:" "$?:$out"
+out=$(run --status); has "a later Hyprland importing a dropped weak symbol: --status says so" "dropped weak symbols did not verify against Hyprland" "$out"
+rm -f "$T/root/usr/bin/Hyprland"
+out=$(run --env); expect "Hyprland missing with dropped-weak present: --env fails closed" "1:" "$?:$out"
+guest
+printf 'libaquamarine.so.14\n' > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+out=$(FAKE_BUILD=$OURS run)
+has "an empty stock nm dump (exit 0, no symbols): not installed" "lacks symbols of the installed library" "$out"
+guest
+printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@AQ_1\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run)
+has "a non-default versioned weak function (@) imported unversioned: not installed" "lacks symbols of the installed library" "$out"
 guest
 printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
 mkdir -p "$T/root/usr/bin"
