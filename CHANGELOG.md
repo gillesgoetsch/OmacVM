@@ -3,7 +3,7 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## 3.6.2 (unreleased)
+## 3.7.0 (unreleased)
 
 - **Pick the VM's camera**: Settings, Sharing & Devices, **Camera** chooses which of the Mac's
   cameras Linux apps get as Mac Camera: a display's or USB camera, an iPhone, or a virtual camera
