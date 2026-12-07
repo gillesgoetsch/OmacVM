@@ -77,8 +77,22 @@ has_lib() {   # VERSION: a library file is there
   return 1
 }
 
+# When a build dropped unimported W symbols (listed in dropped-weak), verify the
+# current Hyprland binary still imports none of them; fail closed if unreadable.
+weak_ok() {
+  local dropped=$root/$1/dropped-weak bin=$P/usr/bin/Hyprland hl hit
+  [[ -s $dropped ]] || return 0
+  [[ -f $bin ]] || return 1
+  hl=$(nm -D --undefined-only "$bin" 2>/dev/null) || return 1
+  hit=$(printf '%s\n' "$hl" | awk 'FILENAME == "-" { if (NF > 0) imp[$NF] = 1; next }
+       NF > 0 { s = $NF; v = s; sub(/@@/, "@", v); u = s; sub(/@.*/, "", u)
+                if ((s in imp) || (v in imp) || (u != s && (u in imp))) { print s; exit } }' \
+        - "$dropped") || return 1
+  [[ -z $hit ]]
+}
+
 current() {   # VERSION: built, for this version, from this patch and recipe
-  [[ -n $1 ]] && has_lib "$1" && [[ $(cat "$root/$1/stamp" 2>/dev/null) == "$(stamp_for "$1")" ]]
+  [[ -n $1 ]] && has_lib "$1" && [[ $(cat "$root/$1/stamp" 2>/dev/null) == "$(stamp_for "$1")" ]] && weak_ok "$1"
 }
 
 # Omarchy's own library sends the hotspots (#2973 or the same change upstream:
@@ -96,7 +110,30 @@ failed() {   # VERSION WHY: said, and kept for --status
 # "" for a file that is no library (a failed build leaves an empty one).
 soname() { objdump -p "$1" 2>/dev/null | awk '$1 == "SONAME" { print $2 }' || true; }
 
-symbols() { nm -D --defined-only "$1" 2>/dev/null | awk '{ print $NF }' | sort -u || true; }
+# 0 when BUILT defines every ABI symbol Hyprland needs from SYS, 1 otherwise.
+# Non-W symbols (strong defs, V vtables/typeinfo, u unique globals) are always
+# required. W symbols (weak inline/template copies GCC can inline away when our
+# hotspot patch changes DRM.cpp) are skipped only when Hyprland is readable and
+# does not import them; if Hyprland is absent or unreadable, every W stays required.
+symbols_ok() {
+  local sys=$1 built=$2 dir=$3 bin=$P/usr/bin/Hyprland missing
+  nm -D --defined-only "$sys" > "$dir/sys.nm" 2>/dev/null || return 1
+  [[ -s $dir/sys.nm ]] || return 1
+  nm -D --defined-only "$built" > "$dir/our.nm" 2>/dev/null || return 1
+  awk '{ print $NF }' "$dir/sys.nm" | LC_ALL=C sort -u > "$dir/sys.syms" || return 1
+  awk '{ print $NF }' "$dir/our.nm" | LC_ALL=C sort -u > "$dir/our.syms" || return 1
+  if [[ -f $bin ]] && nm -D --undefined-only "$bin" > "$dir/hl.nm" 2>/dev/null; then
+    awk 'FILENAME == ARGV[1] { if (NF > 0) imp[$NF] = 1; next }
+         { s = $NF; v = s; sub(/@@/, "@", v); u = s; sub(/@.*/, "", u)
+           if (!(NF >= 3 && $(NF-1) == "W") || (s in imp) || (v in imp) || (u != s && (u in imp))) print s }' \
+      "$dir/hl.nm" "$dir/sys.nm" | LC_ALL=C sort -u > "$dir/req.syms" || return 1
+  else
+    cp "$dir/sys.syms" "$dir/req.syms" || return 1
+  fi
+  missing=$(LC_ALL=C comm -23 "$dir/req.syms" "$dir/our.syms") || return 1
+  [[ -z $missing ]] || return 1
+  LC_ALL=C comm -23 "$dir/sys.syms" "$dir/our.syms" > "$dir/dropped-weak" || return 1
+}
 
 # As the build's own user id, in its own WORK folder: the pinned recipe of
 # VERSION (every file checked by its sha256), the patch on top, makepkg. The
@@ -192,14 +229,15 @@ build() {   # 0 = built, current or not needed; 1 = failed
     failed "$version" "${why:-exit $rc}"
   elif [[ -z $ours || $ours != "$(soname "$sys")" ]]; then
     failed "$version" "the build is ${ours:-no library}, Hyprland loads $(soname "$sys")"; rc=1
-  elif [[ -n $(comm -23 <(symbols "$sys") <(symbols "$stage/lib")) ]]; then
+  elif ! symbols_ok "$sys" "$stage/lib" "$stage"; then
     failed "$version" "the build lacks symbols of the installed library: not the recipe it was built from"; rc=1
-  elif [[ $(symbols "$stage/lib") != *planePropsHotspot* ]]; then
+  elif ! grep -q planePropsHotspot "$stage/our.syms"; then
     failed "$version" "the build does not send cursor hotspots"; rc=1
   # The stamp last: a library without its stamp is never loaded.
   elif ! { install -d ${own[@]+"${own[@]}"} -m 0755 "$root/$version" &&
-           rm -f "$root/$version/stamp" "$root/$version/error" "$root/$version"/libaquamarine.so.* &&
+           rm -f "$root/$version/stamp" "$root/$version/error" "$root/$version/dropped-weak" "$root/$version"/libaquamarine.so.* &&
            install ${own[@]+"${own[@]}"} -m 0755 "$stage/lib" "$root/$version/$ours" &&
+           { [[ ! -s $stage/dropped-weak ]] || install ${own[@]+"${own[@]}"} -m 0644 "$stage/dropped-weak" "$root/$version/dropped-weak"; } &&
            stamp_for "$version" > "$stage/stamp" &&
            install ${own[@]+"${own[@]}"} -m 0644 "$stage/stamp" "$root/$version/stamp"; }; then
     failed "$version" "could not install it into $root/$version"; rc=1
@@ -228,6 +266,8 @@ status() {
   if stock_sends; then echo "Omarchy's aquamarine $v sends cursor hotspots (nothing to build)"; return 0; fi
   if current "$v"; then echo "built for aquamarine $v"; return 0; fi
   if [[ -s $root/$v/error ]]; then why="build failed: $(head -n1 "$root/$v/error")"
+  elif has_lib "$v" && [[ $(cat "$root/$v/stamp" 2>/dev/null) == "$(stamp_for "$v")" ]] && ! weak_ok "$v"; then
+    why="dropped weak symbols did not verify against Hyprland"
   elif has_lib "$v"; then why="out of date (another patch or recipe)"
   elif [[ -z $(recipe_for "$v") ]]; then why="no pinned recipe for this version yet"
   else why="not built yet"; fi
