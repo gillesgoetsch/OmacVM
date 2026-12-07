@@ -14,6 +14,9 @@ is the sharp one there. In "Full screen including notch" every one of
 Omarchy's scale presets on that output, set through `omacvm-displays scale`
 (the Mac gives the output a size that fits it first, #355). Omanotch's hidden NOTCH output is left out of its
 display list (Omanotch's patch, src/omanotch/guest/monitor/display-panel.py).
+Omarchy's panel up to 4.5 shows the focused display; 4.6's shows the display
+picked in its own picker and sets each display by name: the VM's outputs go
+through `omacvm-displays scale SCALE OUTPUT` there.
 OUT_DIR gets this folder's manifest.json and placement.sh and a
 .source-sha256 stamp of the panel it was built from. Exit 1 when Omarchy's
 panel has changed so much that the switch no longer fits: then the stock
@@ -47,12 +50,18 @@ PROPS = """
   property bool macExternal: true
   // OmacVM.app: the output in "Full screen including notch" ("" otherwise).
   property string macFullPanel: ""
-  // OmacVM.app: the focused display's width, for the scale hint below.
-  readonly property int macFocusedWidth: {
+"""
+# The display the scale buttons set, for the scale hint: the focused one (up to
+# 4.5), the shown one (4.6).
+PROPS_45 = PROPS + """  // OmacVM.app: the focused display's width, for the scale hint below.
+  readonly property int macScaleWidth: {
     for (var i = 0; i < displays.length; i++)
       if (displays[i] && displays[i].focused) return displays[i].width
     return 0
   }
+"""
+PROPS_46 = PROPS + """  // OmacVM.app: the shown display's width, for the scale hint below.
+  readonly property int macScaleWidth: current ? current.width : 0
 """
 
 FUNCS = """
@@ -78,16 +87,23 @@ FUNCS = """
 
   // ---- OmacVM.app: independent secondary zoom, full-panel sizing, and the
   // main output's scale kept where the screen still follows the window (#738) ----
-  function macScaleManagedFocused() {
-    for (var i = 0; i < displays.length; i++) {
-      var display = displays[i]
-      if (display && display.focused)
-        return (root.macFullPanel !== "" && display.name === root.macFullPanel)
-          || /^Virtual-[1-9][0-9]*$/.test(display.name)
-    }
+"""
+
+# Which displays' scale goes through omacvm-displays: the one named (4.6, whose
+# panel sets each display by name), the focused one (up to 4.5).
+SCALE_ROUTE = """  function macScaleManaged(name) {
+    return (root.macFullPanel !== "" && name === root.macFullPanel) || /^Virtual-[1-9][0-9]*$/.test(name)
+  }
+"""
+
+SCALE_ROUTE_45 = SCALE_ROUTE + """  function macScaleManagedFocused() {
+    for (var i = 0; i < displays.length; i++)
+      if (displays[i] && displays[i].focused) return root.macScaleManaged(displays[i].name)
     return false
   }
+"""
 
+FUNCS_TAIL = """
   Process {
     id: macFullPanelProc
     command: ["omacvm-displays", "fullpanel"]
@@ -209,7 +225,7 @@ SECTION = """          // ---------- OmacVM.app: Mac displays ----------
 # and light ones there (docs/troubleshooting.md, finding 24).
 SCALE_HINT = """          // ---------- OmacVM.app: which scale suits a 4K or 5K display ----------
           Text {
-            visible: root.macFocusedWidth >= 3840
+            visible: root.macScaleWidth >= 3840
             width: parent.width
             leftPadding: Style.space(6)
             rightPadding: Style.space(6)
@@ -229,13 +245,25 @@ COMMONS = "import qs.Commons\n"
 COMMONS_ALIAS = "import qs.Commons as Commons\n"
 
 # (anchor, replacement): every anchor must be found exactly once.
-EDITS = [
+# Both forms: the Mac's state asked when the panel opens, its functions before the button.
+ASK_MAC = ("    if (!stateProc.running) stateProc.running = true\n",
+           "    if (!stateProc.running) stateProc.running = true\n"
+           "    if (!macStateProc.running) macStateProc.running = true\n"
+           "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n")
+
+
+def before_button(funcs: str) -> tuple:
+    return ("  BarIconButton {\n    id: button\n", funcs + "  BarIconButton {\n    id: button\n")
+
+
+# Omarchy's panel up to 4.5: one display, the focused one.
+EDITS_45 = [
     # The VM's outputs through omacvm-displays; anything else stays Omarchy's.
     ('    actionProc.command = ["bash", "-c", "omarchy-hyprland-monitor-scaling " + scale]\n',
      '    actionProc.command = root.macScaleManagedFocused() ? ["/usr/local/bin/omacvm-displays", "scale", String(scale)]\n'
      '      : ["bash", "-c", "omarchy-hyprland-monitor-scaling " + scale]\n'),
     ("  property int enabledDisplayCount: 0\n",
-     "  property int enabledDisplayCount: 0\n" + PROPS),
+     "  property int enabledDisplayCount: 0\n" + PROPS_45),
     ('    if (displays.length > 1) list.push("monitors")\n',
      '    if (displays.length > 1) list.push("monitors")\n'
      '    if (macDisplays) list.push("mac")\n'),
@@ -250,24 +278,53 @@ EDITS = [
      '      return\n'
      '    }\n'
      '    if (focusSection === "monitors" && selectedIndex >= 0 && selectedIndex < displays.length) {\n'),
-    ("    if (!stateProc.running) stateProc.running = true\n",
-     "    if (!stateProc.running) stateProc.running = true\n"
-     "    if (!macStateProc.running) macStateProc.running = true\n"
-     "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"),
-    ("  BarIconButton {\n    id: button\n",
-     FUNCS + "  BarIconButton {\n    id: button\n"),
+    ASK_MAC,
+    before_button(FUNCS + SCALE_ROUTE_45 + FUNCS_TAIL),
     ("          // ---------- Monitors ----------\n",
      SCALE_HINT + "          // ---------- Monitors ----------\n"),
     ("          Item {\n            width: parent.width\n            height: Style.space(4)\n          }\n",
      SECTION + "          Item {\n            width: parent.width\n            height: Style.space(4)\n          }\n"),
 ]
 
+# Omarchy 4.6's panel: a picker of the displays that are on, the one shown
+# (`current`) set by name; one row per section. MAC DISPLAYS goes last, after
+# the layout.
+EDITS_46 = [
+    # The VM's outputs through omacvm-displays, by name; anything else stays Omarchy's.
+    ('  function setScale(name, scale) {\n'
+     '    runAction(["omarchy-hyprland-monitor-scaling", "--monitor", name, scale])\n'
+     '  }\n',
+     '  function setScale(name, scale) {\n'
+     '    runAction(root.macScaleManaged(name) ? ["/usr/local/bin/omacvm-displays", "scale", String(scale), name]\n'
+     '      : ["omarchy-hyprland-monitor-scaling", "--monitor", name, scale])\n'
+     '  }\n'),
+    ("  property var displays: []\n", "  property var displays: []\n" + PROPS_46),
+    ('    if (layoutMovable) list.push("layout")\n',
+     '    if (layoutMovable) list.push("layout")\n'
+     '    if (macDisplays) list.push("mac")\n'),
+    ('    if (section === "layout") return 1\n',
+     '    if (section === "layout") return 1\n'
+     '    if (section === "mac") return 1\n'),
+    ('    if (focusSection === "mirror" && selectedIndex >= 0 && selectedIndex < mirrorModes.length) {\n',
+     '    if (focusSection === "mac") {\n'
+     '      toggleMacExternal()\n'
+     '      return\n'
+     '    }\n'
+     '    if (focusSection === "mirror" && selectedIndex >= 0 && selectedIndex < mirrorModes.length) {\n'),
+    ASK_MAC,
+    before_button(FUNCS + SCALE_ROUTE + FUNCS_TAIL),
+    ("          // ---------- Resolution ----------\n",
+     SCALE_HINT + "          // ---------- Resolution ----------\n"),
+    # The end of the layout section, the last in the column.
+    ("              opacity: shown ? 1 : 0\n            }\n          }\n",
+     "              opacity: shown ? 1 : 0\n            }\n          }\n\n" + SECTION.rstrip("\n") + "\n"),
+]
 
 # Every one of Omarchy's scales in "Full screen including notch" (#355): its
 # presets on that output whatever the size (the Mac gives a size that fits
 # the one picked), labelled as they are, set through omacvm-displays. Not found (Omarchy changed its
 # panel): the panel as Omarchy has it, and the widget still builds.
-OPTIONAL_EDITS = [
+OPTIONAL_EDITS_45 = [
     ("        return Model.availableScales(scalePresets, display.width, display.height)\n",
      "        return root.macFullPanel !== \"\" && display.name === root.macFullPanel ? scalePresets\n"
      "          : Model.availableScales(scalePresets, display.width, display.height)\n"),
@@ -277,6 +334,19 @@ OPTIONAL_EDITS = [
     ("        return Model.cleanScale(scale, display.width, display.height)\n",
      "        return root.macFullPanel !== \"\" && display.name === root.macFullPanel ? normalizeScale(scale)\n"
      "          : Model.cleanScale(scale, display.width, display.height)\n"),
+]
+
+# 4.6 works the scales out per display in `segments` and labels the pills in ScalePill.
+OPTIONAL_EDITS_46 = [
+    ("      var scales = Model.availableScales(scalePresets, display.width, display.height)\n",
+     "      var scales = root.macFullPanel !== \"\" && display.name === root.macFullPanel\n"
+     "        ? Array.prototype.slice.call(scalePresets)\n"
+     "        : Model.availableScales(scalePresets, display.width, display.height)\n"),
+    ('    text: root.current ? Commons.I18n.formatNumber(Model.cleanScale(scaleValue, root.current.width, '
+     'root.current.height)) + "x" : ""\n',
+     '    text: root.current ? Commons.I18n.formatNumber(root.macFullPanel !== "" && root.current.name === root.macFullPanel\n'
+     '      ? root.normalizeScale(scaleValue)\n'
+     '      : Model.cleanScale(scaleValue, root.current.width, root.current.height)) + "x" : ""\n'),
 ]
 
 
@@ -521,16 +591,16 @@ EXTRA_ROW = """          // ---------- OmacVM.app: the Mac's Extra brightness --
 
 """
 
+# Without a brightness section of its own above it, the row brings its own separator.
+EXTRA_ROW_46 = EXTRA_ROW.replace("root.macExtraShown && !root.brightnessAvailable",
+                                 "root.macExtraShown && root.currentBrightness < 0")
+
 # (anchor, replacement) on the panel after EDITS: Omarchy's lines and the ones EDITS wrote.
 EXTRA_EDITS = [
     ('  property string macFullPanel: ""\n', '  property string macFullPanel: ""\n' + EXTRA_PROPS),
-    ('    if (brightnessAvailable) list.push("brightness")\n',
-     '    if (brightnessAvailable) list.push("brightness")\n'
-     '    if (macExtraShown) list.push("extra")\n'),
     ('    if (section === "mac") return 1\n',
      '    if (section === "mac") return 1\n'
      '    if (section === "extra") return 1\n'),
-    ('section === "scale" || section === "mac"\n', 'section === "scale" || section === "mac" || section === "extra"\n'),
     ('    if (focusSection === "mac") {\n',
      '    if (focusSection === "extra") {\n'
      '      toggleMacExtra()\n'
@@ -540,9 +610,27 @@ EXTRA_EDITS = [
     ("    if (!macFullPanelProc.running) macFullPanelProc.running = true\n",
      "    if (!macFullPanelProc.running) macFullPanelProc.running = true\n"
      "    root.askMacExtra()\n"),
-    ("  BarIconButton {\n    id: button\n", EXTRA_FUNCS + "  BarIconButton {\n    id: button\n"),
+    before_button(EXTRA_FUNCS),
+]
+
+EXTRA_EDITS_45 = EXTRA_EDITS + [
+    ('    if (brightnessAvailable) list.push("brightness")\n',
+     '    if (brightnessAvailable) list.push("brightness")\n'
+     '    if (macExtraShown) list.push("extra")\n'),
+    ('section === "scale" || section === "mac"\n', 'section === "scale" || section === "mac" || section === "extra"\n'),
     ("          // ---------- Text size ----------\n", EXTRA_ROW + "          // ---------- Text size ----------\n"),
 ]
+
+EXTRA_EDITS_46 = EXTRA_EDITS + [
+    ('    if (currentBrightness >= 0) list.push("brightness")\n',
+     '    if (currentBrightness >= 0) list.push("brightness")\n'
+     '    if (macExtraShown) list.push("extra")\n'),
+    ("          // ---------- Text size ----------\n", EXTRA_ROW_46 + "          // ---------- Text size ----------\n"),
+]
+
+# Each form of Omarchy's panel: (name, EDITS, OPTIONAL_EDITS, EXTRA_EDITS).
+FORMS = [("up to 4.5", EDITS_45, OPTIONAL_EDITS_45, EXTRA_EDITS_45),
+         ("4.6", EDITS_46, OPTIONAL_EDITS_46, EXTRA_EDITS_46)]
 
 
 def extra_ui_missing(source: pathlib.Path) -> str:
@@ -559,18 +647,18 @@ def extra_ui_missing(source: pathlib.Path) -> str:
     return ""
 
 
-def add_extra(panel: str, source: pathlib.Path) -> str:
+def add_extra(panel: str, source: pathlib.Path, extra_edits: list) -> str:
     """The Extra brightness row, or the panel as it is (and why, on stderr)."""
     missing = extra_ui_missing(source)
     if missing:
         print(f"omacvm.monitor: no Extra brightness switch (Omarchy has no {missing})", file=sys.stderr)
         return panel
-    for anchor, _ in EXTRA_EDITS:
+    for anchor, _ in extra_edits:
         if panel.count(anchor) != 1:
             print(f"omacvm.monitor: no Extra brightness switch (Omarchy's panel changed: {anchor.strip()[:50]!r})",
                   file=sys.stderr)
             return panel
-    for anchor, replacement in EXTRA_EDITS:
+    for anchor, replacement in extra_edits:
         panel = panel.replace(anchor, replacement)
     return panel
 
@@ -600,6 +688,17 @@ def hide_notch(panel: str) -> str:
         return panel
 
 
+def source_digest(source: pathlib.Path) -> str:
+    """Omarchy's whole panel folder as one hash: omacvm-displays builds again
+    when it changes (its panel_digest is the same)."""
+    h = hashlib.sha256()
+    for item in sorted(source.rglob("*")):
+        if item.is_file():
+            h.update(str(item.relative_to(source)).encode() + b"\0")
+            h.update(item.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__.strip(), file=sys.stderr)
@@ -607,24 +706,28 @@ def main() -> int:
     out = pathlib.Path(sys.argv[1])
     source = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else DEFAULT_SOURCE)
     panel = (source / "Panel.qml").read_text()
-    for anchor, replacement in EDITS:
-        if panel.count(anchor) != 1:
-            print(f"omacvm.monitor: Omarchy's display panel changed (no {anchor.strip()[:60]!r})",
+    form = next((f for f in FORMS if all(panel.count(anchor) == 1 for anchor, _ in f[1])), None)
+    if form is None:
+        for name, edits, _, _ in FORMS:
+            missing = next(anchor for anchor, _ in edits if panel.count(anchor) != 1)
+            print(f"omacvm.monitor: Omarchy's display panel changed ({name}: no {missing.strip()[:60]!r})",
                   file=sys.stderr)
-            return 1
+        return 1
+    _, edits, optional_edits, extra_edits = form
+    for anchor, replacement in edits:
         panel = panel.replace(anchor, replacement)
     if COMMONS_ALIAS not in panel:
         if panel.count(COMMONS) != 1:
             print("omacvm.monitor: Omarchy's display panel changed (no single 'import qs.Commons')", file=sys.stderr)
             return 1
         panel = panel.replace(COMMONS, COMMONS + COMMONS_ALIAS)
-    if all(panel.count(anchor) == 1 for anchor, _ in OPTIONAL_EDITS):
-        for anchor, replacement in OPTIONAL_EDITS:
+    if all(panel.count(anchor) == 1 for anchor, _ in optional_edits):
+        for anchor, replacement in optional_edits:
             panel = panel.replace(anchor, replacement)
     else:
         print("omacvm.monitor: Omarchy's scale buttons changed: in full screen including notch "
               "only the scales its size fits", file=sys.stderr)
-    panel = add_extra(panel, source)
+    panel = add_extra(panel, source, extra_edits)
     panel = hide_notch(panel)
     panel = guard_bar(panel)
     out.mkdir(parents=True, exist_ok=True)
@@ -636,8 +739,7 @@ def main() -> int:
     shutil.copy2(HERE / "placement.sh", out / "placement.sh")
     shutil.copy2(HERE / "LICENSE", out / "LICENSE")
     (out / "placement.sh").chmod(0o755)
-    digest = hashlib.sha256((source / "Panel.qml").read_bytes()).hexdigest()
-    (out / ".source-sha256").write_text(digest + "\n")
+    (out / ".source-sha256").write_text(source_digest(source) + "\n")
     return 0
 
 
