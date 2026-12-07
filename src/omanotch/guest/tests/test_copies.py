@@ -24,6 +24,7 @@ GUEST = ROOT / "src/omanotch/guest"
 SHELLS = ROOT / "src/tests/omarchy-shell"
 MAC, UPSTREAM = "omarchy-mac-ba546a61", "omarchy-a06ec133"
 UP45 = "omarchy-ac2690cd"   # Omarchy 4.5.0
+UP46 = "omarchy-1b37ae97"   # Omarchy 4.6.0
 USER = "tester"
 PIN = "import QtQuick 6.11 // omacvm #376: QtQuick's own Color (Qt 6.12) would hide Omarchy's"
 
@@ -191,8 +192,9 @@ class Copies(unittest.TestCase):
                 self.assertEqual(self.restarts, n, "nothing changed: no restart")
 
     def test_unchanged_copy_follows_an_update(self):
-        # Also the move of a 4.0 VM to Omarchy 4.5 (OmacVM.app's Move to Omarchy 4.5).
-        for old, new in ((MAC, UPSTREAM), (UPSTREAM, MAC), (MAC, UP45), (UPSTREAM, UP45)):
+        # Also the move of a 4.0 VM to Omarchy 4.5 (OmacVM.app's Move to Omarchy 4.5)
+        # and Omarchy's update from 4.5 to 4.6.
+        for old, new in ((MAC, UPSTREAM), (UPSTREAM, MAC), (MAC, UP45), (UPSTREAM, UP45), (UP45, UP46)):
             with self.subTest(f"{old} -> {new}"):
                 self.reset(old)
                 self.follow(install=True)
@@ -232,6 +234,24 @@ class Copies(unittest.TestCase):
         self.assertIn("notchParkedScreen", (self.copy() / "widgets/Workspaces.qml").read_text())
         # ... and the bar's NOTCH surface loads that widget (#760).
         self.assertEqual(text.count("pool ? pool.notchRole : \"\", root.notchWorkspacesComponent, firstParty)"), 1)
+        self.assertNotIn("NOTCH workspaces", self.check())
+
+    def test_your_edits_stay_through_the_update_to_46(self):
+        # A 4.5 copy with an edit in the patch's own part: Omarchy 4.6's bar
+        # with the patch, and the edit (#877: no ScreenMoveRemap there).
+        self.reset(UP45)
+        self.follow(install=True)
+        mine = self.quiet_line(self.patched("bar", UP45), self.patched("bar", UP46))
+        self.edit(self.entry(), mine, mine + "  // mine: stays\n")
+        self.shell("bar", UP46)
+        self.shell("background", UP46)
+        self.assertEqual(self.follow(), 0)
+        text = self.entry().read_text()
+        self.assertEqual(text.replace(mine + "  // mine: stays\n", mine), self.patched("bar", UP46).decode())
+        self.assertNotIn("ScreenMoveRemap", text)
+        self.assertEqual(self.check()["bar copy"][0], "ok")
+        self.assertEqual(self.entry("background").read_bytes(), self.patched("background", UP46))
+        self.assertIn("notchParkedScreen", (self.copy() / "widgets/Workspaces.qml").read_text())
         self.assertNotIn("NOTCH workspaces", self.check())
 
     def test_your_edits_stay_when_they_merge(self):
@@ -376,8 +396,8 @@ class Copies(unittest.TestCase):
         self.assertIn("// newer patch", text)
 
     # What each older bar patch left out, made from this one (so the inputs
-    # follow it): v42 (#765) without step 11 (#760), 3.4.2's v41 without
-    # step 10 either.
+    # follow it): v44 (#849) as this one on Omarchy 4.5, v42 (#765) without
+    # step 11 (#760), 3.4.2's v41 without step 10 either.
     STEP_11 = ("    # 11. Omarchy 4.5: the NOTCH bar's workspaces from the copy (#760).\n"
                "    if form45:\n        text = workspaces_45(text)\n",
                '    "  function notchRegistryComponent(name, entry, custom, role, ours, firstParty) {\\n",  # 11. NOTCH\'s workspaces (#760)\n',
@@ -385,36 +405,36 @@ class Copies(unittest.TestCase):
                '    "      return root.notchRegistryComponent(registryName, w[registryName], customType, '
                'pool ? pool.notchRole : \\"\\", root.notchWorkspacesComponent, firstParty)\\n",  # 11.\n',
                '    "skip: root.notchSkipOn, workspaces: root.notchWorkspacesFrom(),\\n",  # 11.\n')
-    STEP_10 = ("    if form45:\n        text = peek_45(text)\n",
+    STEP_10 = ("    if form46:\n        text = peek_46(text)\n    elif form45:\n        text = peek_45(text)\n",
                '    "hovered && root.notchPeeksAt(barWindow, parent, point.position, ",       # 10. the peek where the indicators are\n',
                '    "    onNotchPeekPlaceChanged: if (notchPeekBlock) Qt.callLater(root.notchIndicatorTick)\\n",  # 10.\n')
 
     def older_patcher(self, real, version):
         cur = int(re.search(r"^VERSION = (\d+)$", real, re.M).group(1))
         old = real.replace("VERSION = %d\n" % cur, "VERSION = %d\n" % version)
-        for piece in self.STEP_11 + (self.STEP_10 if version < 42 else ()):
+        for piece in (self.STEP_11 if version < 43 else ()) + (self.STEP_10 if version < 42 else ()):
             self.assertEqual(old.count(piece), 1, piece)
             old = old.replace(piece, "")
         return old
 
     def test_a_45_copy_from_an_older_bar_patch_with_your_edit_becomes_the_current_one(self):
-        # 3.4.2's patch (v41) or #765's (v42) made a 4.5 VM's copy, which has
-        # an edit of the owner's; this patch (v44: a drag from the strip, #849;
-        # v43: the NOTCH bar's workspaces from the copy, #760; v42's
-        # indicators' peek, #763 #764) merges in,
-        # the edit stays, the widget stays patched, and patching again
-        # changes nothing.
+        # 3.4.2's patch (v41), #765's (v42) or #849's (v44) made a 4.5 VM's
+        # copy, which has an edit of the owner's; this patch (v45: Omarchy
+        # 4.6, #877; v44: a drag from the strip, #849; v43: the NOTCH bar's
+        # workspaces from the copy, #760; v42's indicators' peek, #763 #764)
+        # merges in, the edit stays, the widget stays patched, and patching
+        # again changes nothing.
         real = (self.lib / "bar/apply-patch.py").read_text()
         cur = int(re.search(r"^VERSION = (\d+)$", real, re.M).group(1))
-        self.assertEqual(cur, 44)
-        for version in (41, 42):
+        self.assertEqual(cur, 45)
+        for version in (41, 42, 44):
             with self.subTest(version=version):
                 (self.lib / "bar/apply-patch.py").write_text(self.older_patcher(real, version))
                 self.reset(UP45)
                 self.follow(install=True)
                 text = self.entry().read_text()
                 self.assertIn("// omarchy-notch-bar patch v%d\n" % version, text)
-                self.assertNotIn("notchRegistryComponent", text)
+                self.assertEqual("notchRegistryComponent" in text, version >= 43)
                 self.assertEqual("root.notchPeeksAt(barWindow" in text, version >= 42)
                 mine = self.quiet_line(self.entry().read_bytes(), self.patched("bar", UP45))
                 self.edit(self.entry(), mine, mine + "  // mine: stays\n")

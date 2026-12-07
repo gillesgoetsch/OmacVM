@@ -5,8 +5,8 @@
 
 With node installed, the patch's startup and watchdog logic also runs against
 fake state files: the right bar from the first frame after login. RealOmarchy
-runs it on Omarchy's own Bar.qml as omarchy-mac, upstream (October 2026) and
-Omarchy 4.5.0 have it (src/tests/omarchy-shell).
+runs it on Omarchy's own Bar.qml as omarchy-mac, upstream (October 2026),
+Omarchy 4.5.0 and 4.6.0 have it (src/tests/omarchy-shell).
 """
 import json
 import os
@@ -178,7 +178,7 @@ class Patch(unittest.TestCase):
         self.text = patched()
 
     def test_version(self):
-        self.assertEqual(V, 44)
+        self.assertEqual(V, 45)
         self.assertIn(VERSION_LINE, self.text)
 
     def test_state_files_read_fresh_after_reload(self):
@@ -603,20 +603,31 @@ def patch_file(path):
 
 
 def is_45(stock):
-    """Omarchy 4.5's bar (a widget pool per bar surface, GridLayout lists)."""
+    """Omarchy 4.5's bar and later (a widget pool per bar surface, GridLayout
+    lists)."""
     return "  component WidgetPool: Item {\n" in stock
+
+
+def is_46(stock):
+    """Omarchy 4.6's bar (each bar surface is only its strip)."""
+    return "    property int surfaceThickness: thickness\n" in stock
+
+
+SHELL_45 = SHELL_DIR / "omarchy-ac2690cd/shell/plugins/bar/Bar.qml"
+SHELL_46 = SHELL_DIR / "omarchy-1b37ae97/shell/plugins/bar/Bar.qml"
 
 
 class RealOmarchy(unittest.TestCase):
     """Omarchy's own Bar.qml: omarchy-mac's (what 4.0 VMs have), upstream's
     from October 2026 (notch floor from display-cutouts.json, a thickness per
-    screen, the centre's hover area up to the anchor widget) and Omarchy
+    screen, the centre's hover area up to the anchor widget), Omarchy
     4.5.0's (each bar surface spans its screen, a widget pool, three centre
-    sections)."""
+    sections) and 4.6.0's (each bar surface is only its strip)."""
 
     def setUp(self):
-        self.assertEqual(len(SHELLS), 3, SHELLS)
-        self.assertEqual(sum(is_45(b.read_text()) for b in SHELLS), 1)
+        self.assertEqual(len(SHELLS), 4, SHELLS)
+        self.assertEqual(sum(is_45(b.read_text()) for b in SHELLS), 2)
+        self.assertEqual([b for b in SHELLS if is_46(b.read_text())], [SHELL_46])
         self.dir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
 
@@ -647,6 +658,8 @@ class RealOmarchy(unittest.TestCase):
     def test_omarchys_own_conditions_stay(self):
         for name, stock in self.each():
             full = self.full(stock)
+            if is_46(stock):
+                continue   # Omarchy46.test_omarchys_own_conditions_stay
             visible = re.search(r"^    visible: !remapGuard\.remapping(.*)$", stock, re.M).group(1)
             self.assertIn("    visible: !remapGuard.remapping%s && !notchRemap.remapping\n" % visible, full)
             # Ordinary bars: Omarchy's height and how far it parks a hidden bar.
@@ -699,7 +712,7 @@ class RealOmarchy(unittest.TestCase):
         # 4.5's bar window spans its screen and draws the strip at its edge.
         # The parked copy (1 px), NOTCH's and FullPanel's bar are only their
         # strip: the window, the strip in it, the zone it reserves.
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         full = self.full(stock)
         self.assertIn('    implicitHeight: root.vertical ? 0 : (barWindow.notchRole === "" ? '
                       '(screen ? screen.height : thickness) : barWindow.parkedSize)\n', full)
@@ -716,12 +729,20 @@ class RealOmarchy(unittest.TestCase):
         self.assertEqual(full.count("mask: dragActive ? null : (underFullscreen ? noInputRegion : stripInputRegion)"), 1)
         self.assertEqual(full.count("ScreenMoveRemap {"), stock.count("ScreenMoveRemap {"))
 
+    def pools(self):
+        """Omarchy 4.5's and 4.6's bars (a widget pool per bar surface)."""
+        for bar in (SHELL_45, SHELL_46):
+            with self.subTest(omarchy=bar.parts[-5]):
+                yield bar.read_text()
+
     def test_45_centre_sections_around_the_housing(self):
         # centerBegin ends left of the housing, the center box and centerEnd
         # start right of it (4.0's look); vertical bars and the sections
         # beside the right one (4.5's own notch layout) as Omarchy has them.
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
-        full = self.full(stock)
+        for stock in self.pools():
+            self.centre_sections(self.full(stock))
+
+    def centre_sections(self, full):
         self.assertEqual(full.count("notchLayout: barWindow.notchLayout"), 1)
         self.assertEqual(full.count("notchLayout: centerRoot.notchLayout"), 1)
         sections = full[full.index("  component CenterSections: Item {"):full.index("  component CenterBox: Item {")]
@@ -737,8 +758,10 @@ class RealOmarchy(unittest.TestCase):
     def test_45_list_widths_at_rest(self):
         # A 4.5 list's items by their place in its keys (a drag's spacers and
         # the Repeater are no items of it); the indicators count at rest.
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
-        full = self.full(stock)
+        for stock in self.pools():
+            self.list_widths(self.full(stock))
+
+    def list_widths(self, full):
         widths = re.search(r"    readonly property var notchWidths: \{\n(.*?)\n    \}\n", full, re.S).group(1)
         rest = re.search(r"    readonly property real notchRest: \{\n(.*?)\n    \}\n", full, re.S).group(1)
         more = re.search(r"    readonly property real notchPeekMore: \{\n(.*?)\n    \}\n", full, re.S).group(1)
@@ -762,8 +785,13 @@ console.log(JSON.stringify([notchWidths, (function () { REST })(), (function () 
         # What Skip the notch decides by on 4.5 (the lists' widths, their rest,
         # the indicators' rest) reads no laid-out width: the slots force the
         # layout's polish while it is counted, a binding loop QML drops (#757).
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
-        full = self.full(stock)
+        for stock in self.pools():
+            self.no_laid_out_width(self.full(stock))
+        for name, other in self.each():
+            if not is_45(other):
+                self.assertIn("readonly property real notchContentWidth: implicitWidth\n", self.full(other))
+
+    def no_laid_out_width(self, full):
         widths = re.search(r"    readonly property var notchWidths: \{\n(.*?)\n    \}\n", full, re.S).group(1)
         rest = re.search(r"    readonly property real notchPeekRest: (.*)\n", full).group(1)
         for text in (widths, rest):
@@ -774,9 +802,6 @@ console.log(JSON.stringify([notchWidths, (function () { REST })(), (function () 
         # The slot's own width: 4.5's widget width (a drag changes only the
         # length it asks for), 4.0's its implicit width.
         self.assertIn("readonly property real notchContentWidth: widgetWidth\n", full)
-        for name, other in self.each():
-            if not is_45(other):
-                self.assertIn("readonly property real notchContentWidth: implicitWidth\n", self.full(other))
 
     def test_an_older_patcher_puts_its_own_back(self):
         # 3.1.4's patcher (v22) does not take this file for its own: it patches
@@ -848,12 +873,13 @@ console.log(JSON.stringify(out))
             backup.write_text(stock)
             # An older version (3.1.2 had v21; 3.4.0 v37; v38 = the test builds of
             # #733 and #735 alone; 3.4.1 v39; v40 = #759 alone; 3.4.2 v41; v42 =
-            # #765 alone; this one 3.4.3's v43), a version line alone, each
-            # piece missing.
-            olds = [full.replace(VERSION_LINE, "// omarchy-notch-bar patch v%d" % v) for v in (21, 37, 38, 39, 40, 41, 42)]
+            # #765 alone; 3.4.3 v43; v44 = #849; this one Omarchy 4.6's v45), a
+            # version line alone, each piece missing.
+            olds = [full.replace(VERSION_LINE, "// omarchy-notch-bar patch v%d" % v) for v in (21, 37, 38, 39, 40, 41, 42, 43, 44)]
             olds.append(VERSION_LINE + "\n")
             mod = load_patch()
-            olds += [full.replace(p, "") for p in (mod.PIECES_45 if is_45(stock) else mod.PIECES)]
+            pieces = mod.PIECES_46 if is_46(stock) else mod.PIECES_45 if is_45(stock) else mod.PIECES
+            olds += [full.replace(p, "") for p in pieces]
             for old in olds:
                 bar.write_text(old)
                 out = patch_file(bar)
@@ -872,7 +898,9 @@ console.log(JSON.stringify(out))
     def test_unknown_form_stops_and_writes_nothing(self):
         for name, stock in self.each():
             f = self.dir / "Bar.qml"
-            changed = stock.replace("    visible: !remapGuard.remapping", "    visible: !remapGuard.remapping && root.ready", 1)
+            visible = "    visible: cutoutWaitOver || !cutoutPending\n" if is_46(stock) else "    visible: !remapGuard.remapping"
+            self.assertEqual(stock.count(visible), 1)
+            changed = stock.replace(visible, visible.rstrip("\n") + " && root.ready" + visible[len(visible.rstrip("\n")):], 1)
             f.write_text(changed)
             out = patch_file(f)
             self.assertNotEqual(out.returncode, 0)
@@ -1627,7 +1655,9 @@ class FullPanelZone(unittest.TestCase):
         return json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, text=True).stdout)
 
     def expr(self, text, name):
-        """A window property's expression, with its continuation lines."""
+        """A window property's expression, with its continuation lines (the
+        bar's own window: 4.6 has its mist's before it)."""
+        text = text[max(0, text.find("  component BarPanel: PanelWindow {")):]
         m = re.search(r"^    %s: (.*\n(?:      .*\n)*)" % name, text, re.M)
         return " ".join(m.group(1).split()) if m else None
 
@@ -1655,7 +1685,7 @@ for (const [role, parkedSize] of [["", STOCK], ["parked", 1], ["notch", 34], ["f
   const barWindow = { notchRole: role, parked: role === "parked", parkedSize: parkedSize, thickness: STOCK,
                       notchPanelFit: notchPanelFit };
   barWindow.notchPanelZone = ZONEPROP;
-  const thickness = STOCK;
+  const thickness = STOCK, surfaceThickness = STOCK;
   const mode = MODE;
   let px = null;
   if (mode === "Auto") px = role === "" ? STOCK : parkedSize;
@@ -1707,13 +1737,15 @@ console.log(JSON.stringify(out));
                 self.assertNotIn("parkedSize", zone)
 
     def test_45_only_fullpanels_zone_changes(self):
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
-        full = self.full(stock)
-        self.assertEqual(self.expr(full, "exclusiveZone"),
-                         'barWindow.notchRole === "" ? thickness : barWindow.notchRole === "fullpanel" ? '
-                         'barWindow.notchPanelZone : barWindow.parkedSize')
-        self.assertEqual(self.expr(full, "exclusionMode"), "barWindow.parked ? ExclusionMode.Ignore : ExclusionMode.Normal")
-        self.assertNotIn('property: "exclusiveZone"', full)
+        # 4.6 reserves the thickness its surface settled to.
+        for bar, thickness in ((SHELL_45, "thickness"), (SHELL_46, "surfaceThickness")):
+            with self.subTest(omarchy=bar.parts[-5]):
+                full = self.full(bar.read_text())
+                self.assertEqual(self.expr(full, "exclusiveZone"),
+                                 'barWindow.notchRole === "" ? %s : barWindow.notchRole === "fullpanel" ? '
+                                 'barWindow.notchPanelZone : barWindow.parkedSize' % thickness)
+                self.assertEqual(self.expr(full, "exclusionMode"), "barWindow.parked ? ExclusionMode.Ignore : ExclusionMode.Normal")
+                self.assertNotIn('property: "exclusiveZone"', full)
 
     def zones(self, cases):
         text = patched()
@@ -2387,7 +2419,7 @@ strip("left the strip", -1);
         # under a still pointer: their slot's place (every item up to the
         # window, Skip the notch's place and peek) bumps a counter the span
         # reads, after the change (Qt.callLater), never inside it.
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
         f = d / "Bar.qml"
@@ -2428,6 +2460,372 @@ console.log(JSON.stringify(out));
         self.assertEqual(out[6], "")                   # other slots: nothing to watch
 
 
+# Omarchy 4.6 on the same fake bars: no peek of the whole bar, each indicators
+# widget takes any number of hovers (setIndicatorItemHovered), which the strip
+# and the bar's hover add to on the bars they are for.
+PEEK_46 = (PEEK.replace('var moduleSlots = [], calls = [];',
+                        'var moduleSlots = [], calls = [], notchIndicatorOpen = {};\n'
+                        'var position = "top", notchParked = true, notchPanelOn = false, notchPanelScreen = "";')
+           .replace('           mapToItem: function(to, x, y) { return { x: this.ax - (to.ax || 0) + x, y: y } } };',
+                    '           mapToItem: function(to, x, y) { return { x: this.ax - (to.ax || 0) + x, y: y } },\n'
+                    '           activeItem: ind ? { setIndicatorItemHovered: function(on, who) {\n'
+                    '             calls.push(win.screen.name + " " + who + " " + on) } } : {} };')
+           .replace('root.setBarHovered = function(h) { calls.push("bar " + h) };',
+                    'root.notchPeekOn = notchPeekOn; root.notchRoleFor = notchRoleFor; root.notchStripLetGo = notchStripLetGo;\n'
+                    'root.position = "top";')
+           .replace('notchShift: ind && ind.shift ? ind.shift : null,',
+                    'notchShift: ind && ind.shift ? ind.shift : null, notchPeekRest: ind ? w : 0,'))
+
+
+class Omarchy46(unittest.TestCase):
+    """Omarchy 4.6.0's bar: each bar surface is only its strip and settles to
+    a new edge or thickness behind a clear frame, there is no screen move
+    remap, its Variants of bar windows has an id (panels), and the indicators
+    show their hidden ones by their own hover."""
+
+    def setUp(self):
+        self.stock = SHELL_46.read_text()
+        self.assertTrue(is_46(self.stock))
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        f = d / "Bar.qml"
+        f.write_text(self.stock)
+        out = patch_file(f)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.full = f.read_text()
+        f.write_text(SHELL_45.read_text())
+        self.assertEqual(patch_file(f).returncode, 0)
+        self.full45 = f.read_text()
+
+    def window(self, text):
+        return text[text.index("  component BarPanel: PanelWindow {"):text.index("    PopupWindow {")]
+
+    def test_no_screen_move_remap(self):
+        self.assertNotIn("ScreenMoveRemap", self.stock)
+        self.assertNotIn("ScreenMoveRemap", self.full)
+        self.assertNotIn("remapGuard", self.full)
+        # Ours remaps on an output move and at the end of the notch park.
+        self.assertEqual(self.full.count("      id: notchRemap\n"), 1)
+        self.assertIn("    visible: (cutoutWaitOver || !cutoutPending) && !notchRemap.remapping\n", self.full)
+
+    def test_omarchys_own_conditions_stay(self):
+        win = self.window(self.full)
+        # Ordinary bars: the thickness the surface settled to, along its edge.
+        self.assertIn("    implicitWidth: surfaceVertical ? surfaceThickness : 0\n"
+                      '    implicitHeight: surfaceVertical ? 0 : (barWindow.notchRole === "" ? surfaceThickness : barWindow.parkedSize)\n', win)
+        self.assertIn('notchRole === "fullpanel" ? notchPanelFit[0] : barWindow.surfaceThickness\n', win)
+        for edge in ("top", "bottom", "left", "right"):
+            self.assertIn('      %s: barWindow.parked && barWindow.surfaceEdge === "%s" ? -barWindow.parkedSize : 0\n' % (edge, edge), win)
+        self.assertNotIn("root.barHidden && barWindow.surfaceEdge", win)
+        # Its settle, input mask and lint marks stay Omarchy's.
+        stock = self.window(self.stock)
+        for line in ("    property int surfaceThickness: thickness\n", "    function holdSurface() {\n",
+                     "    function follow() {\n", "      if (resizeDue && visible && !root.barHidden && !underFullscreen",
+                     "    mask: underFullscreen && !dragActive ? noInputRegion : null\n",
+                     "      opacity: barWindow.settle === \"\" && !barWindow.resizeDue ? 1 : 0\n",
+                     "    // qmllint disable unresolved-type\n", "    // qmllint enable unresolved-type\n"):
+            self.assertEqual(win.count(line), stock.count(line), line)
+            self.assertGreater(win.count(line), 0, line)
+
+    def test_a_notch_roles_window_is_its_strip(self):
+        win = self.window(self.full)
+        # Its size is the strip's, whatever Omarchy's thickness: nothing to
+        # settle (it would wait for a size the window never takes).
+        self.assertIn('    readonly property bool resizeDue: presented && barWindow.notchRole === "" && '
+                      "(root.vertical !== surfaceVertical || thickness !== surfaceThickness)\n", win)
+        self.assertIn('      height: root.vertical ? parent.height : (barWindow.notchRole === "" ? barWindow.thickness : parent.height)\n', win)
+        strip = win[win.index("      id: barStrip\n"):]
+        # Its background, the console's fill and the content: all clear while
+        # FullPanel's bar is hidden.
+        self.assertEqual(strip.count("visible: !barWindow.notchClear"), 3)
+        self.assertIn("        visible: !barWindow.notchClear && opacity > 0 && (root.transparent || root.glassy)\n", strip)
+        self.assertIn("        anchors.topMargin: barWindow.notchPadTop\n        anchors.bottomMargin: barWindow.notchPadBottom\n"
+                      "        visible: !barWindow.notchClear\n", strip)
+
+    def test_the_mist_goes_with_the_parked_bar(self):
+        # None under the parked bar, nor on NOTCH, whose wallpaper is on the
+        # overlay layer over the mist's; bound against modelData on the
+        # delegate so mapping does not trigger a visible binding loop.
+        start = self.full.index("      BarMistPanel {\n")
+        delegate = self.full[start:self.full.index("      }\n", start) + 8]
+        self.assertIn('        visible: root.requestedTransparent && !root.barHidden && '
+                      '["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0\n', delegate)
+        mist = self.full[self.full.index("  component BarMistPanel: PanelWindow {"):self.full.index("  component BarPanel: PanelWindow {")]
+        self.assertNotIn("notchRoleFor(screen)", mist)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_mist_under_fullpanels_bar_is_from_its_strip(self):
+        # None under the parked bar or on NOTCH, where the mist is not shown.
+        js = """
+var main = { name: "Virtual-1" }, other = { name: "Virtual-2" }, role = {};
+function thicknessFor(screen) { return 30 }
+function notchRoleFor(screen) { return role[screen.name] || "" }
+var panels = { instances: [{ screen: other, parkedSize: 30 }, { screen: main, parkedSize: 38 }] };
+function mistDepthFor(screen) {%s}
+var out = [mistDepthFor(main)];
+role["Virtual-1"] = "fullpanel";
+out.push(mistDepthFor(main), mistDepthFor(other));
+role["Virtual-1"] = "parked"; role["Virtual-2"] = "notch";
+out.push(mistDepthFor(main), mistDepthFor(other));
+console.log(JSON.stringify(out));
+""" % function(self.full, "mistDepthFor")
+        out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [45, 57, 45, 0, 0])
+
+    def test_the_bar_windows_keep_their_name(self):
+        self.assertEqual(self.full.count("    id: panels\n"), 1)
+        self.assertEqual(self.full.count("  readonly property var notchBarVariants: panels\n"), 1)
+        self.assertNotIn("id: notchBarVariants", self.full)
+        # Omarchy's own question whether every bar is drawn.
+        self.assertIn("    return panels.instances.every(panel => panel.presented) &&\n", self.full)
+
+    def test_the_same_code_as_45(self):
+        # Where 4.6's bar is 4.5's, the patch is too: only the strip's hover
+        # and what the hover reads are 4.6's own.
+        names = re.findall(r"^  function (notch\w+)\(", self.full45, re.M)
+        self.assertGreater(len(names), 50)
+        own = {"notchHover", "notchIndicatorTick", "notchPeekHeldTick", "notchIndicatorSpansNow"}
+        for name in names:
+            if name not in own:
+                self.assertEqual(function(self.full, name), function(self.full45, name), name)
+        # 4.5's hover of the whole bar is not there: only notchHover's
+        # branches for the older bars name it, after 4.6's own.
+        for name in ("notchPeekHeld", "centerSectionRevealHeld"):
+            self.assertFalse(name in self.stock or name in self.full, name)
+        hover = function(self.full, "notchHover")
+        self.assertLess(hover.index("    if (!stock) {"), hover.index("root.setBarHovered(peek)"))
+
+    def test_the_bars_hover(self):
+        loader = self.window(self.full)
+        loader = loader[loader.index("        sourceComponent: root.vertical ? verticalBar : horizontalBar\n"):]
+        self.assertIn("          readonly property bool peeking: hovered && barWindow.notchLayout && root.notchPeeksAt(barWindow, parent, "
+                      "point.position, false, null, root.notchIndicatorOpen[barWindow.screen ? String(barWindow.screen.name) : \"\"] === true)\n",
+                      loader)
+        self.assertIn("          onPeekingChanged: root.notchPeekOn(barWindow, notchBarPeek, peeking)\n", loader)
+        self.assertIn("          Component.onDestruction: if (peeking) root.notchPeekOn(barWindow, notchBarPeek, false)\n", loader)
+        # Whether they are open: read once the change is done.
+        self.assertEqual(self.full.count("    onNotchPeekOpenChanged: Qt.callLater(root.notchIndicatorTick)\n"), 1)
+        self.assertIn("notchIndicatorOpen = open", function(self.full, "notchIndicatorTick"))
+        self.assertNotIn("moduleSlots", function(self.full, "notchPeeksAt"))
+
+    def run_js(self, body):
+        funcs = PeekWhereTheIndicatorsAre.FUNCS + ["notchIndicatorOpenNow", "notchPeekOn", "notchRoleFor", "notchStripLetGo"]
+        funcs = "\n".join("function %s(%s) {%s}" % (n, re.search(r"function %s\(([^)]*)\)" % n, self.full).group(1),
+                                                   function(self.full, n)) for n in funcs)
+        js = (PEEK_46.replace("FUNCS", funcs).replace("HOVER", function(self.full, "notchHover"))
+              .replace("LEFT", "771.5").replace("RIGHT", "956.5").replace("BODY", body))
+        out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return {r[0]: r[1] if len(r) == 2 else r[1:] for r in json.loads(out.stdout)}
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_hovers_the_bars_in_the_strip(self):
+        # The strip opens them on the parked bar and NOTCH (what it shows), on
+        # no other display, and lets go on every bar, one that left the strip too.
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true), other = Win("Virtual-2", undefined, false);
+notchBarVariants.instances = [notch, parked, other];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 }), Slot(other, 1164, 32, { full: 84 })];
+strip("left half", 500);
+strip("under the housing", 905);
+strip("on the bell", 1180);
+strip("still on it", 1190);
+strip("past it", 1225);
+strip("on the bell again", 1180);
+notchParked = false;
+strip("left the strip", -1);
+strip("gone", -1);
+""")
+        self.assertEqual(r["left half"], ["free", []])
+        self.assertEqual(r["under the housing"], ["free", []])
+        self.assertEqual(r["on the bell"], ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]])
+        self.assertEqual(r["still on it"], ["free", []])
+        self.assertEqual(r["past it"], ["free", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false",
+                                                 "Virtual-2 omanotch-strip false"]])
+        self.assertEqual(r["on the bell again"], ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]])
+        self.assertEqual(r["left the strip"], ["off", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false",
+                                                       "Virtual-2 omanotch-strip false"]])
+        self.assertEqual(r["gone"], ["off", []])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_takes_their_own_hover_zone(self):
+        # Omarchy 4.6's indicators open over their own hover zone, which
+        # reaches past them on the side they grow toward (84 left of the bell,
+        # half that while they show), never into the housing.
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true);
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
+strip("where the hidden ones open", 1100);
+strip("past it", 1070);
+// Open and laid out: 84 more to the left, the zone half of them past it.
+function lay(ax, w) { moduleSlots.forEach(function(s) { s.ax = ax; s.width = w; s.notchShownX = ax + w }) }
+lay(1080, 116);
+strip("open: half of it", 1040);
+strip("open: past half of it", 1030);
+// Their area took its new width, the list has not laid the slot out yet:
+// the zone stays where the slot is.
+lay(1164, 32);
+strip("at rest", 1100);
+moduleSlots.forEach(function(s) { s.notchPeekShown = 84 });
+strip("open, not laid out yet", 1100);
+moduleSlots = [Slot(parked, 980, 32, { full: 84 }), Slot(notch, 980, 32, { full: 84 })];
+strip("by the housing: under it", 940);
+strip("by the housing: beside it", 960);
+moduleSlots = [Slot(parked, 940, 32, { full: 84 }), Slot(notch, 940, 32, { full: 84 })];
+strip("across the housing's edge: under it", 950);
+strip("across the housing's edge: beside it", 960);
+moduleSlots = [Slot(parked, 700, 32, { full: 84, edge: "start" }), Slot(notch, 700, 32, { full: 84, edge: "start" })];
+strip("left of the housing: under it", 800);
+strip("left of the housing: beside it", 760);
+moduleSlots = [Slot(parked, 760, 32, { full: 84, edge: "start" }), Slot(notch, 760, 32, { full: 84, edge: "start" })];
+strip("across the housing's left edge: under it", 780);
+strip("across the housing's left edge: beside it", 765);
+moduleSlots = [Slot(parked, 880, 32, { full: 84 }), Slot(notch, 880, 32, { full: 84 })];
+strip("all under the housing", 900);
+""")
+        on = ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]]
+        off = ["free", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]]
+        self.assertEqual([r[k] for k in ("where the hidden ones open", "past it")], [on, off])
+        self.assertEqual([r[k] for k in ("open: half of it", "open: past half of it")], [on, off])
+        self.assertEqual([r[k] for k in ("at rest", "open, not laid out yet")], [on, ["free", []]])
+        self.assertEqual([r[k] for k in ("by the housing: under it", "by the housing: beside it")], [off, on])
+        self.assertEqual([r[k] for k in ("across the housing's edge: under it", "across the housing's edge: beside it")],
+                         [off, on])
+        self.assertEqual([r[k] for k in ("left of the housing: under it", "left of the housing: beside it")], [off, on])
+        self.assertEqual([r[k] for k in ("across the housing's left edge: under it",
+                                         "across the housing's left edge: beside it")], [off, on])
+        self.assertEqual(r["all under the housing"], off)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_reads_the_parked_bar_as_laid_out_now(self):
+        # The parked bar draws no frame: its lists lay their slots out when
+        # the strip asks (only the parked bar's, before its spans are read).
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true), polished = [];
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
+moduleSlots.forEach(function(s) {
+  s.parent = { ensurePolished: function() { polished.push(s.win.screen.name); s.ax = 1080; s.width = 116; s.notchShownX = 1196 } } });
+strip("open, laid out at the hover", 1050);
+out.push(["polished", polished]);
+""")
+        self.assertEqual(r["open, laid out at the hover"], ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]])
+        self.assertEqual(r["polished"], ["Virtual-1"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_lets_go_when_it_says_nothing_more(self):
+        # Parked or back, hidden, under a full screen window, off the top edge:
+        # notchcast's hover does not come, the strip's hover goes anyway.
+        self.assertIn('''  Connections {
+    target: root
+    function onNotchParkedChanged() { root.notchStripLetGo() }
+    function onNotchParkedScreenChanged() { root.notchStripLetGo() }
+    function onBarHiddenChanged() { if (root.barHidden) root.notchStripLetGo() }
+    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchStripLetGo() }
+    function onPositionChanged() { if (root.position !== "top") root.notchStripLetGo() }
+  }
+''', self.full)
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true);
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84 }), Slot(notch, 1164, 32, { full: 84 })];
+strip("on the bell", 1180);
+calls = []; notchStripLetGo(); out.push(["let go", root.notchPeeking, calls]);
+calls = []; notchStripLetGo(); out.push(["again", calls]);
+strip("on the bell again", 1180);
+root.position = "bottom";
+strip("off the top edge", 1180);
+strip("still there", 1180);
+""")
+        self.assertEqual(r["let go"], [False, ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]])
+        self.assertEqual(r["again"], [])
+        self.assertEqual(r["on the bell again"], ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]])
+        self.assertEqual(r["off the top edge"], ["off", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]])
+        self.assertEqual(r["still there"], ["off", []])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_their_hover_zone_only_where_they_open(self):
+        # Omarchy's hover zone of theirs: off (its hover let go) on every bar
+        # in the notch strip, where the bar's hover and the strip's take its
+        # place, also with Skip the notch off; Omarchy's own elsewhere. It
+        # follows the bar into the strip and out.
+        self.assertNotIn("hiddenBlockZone", function(self.full45, "notchPeekApply"))
+        self.assertIn("    onNotchInStripChanged: notchPeekApply()\n", self.full)
+        js = """
+var out = [];
+function at(item) { return function(to, x, y) { return { x: item.x + x, y: y } } }
+// The zone starts the other way: what shows is what notchPeekApply set.
+function run(name, inStrip, shift) {
+  var zone = { objectName: "hiddenBlockZone", visible: inStrip }, hovered = [];
+  var area = { x: 0, parent: { x: 0 } };
+  area.parent.mapToItem = at(area.parent);
+  var slot = { notchPeekBlock: { parent: area }, notchShift: shift || null, notchInStrip: inStrip, notchPeekOffset: 0, notchPeekMove: {},
+               activeItem: { children: [{}, zone], setIndicatorAreaHovered: function(h) { hovered.push(h) } } };
+  slot.slot = slot;
+  with (slot) { (function() {%s})() }
+  out.push([name, zone.visible, hovered]);
+}
+run("not in the strip", false);
+run("in the strip, Skip the notch off", true);
+run("in the strip, Skip the notch on", true, { n: 1164, x: 0 });
+run("opened elsewhere", true, { n: 1164, x: 0, peekAt: 640 });
+run("hidden", true, { n: 1164, x: 0, peekHidden: true });
+console.log(JSON.stringify(out));
+""" % function(self.full, "notchPeekApply")
+        out = subprocess.run(["node", "-"], input=js, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual({r[0]: r[1:] for r in json.loads(out.stdout)}, {
+            "not in the strip": [True, []], "in the strip, Skip the notch off": [False, [False]],
+            "in the strip, Skip the notch on": [False, [False]],
+            "opened elsewhere": [False, [False]], "hidden": [False, [False]]})
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_strip_holds_between_their_places(self):
+        # Skip the notch opens their hidden ones left of the housing (640):
+        # the strip opens them there or on the bell, and the stretch between
+        # (the housing too) only keeps them open.
+        r = self.run_js("""
+var parked = Win("Virtual-1", undefined, true), notch = Win("NOTCH", undefined, true);
+notchBarVariants.instances = [notch, parked];
+moduleSlots = [Slot(parked, 1164, 32, { full: 84, shift: { x: 0, n: 1164, peekAt: 640 } }),
+               Slot(notch, 1164, 32, { full: 84, shift: { x: 0, n: 1164, peekAt: 640 } })];
+strip("from rest: under the housing", 860);
+strip("from rest: on a hidden one", 650);
+strip("open: under the housing", 860);
+strip("open: on the bell", 1180);
+strip("open: left of the hidden ones", 600);
+""")
+        on = ["free", ["Virtual-1 omanotch-strip true", "NOTCH omanotch-strip true"]]
+        off = ["free", ["Virtual-1 omanotch-strip false", "NOTCH omanotch-strip false"]]
+        self.assertEqual(r["from rest: under the housing"], ["free", []])
+        self.assertEqual(r["from rest: on a hidden one"], on)
+        self.assertEqual(r["open: under the housing"], ["free", []])
+        self.assertEqual(r["open: on the bell"], ["free", []])
+        self.assertEqual(r["open: left of the hidden ones"], off)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_the_bars_hover_takes_its_own_bar_only(self):
+        # The bar's hover (who: its handler) on FullPanel's bar: only that
+        # bar's indicators; letting go on every bar. Whether they are open,
+        # by screen, as their slots last said.
+        r = self.run_js("""
+notchParked = false; notchPanelOn = true; notchPanelScreen = "Virtual-1";
+var panel = Win("Virtual-1", undefined, true), other = Win("Virtual-2", undefined, false);
+moduleSlots = [Slot(panel, 1164, 32, { full: 84 }), Slot(other, 1164, 32, { full: 84 })];
+calls = []; notchPeekOn(panel, "bar", true); out.push(["on", calls]);
+calls = []; notchPeekOn(panel, "bar", false); out.push(["off", calls]);
+moduleSlots[1].notchPeekOpen = true;
+notchIndicatorTick(); out.push(["open", notchIndicatorOpen]);
+var same = notchIndicatorOpen; notchIndicatorTick(); out.push(["kept", notchIndicatorOpen === same]);
+""")
+        self.assertEqual(r["on"], ["Virtual-1 bar true"])
+        self.assertEqual(r["off"], ["Virtual-1 bar false", "Virtual-2 bar false"])
+        self.assertEqual(r["open"], {"Virtual-2": True})
+        self.assertTrue(r["kept"])
+
+
 class PeekStep(unittest.TestCase):
     """Step 10 is Omarchy 4.5's alone: 4.0's bar keeps its hover (its peek
     holds while the pointer is on the bar)."""
@@ -2442,7 +2840,7 @@ class PeekStep(unittest.TestCase):
         return f.read_text()
 
     def test_45_the_bars_hover_asks_the_patch(self):
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         old = "readonly property bool peeking: hovered && BarModel.peeksAt(point.position, barWindow.peekEdge, root.vertical)\n"
         self.assertEqual(stock.count(old), 1)
         full = self.full(stock)
@@ -2786,10 +3184,10 @@ TRAYS = sorted((ROOT / "src/tests/omarchy-shell").glob("*/shell/plugins/bar/widg
 
 
 class TrayShape(unittest.TestCase):
-    """What the patch finds Omarchy's tray by is still there (omarchy-mac's and upstream's Tray.qml)."""
+    """What the patch finds Omarchy's tray by is still there (omarchy-mac's, upstream's, 4.5's and 4.6's Tray.qml)."""
 
     def test_shape(self):
-        self.assertEqual(len(TRAYS), 3, TRAYS)
+        self.assertEqual(len(TRAYS), 4, TRAYS)
         for f in TRAYS:
             with self.subTest(omarchy=f.parts[-6]):
                 q = f.read_text()
@@ -2825,7 +3223,14 @@ class TrayShape(unittest.TestCase):
         self.assertIn("  readonly property var drawerItems: ", q)
         self.assertIn("  function openTrayMenu(item, anchorItem, mouse) {\n", q)
         self.assertIn("  readonly property int drawerExtent: ", q)
-        self.assertIn("  property real revealProgress: expanded || holdOpen ? 1 : 0\n", q)
+        # Where the drawer goes (expanded) and how far it is (revealProgress):
+        # 4.5 binds it with a Behavior, 4.6 runs its own animation there.
+        if "  readonly property bool drawerOpen: expanded || holdOpen\n" in q:
+            self.assertIn("  property real revealProgress: 0\n", q)
+            self.assertIn("    var target = drawerOpen ? 1 : 0\n", q)
+            self.assertIn('    property: "revealProgress"\n', q)
+        else:
+            self.assertIn("  property real revealProgress: expanded || holdOpen ? 1 : 0\n", q)
         self.assertIn("  readonly property real revealExtent: drawerExtent * revealProgress\n", q)
         self.assertIn('  readonly property bool fixedAtStart: fixedEdge === "start"\n', q)
         self.assertEqual(q.count('          text: root.fixedAtStart ? "\\uf054" : "\\uf053"\n'), 2)
@@ -2854,10 +3259,13 @@ console.log(JSON.stringify([chev({ text: "\\uf053" }), chev({ text: "\\uf054" })
   dx({ drawerExtent: 64, revealProgress: 0.25, expanded: true }),
   dx({ drawerExtent: 64, revealProgress: 0.25, expanded: true, fixedAtStart: false }),
   dx({ drawerExtent: 64, revealProgress: 0.25, expanded: true, fixedAtStart: true }),
-  dx({ drawerExtent: 64, revealProgress: 1, expanded: true, fixedAtStart: true })]));
+  dx({ drawerExtent: 64, revealProgress: 1, expanded: true, fixedAtStart: true }),
+  dx({ drawerExtent: 64, revealProgress: 1, expanded: false, holdOpen: true }),
+  dx({ drawerExtent: 64, revealProgress: 0.5, expanded: false, holdOpen: false })]));
 """.replace("CHEV", function(text, "notchIsChevron")).replace("DX", function(text, "notchTrayDx"))
         out = subprocess.run(["node", "-e", js], check=True, capture_output=True, text=True)
-        self.assertEqual(json.loads(out.stdout), [True, True, False, False, -48, -48, 48, 0])
+        # A menu of the tray holds its drawer open with the hover gone.
+        self.assertEqual(json.loads(out.stdout), [True, True, False, False, -48, -48, 48, 0, 0, 32])
 
 
 # Omarchy 4.5's tray grows as its drawer slides open (4.0's keeps the drawer's
@@ -2900,7 +3308,7 @@ class TrayBesideTheNotch(unittest.TestCase):
     HOUSING = (663.5, 848.5)
 
     def slides(self, *cases):
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
         f = d / "Bar.qml"
@@ -2950,7 +3358,7 @@ class TrayBesideTheNotch(unittest.TestCase):
     def test_the_patch_counts_a_tray_open(self):
         # Only a tray counts at its open width; a tray already open, and
         # every other item, at the width it has.
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
         f = d / "Bar.qml"
@@ -2974,7 +3382,7 @@ console.log(JSON.stringify((function () { WIDTHS })()));
         self.assertEqual(json.loads(out.stdout), [[54, 135], [94.5, 135], 135, 27, 27])
 
     def patched_45(self):
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
         f = d / "Bar.qml"
@@ -3218,7 +3626,8 @@ class Matrix(unittest.TestCase):
         out = []
         for k in range(0, len(args), 4000):
             js = MATRIX.replace("BODY", body).replace("CASES", json.dumps(args[k:k + 4000]))
-            out += json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, text=True).stdout)
+            # On stdin: Linux takes no single argument over 128 KiB.
+            out += json.loads(subprocess.run(["node", "-"], input=js, check=True, capture_output=True, text=True).stdout)
         return out
 
     @staticmethod
@@ -3827,7 +4236,7 @@ class StripDrag(unittest.TestCase):
     only clicks."""
 
     def patched_45(self):
-        stock = next(b.read_text() for b in SHELLS if is_45(b.read_text()))
+        stock = SHELL_45.read_text()
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
         f = d / "Bar.qml"
@@ -4013,7 +4422,7 @@ class NotchWorkspacesHook(unittest.TestCase):
         return f.read_text()
 
     def full45(self):
-        return self.full(next(b.read_text() for b in SHELLS if is_45(b.read_text())))
+        return self.full(SHELL_45.read_text())
 
     def node(self, js):
         return json.loads(subprocess.run(["node", "-e", js], check=True, capture_output=True, text=True).stdout)
