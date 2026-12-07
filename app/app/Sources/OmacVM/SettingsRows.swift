@@ -939,7 +939,9 @@ struct UpdateRow: View {
 /// once, also while a Linux app reads the camera (CameraHub.choiceChanged).
 struct CameraRow: View {
     var tick = 0
-    @State private var cameras = CameraRow.listed()
+    // Filled on appear, not as the initial value: SwiftUI evaluates that at
+    // every init of the row, and each list asks AVFoundation for its devices.
+    @State private var cameras: [Cam] = []
     @State private var chosen = CameraPreference.load()
 
     struct Cam: Hashable { let id: String, name: String }
@@ -981,6 +983,7 @@ struct CameraRow: View {
             .labelsHidden()
             .fixedSize()
         }
+        .onAppear { reload() }
         .onChange(of: tick) { _, _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification).receive(on: DispatchQueue.main)) { _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification).receive(on: DispatchQueue.main)) { _ in reload() }
