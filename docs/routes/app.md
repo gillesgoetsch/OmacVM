@@ -1240,12 +1240,18 @@ window per guest screen:
   (Omarchy's clean value for the output's size) into `omarchy_monitor_scale`
   itself and runs display-sync, never Omarchy's command; with a rule of your
   own for Virtual-1, or no `omarchy_monitor_scale` line, it runs Omarchy's
-  command as before. The
+  command as before. Omarchy 4.6 saves each monitor's scale itself
+  (`~/.local/state/omarchy/monitors/settings`) and sets `GDK_SCALE` from it:
+  there Virtual-1's scale goes in through Omarchy's
+  `omarchy-hyprland-monitor-persist`, which display-sync reads first, so
+  Omarchy's scale keys stick too, and `omacvm-displays` moves a 4.5 scale
+  rule there at login. Omarchy 4.6's panel names the display it sets
+  (`omacvm-displays scale SCALE OUTPUT`), whichever has the focus. The
   wrapper also works from a terminal on the focused output. A secondary
   output with a named rule in `monitors.lua` is refused without changes:
   edit that rule, or remove it to use automatic sizing and independent zoom.
-  The main output still uses Omarchy's
-  `omarchy_monitor_scale`. Other outputs keep their EDID density until a
+  Up to Omarchy 4.5 the main output uses
+  Omarchy's `omarchy_monitor_scale`. Other outputs keep their EDID density until a
   scale is chosen for them. A choice survives reloads, window resizing and
   reconnecting the output, without pinning its resolution or refresh rate.
   Remove that output's scale file and run `omacvm-display-sync --once` to

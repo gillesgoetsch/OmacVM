@@ -1,4 +1,6 @@
 // Offline tests for notchcast's pure helpers (notchrule.h). Run: ./test.sh
+// fmemopen is POSIX 2008: glibc declares it under -std=c11 only when asked.
+#define _POSIX_C_SOURCE 200809L
 #include "notchrule.h"
 
 static int failures;

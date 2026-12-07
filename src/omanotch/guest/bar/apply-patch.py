@@ -103,26 +103,34 @@ sections lie around the camera housing (centerBegin ends left of it, the
 box and centerEnd start right of it, as the centre did before), and the
 peek follows 4.5's own rule (left of the centre box) where the indicators
 sit inside that stretch, unmoved, else their own places (step 10).
+
+Omarchy 4.6 (December 2026, is_46) keeps 4.5's pool and sections. Its bar
+surface is only the strip, settled to a new edge or thickness behind a
+clear frame (surfaceEdge, surfaceThickness), it has no ScreenMoveRemap
+(#877: ours, notchRemap, still remaps on an output move), its bar windows'
+Variants is called panels, and a mist window lies under each bar. There a
+notch role's window takes the strip's size at once (no settle), the parked
+bar's mist goes with it, and the indicators keep their own hover: the
+strip and the bar's own hover add theirs to the indicators of the bars
+they are for (setIndicatorItemHovered) by the same rule as on 4.5.
 """
 import os
 import sys
 
 MARK = "omarchy-notch-bar"
-VERSION = 44
+VERSION = 45
 VERSION_LINE = f"// omarchy-notch-bar patch v{VERSION}"
 
 
 # One line each step below leaves in the file and no stock Bar.qml has. All
 # of them must be there for a file with VERSION_LINE to count as patched:
-# COMMON in every form, then those of Omarchy 4.0's bar (PIECES) or 4.5's
-# (PIECES_45).
+# COMMON in every form, then those of Omarchy 4.0's bar (PIECES), 4.5's
+# (PIECES_45) or 4.6's (PIECES_46).
 COMMON = [
     "  function notchRoleFor(s) {\n",                                       # 1. state and roles
     '    target: "notchbar"\n',                                              # 2. IPC and watchdog
     "  function notchDragPress(x, y) {\n",                                    # 2. a drag from the strip (#849)
     "    readonly property string notchRole: root.notchRoleFor(screen)\n",  # 3. parking per window
-    '      top: barWindow.parked && root.position === "top" ? -barWindow.parkedSize : 0\n',
-    '    implicitHeight: root.vertical ? 0 : (barWindow.notchRole === "" ? ',
     "      anchors.topMargin: barWindow.notchPadTop\n",
     "notchLayout: barWindow.notchLayout",                                    # 4. layout mode
     "    property bool notchLayout: false\n",                                # 5. around the housing
@@ -153,13 +161,19 @@ COMMON = [
     "    id: notchFlushBarFile\n",                                             # 1. ... flush-bar
     "  readonly property bool notchFlush: notchFlushBar && requestedTransparent && position === \"top\"\n",  # 1.
 ]
-PIECES = COMMON + [
+# Parking by the window's own size, up to 4.5 (4.6: its surface's edge).
+PARK = [
+    '      top: barWindow.parked && root.position === "top" ? -barWindow.parkedSize : 0\n',  # 3.
+    '    implicitHeight: root.vertical ? 0 : (barWindow.notchRole === "" ? ',
+]
+PIECES = COMMON + PARK + [
     "      when: barWindow.notchRole === \"fullpanel\" && !barWindow.parked; restoreMode: Binding.RestoreNone\n",  # 3. #758
     "        Item { id: notchLeftEdge; ",                                     # 5. around the housing
     "    property var notchBeside: [0, 0]\n",                                # 5.
     "            notchShift: root.notchShiftAt(moduleListRoot.notchShift, index)\n",  # 8. lists
 ]
-PIECES_45 = COMMON + [
+# Omarchy 4.5 and 4.6 alike.
+LATER = [
     '      height: root.vertical ? parent.height : (barWindow.notchRole === "" ? barWindow.thickness : parent.height)\n',  # 3.
     "      : barWindow.notchRole === \"fullpanel\" ? barWindow.notchPanelZone : barWindow.parkedSize\n",  # 3. #758
     "    readonly property var notchBeside: notchSections.notchBeside\n",      # 5. around the housing
@@ -169,14 +183,33 @@ PIECES_45 = COMMON + [
     "          : more > 0 ? [w, w + more] : w\n",                              # 8. a tray counts open
     "      ? [beginList.notchRest, centerBox.notchRest + endList.notchRest, beginList.notchPeekMore] : [0, 0]\n",  # 5. the peek's room
     "    readonly property real notchRest: boxList.notchRest\n",              # 5. the centre at rest
-    "hovered && root.notchPeeksAt(barWindow, parent, point.position, ",       # 10. the peek where the indicators are
-    "    function onCenterSectionRevealHeldChanged() { Qt.callLater(root.notchPeekHeldTick) }\n",  # 10. ... held open
     "    onNotchPeekPlaceChanged: if (notchPeekBlock) Qt.callLater(root.notchIndicatorTick)\n",  # 10.
     "  function notchRegistryComponent(name, entry, custom, role, ours, firstParty) {\n",  # 11. NOTCH's workspaces (#760)
     "        WidgetPool { id: horizontalPool; notchRole: barWindow.notchRole }\n",  # 11.
     "      return root.notchRegistryComponent(registryName, w[registryName], customType, pool ? pool.notchRole : \"\", root.notchWorkspacesComponent, firstParty)\n",  # 11.
     "skip: root.notchSkipOn, workspaces: root.notchWorkspacesFrom(),\n",  # 11.
 ]
+PIECES_45 = COMMON + PARK + LATER + [
+    "hovered && root.notchPeeksAt(barWindow, parent, point.position, ",       # 10. the peek where the indicators are
+    "    function onCenterSectionRevealHeldChanged() { Qt.callLater(root.notchPeekHeldTick) }\n",  # 10. ... held open
+]
+PIECES_46 = COMMON + LATER + [
+    '      top: barWindow.parked && barWindow.surfaceEdge === "top" ? -barWindow.parkedSize : 0\n',  # 3.
+    '    implicitHeight: surfaceVertical ? 0 : (barWindow.notchRole === "" ? surfaceThickness : barWindow.parkedSize)\n',
+    "    readonly property bool resizeDue: presented && barWindow.notchRole === \"\" && ",  # 3. the strip's size
+    "  readonly property var notchBarVariants: panels\n",                    # 2. the bar windows
+    "        visible: root.requestedTransparent && !root.barHidden && [\"parked\", \"notch\"].indexOf(root.notchRoleFor(modelData)) < 0\n",  # 3. the mist
+    "  function notchPeekOn(win, who, on) {\n",                              # 10. the indicators' own hover
+    "          onPeekingChanged: root.notchPeekOn(barWindow, notchBarPeek, peeking)\n",  # 10.
+    "root.notchPeekOn(null, \"omanotch-strip\", open) }\n",                  # 10. Omanotch's strip
+    "    onNotchPeekOpenChanged: Qt.callLater(root.notchIndicatorTick)\n",   # 10.
+]
+
+
+def is_46(text):
+    """Omarchy 4.6's bar: each bar surface is only its strip, which settles
+    to a new size (surfaceThickness)."""
+    return "    property int surfaceThickness: thickness\n" in text
 
 
 def is_45(text):
@@ -186,7 +219,8 @@ def is_45(text):
 
 def missing_pieces(text):
     """The pieces of text's form not in it (each may appear more than once)."""
-    return [p for p in (PIECES_45 if is_45(text) else PIECES) if text.count(p) < 1]
+    pieces = PIECES_46 if is_46(text) else PIECES_45 if is_45(text) else PIECES
+    return [p for p in pieces if text.count(p) < 1]
 
 
 def replace_once(text, old, new):
@@ -573,7 +607,14 @@ def peek_45(text):
           readonly property bool peeking: hovered && root.notchPeeksAt(barWindow, parent, point.position, BarModel.peeksAt(point.position, barWindow.peekEdge, root.vertical), null, root.notchPeekHeld)
           onHoveredChanged: if (hovered) Qt.callLater(root.notchIndicatorTick)
 ''')
-    text = replace_once(text, '''    onNotchPeekBlockChanged: notchPeekApply()
+    return peek_slot(text)
+
+
+def peek_slot(text, more=""):
+    """Step 10's part in the slot (after step 9, in the slot's body): when the
+    indicators move, root.notchIndicatorSpans is read again once the move is
+    done; more goes after it."""
+    return replace_once(text, '''    onNotchPeekBlockChanged: notchPeekApply()
 ''', '''    onNotchPeekBlockChanged: { notchPeekApply(); Qt.callLater(root.notchIndicatorTick) }
     // The indicators' place on their bar (their row, Skip the notch's place
     // and peek): when it changes, root.notchIndicatorSpans is read again once
@@ -586,8 +627,167 @@ def peek_45(text):
       return a.join(" ")
     }
     onNotchPeekPlaceChanged: if (notchPeekBlock) Qt.callLater(root.notchIndicatorTick)
+''' + more)
+
+
+def peek_46(text):
+    """Step 10 on Omarchy 4.6's bar: there is no peek of the whole bar, the
+    indicators show their hidden ones while the pointer is on their own place
+    or where those would show (their own hover zone), each copy of the widget
+    on its own, and they take any number of other hovers
+    (setIndicatorItemHovered). On a bar in the notch strip the bar's hover
+    counts as one where Skip the notch opens their hidden ones left of the
+    housing and, while they are open, on the way there from their own place
+    (root.notchPeeksAt, Omarchy's answer false), and Omanotch's strip as one
+    on the bars in the strip. There those two take the place of their own
+    hover zone, which is off, and keep out of the housing. The hover reads
+    whether they are open from root.notchIndicatorOpen, which their slot
+    refreshes once a change is done (read straight, the hover's own opening
+    would change what it reads while it is being set)."""
+    text = replace_once(text, '''    if (JSON.stringify(now) !== JSON.stringify(notchIndicatorSpans)) notchIndicatorSpans = now
+  }
+''', '''    if (JSON.stringify(now) !== JSON.stringify(notchIndicatorSpans)) notchIndicatorSpans = now
+    var open = notchIndicatorOpenNow()
+    if (JSON.stringify(open) !== JSON.stringify(notchIndicatorOpen)) notchIndicatorOpen = open
+  }
+  // Omarchy 4.6: whether each bar window's indicators show their hidden ones,
+  // by screen name.
+  property var notchIndicatorOpen: ({})
+  function notchIndicatorOpenNow() {
+    var out = {}
+    for (var i = 0; i < moduleSlots.length; i++) {
+      var s = moduleSlots[i], w = s && s.notchPeekOpen === true ? slotWindow(s) : null
+      if (w && w.screen) out[String(w.screen.name)] = true
+    }
+    return out
+  }
+  // Omarchy 4.6: who (a hover of ours) hovers the indicators on bar window
+  // win, or with win null on every bar in the notch strip; letting go counts
+  // on every bar, so a bar that left the strip meanwhile lets go too.
+  function notchPeekOn(win, who, on) {
+    var n = win && win.screen ? String(win.screen.name) : ""
+    for (var i = 0; i < moduleSlots.length; i++) {
+      var s = moduleSlots[i], t = s && s.notchPeekBlock ? s.activeItem : null
+      if (!t || typeof t.setIndicatorItemHovered !== "function") continue
+      var w = slotWindow(s), m = w && w.screen ? String(w.screen.name) : ""
+      if (on && (win ? m !== n : root.notchRoleFor(w ? w.screen : null) === "")) continue
+      t.setIndicatorItemHovered(on, who)
+    }
+  }
 ''')
-    return text
+    # Their own place: Omarchy 4.6's hover zone of theirs.
+    text = replace_once(text, '''      var own = s.width > 0 ? [x, x + s.width]
+        : !(f > 0) ? null
+        : s.fixedEdge === "start" ? [x, x + f] : s.fixedEdge === "end" ? [x - f, x] : [x - f / 2, x + f / 2]
+''', '''      // Omarchy 4.6: their own hover zone reaches past them on the side they
+      // grow toward, by the hidden ones' width (half of it while they show),
+      // where Skip the notch did not move them; on a bar in the notch strip
+      // never into the housing. What shows is read from the slot's laid-out
+      // width, as its place is: their area takes its new width before the
+      // list lays the slot out again.
+      var shown = Math.max(0, Math.min(f, s.width - (Number(s.notchPeekRest) || 0)))
+      var reach = sh && sh.peekAt !== undefined ? 0 : f - shown / 2
+      var own = !(s.width + reach > 0) ? null
+        : s.fixedEdge === "start" ? [x, x + s.width + reach] : [x - reach, x + s.width]
+      if (own && w.notchLayout) {
+        if (s.fixedEdge === "start" && x < notchLeft) own[1] = Math.min(own[1], notchLeft)
+        else if (s.fixedEdge !== "start" && x + s.width > notchRight) own[0] = Math.max(own[0], notchRight)
+        if (own[0] >= notchLeft && own[1] <= notchRight) own = null
+      }
+''')
+    # Omanotch's strip: the parked copy's places decide, as on 4.5.
+    text = replace_once(text, '''    if (x < 0 || root.barHidden || root.notchFullscreen) {
+      if (root.notchPeeking) { root.notchPeeking = false; root.setBarHovered(false) }
+''', '''    if (x < 0 || root.barHidden || root.notchFullscreen || root.position !== "top") {
+      root.notchStripLetGo()
+''')
+    # Its hover goes with the strip also where the strip says nothing more.
+    text = replace_once(text, '''    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchTraySet(false, "", "") }
+  }
+''', '''    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchTraySet(false, "", "") }
+  }
+  // Omarchy 4.6: the strip's hover of the indicators goes when the bar is
+  // parked or back, hidden, under a full screen window or off the top edge.
+  Connections {
+    target: root
+    function onNotchParkedChanged() { root.notchStripLetGo() }
+    function onNotchParkedScreenChanged() { root.notchStripLetGo() }
+    function onBarHiddenChanged() { if (root.barHidden) root.notchStripLetGo() }
+    function onNotchFullscreenChanged() { if (root.notchFullscreen) root.notchStripLetGo() }
+    function onPositionChanged() { if (root.position !== "top") root.notchStripLetGo() }
+  }
+  function notchStripLetGo() {
+    if (!root.notchPeeking) return
+    root.notchPeeking = false
+    root.notchPeekOn(null, "omanotch-strip", false)
+  }
+''')
+    text = replace_once(text, '''    if (!stock) return "unsupported"
+''', '''    // Omarchy 4.6: the strip hovers the indicators of the bars in it itself.
+    if (!stock) {
+      root.notchHovering = true
+      // The parked bar draws no frame (1 px tall), so its lists lay their
+      // slots out only when asked: the indicators' place as it is now.
+      var pw = root.notchParkedWindow()
+      for (var i = 0; i < moduleSlots.length; i++) {
+        var s = moduleSlots[i], list = s && s.notchPeekBlock && sameWindow(slotWindow(s), pw) ? s.parent : null
+        if (list && typeof list.ensurePolished === "function") list.ensurePolished()
+      }
+      // On the parked copy, at the place of the item the strip shows at x.
+      var qx = root.notchParkedX(x)
+      if (isNaN(qx)) qx = x
+      var open = root.notchPeeksAt(pw, null, { x: qx }, false, root.notchIndicatorSpansNow(), root.notchPeeking)
+      if (open !== root.notchPeeking) { root.notchPeeking = open; root.notchPeekOn(null, "omanotch-strip", open) }
+      return root.notchTargetAt(x, 0) ? "widget" : "free"
+    }
+''')
+    # The bar's hover, in the strip's loader (an ancestor stays hovered while
+    # the pointer is over a widget).
+    text = replace_once(text, '''        visible: !barWindow.notchClear
+        sourceComponent: root.vertical ? verticalBar : horizontalBar
+      }
+''', '''        visible: !barWindow.notchClear
+        sourceComponent: root.vertical ? verticalBar : horizontalBar
+
+        // omarchy-notch-bar: on a bar in the notch strip, Omarchy's indicators
+        // also open where Skip the notch opens their hidden ones, and stay
+        // open on the way there from their own place (root.notchPeeksAt).
+        HoverHandler {
+          id: notchBarPeek
+          readonly property bool peeking: hovered && barWindow.notchLayout && root.notchPeeksAt(barWindow, parent, point.position, false, null, root.notchIndicatorOpen[barWindow.screen ? String(barWindow.screen.name) : ""] === true)
+          onHoveredChanged: if (hovered) Qt.callLater(root.notchIndicatorTick)
+          onPeekingChanged: root.notchPeekOn(barWindow, notchBarPeek, peeking)
+          // A bar taken away (a display unplugged) lets go of them.
+          Component.onDestruction: if (peeking) root.notchPeekOn(barWindow, notchBarPeek, false)
+        }
+      }
+''')
+    text = replace_once(text, '''      area.enabled = !gone
+    }
+''', '''      area.enabled = !gone
+      // Omarchy 4.6: their own hover zone reaches past them on the side they
+      // grow toward, also into the housing or where Skip the notch moved or
+      // hid them. On a bar in the notch strip the bar's hover and the strip's
+      // take its place (notchIndicatorSpansNow keeps them out of the
+      // housing): off there, and its hover let go.
+      var kids = activeItem ? activeItem.children || [] : [], zone = null
+      for (var i = 0; i < kids.length; i++) if (kids[i].objectName === "hiddenBlockZone") zone = kids[i]
+      if (!zone) return
+      zone.visible = !notchInStrip
+      if (notchInStrip && typeof activeItem.setIndicatorAreaHovered === "function") activeItem.setIndicatorAreaHovered(false)
+    }
+''')
+    return peek_slot(text, '''    // Omarchy 4.6: whether they show their hidden ones now.
+    readonly property bool notchPeekOpen: !!notchPeekBlock && !!activeItem && activeItem.revealInactiveIndicators === true
+    onNotchPeekOpenChanged: Qt.callLater(root.notchIndicatorTick)
+    // Omarchy 4.6: whether their bar is in the notch strip, where their own
+    // hover zone is off (notchPeekApply).
+    readonly property bool notchInStrip: {
+      var w = notchPeekBlock ? root.slotWindow(slot) : null
+      return !!w && w.notchLayout === true
+    }
+    onNotchInStripChanged: notchPeekApply()
+''')
 
 
 def workspaces_45(text):
@@ -688,19 +888,24 @@ def main():
 
     text = compat(text)
     form45 = is_45(text)
+    form46 = is_46(text)
 
     # How far Omarchy parks a hidden bar: its configured size, from about
     # October 2026 its thickness on that screen (a notch floor can make it
-    # taller), on 4.5 its window's length (the window spans the screen).
-    # Ordinary bars keep that; the notch roles get parkedSize.
-    SIZES = ("root.barSize", "barWindow.thickness", "barWindow.parkDistance")
+    # taller), on 4.5 its window's length (the window spans the screen), on
+    # 4.6 its surface's thickness along the edge the surface is on (it
+    # settles to a new edge or thickness). Ordinary bars keep that; the notch
+    # roles get parkedSize.
+    SIZES = ("root.barSize", "barWindow.thickness", "barWindow.parkDistance", "barWindow.surfaceThickness")
+    EDGES = ("root.position", "root.position", "root.position", "barWindow.surfaceEdge")
     stock_margins = [
-        '''      top: root.barHidden && root.position === "top" ? -{0} : 0
-      bottom: root.barHidden && root.position === "bottom" ? -{0} : 0
-      left: root.barHidden && root.position === "left" ? -{0} : 0
-      right: root.barHidden && root.position === "right" ? -{0} : 0'''.format(size)
-        for size in SIZES]
-    stock_size = SIZES[find_variant(text, stock_margins, "the bar's margins")]
+        '''      top: root.barHidden && {1} === "top" ? -{0} : 0
+      bottom: root.barHidden && {1} === "bottom" ? -{0} : 0
+      left: root.barHidden && {1} === "left" ? -{0} : 0
+      right: root.barHidden && {1} === "right" ? -{0} : 0'''.format(size, edge)
+        for size, edge in zip(SIZES, EDGES)]
+    stock_park = find_variant(text, stock_margins, "the bar's margins")
+    stock_size = SIZES[stock_park]
 
     # 1. State and role helpers (the version line marks the patch).
     text = replace_once(text, '  property string home: Quickshell.env("HOME")\n', '''  property string home: Quickshell.env("HOME")
@@ -1341,13 +1546,14 @@ def main():
     }
     return out
   }
-  // How far the drawer still slides (600 ms): the strip asks for its targets
-  // meanwhile, and a click then means where the icons end up. Leftwards,
-  // or rightwards for Omarchy 4.5's tray at the start of the bar.
+  // How far the drawer still slides (4.5: 600 ms, 4.6: 200): the strip asks
+  // for its targets meanwhile, and a click then means where the icons end
+  // up. Leftwards, or rightwards for Omarchy 4.5's tray at the start of the
+  // bar. Its menus and drag hold it open as the hover does (holdOpen).
   function notchTrayDx(tray) {
     var e = Number(tray.drawerExtent), r = Number(tray.revealProgress)
     if (!(e > 0) || !isFinite(r)) return 0
-    return (tray.fixedAtStart === true ? 1 : -1) * e * ((tray.expanded ? 1 : 0) - r)
+    return (tray.fixedAtStart === true ? 1 : -1) * e * ((tray.expanded || tray.holdOpen === true ? 1 : 0) - r)
   }
   // The drawer's chevron (4.5's points the other way at the bar's start).
   function notchIsChevron(t) {
@@ -1599,11 +1805,8 @@ def main():
 '''.replace("{VERSION_LINE}", VERSION_LINE))
 
     # 2. IPC target and watchdog, next to the existing omarchy.bar handler.
-    text = replace_once(text, '''  Variants {
-    model: Quickshell.screens
-
-    delegate: Component {
-      BarPanel {''', '''  // omarchy-notch-bar: control surface for the macOS notch helper.
+    #    Omarchy 4.6 names the bar windows' Variants itself (panels).
+    ipc = '''  // omarchy-notch-bar: control surface for the macOS notch helper.
   IpcHandler {
     target: "notchbar"
 
@@ -1990,12 +2193,19 @@ def main():
     }
   }
 
-  Variants {
-    id: notchBarVariants
+'''
+    bars = '''  Variants {
     model: Quickshell.screens
 
     delegate: Component {
-      BarPanel {''')
+      BarPanel {'''
+    bars_46 = bars.replace("  Variants {\n", "  Variants {\n    id: panels\n")
+    text = replace_variant(text, [
+        (bars, ipc + bars.replace("  Variants {\n", "  Variants {\n    id: notchBarVariants\n")),
+        (bars_46, ipc + '''  // omarchy-notch-bar: the bar windows (Omarchy's panels), by the notch code's name.
+  readonly property var notchBarVariants: panels
+
+''' + bars_46)], "the bar windows")
 
     # 3. Parking per window instead of only through the global bar-off flag.
     #    Omarchy's own visible condition stays (from about October 2026 a top
@@ -2028,10 +2238,22 @@ def main():
     exclusiveZone: barWindow.notchRole === "" ? thickness
       : barWindow.notchRole === "fullpanel" ? barWindow.notchPanelZone : barWindow.parkedSize
 ''')
+    zone_46 = ('''    // An explicit zone instead of Auto, so it moves with the surface's
+    // thickness in the same commit (settle below).
+    exclusionMode: root.barHidden ? ExclusionMode.Ignore : ExclusionMode.Normal
+    exclusiveZone: surfaceThickness
+''', '''    // An explicit zone instead of Auto, so it moves with the surface's
+    // thickness in the same commit (settle below). omarchy-notch-bar: a
+    // notch role's window is its strip; FullPanel's bar reserves its strip
+    // less 5 px of the top window gap (notchPanelZone).
+    exclusionMode: barWindow.parked ? ExclusionMode.Ignore : ExclusionMode.Normal
+    exclusiveZone: barWindow.notchRole === "" ? surfaceThickness
+      : barWindow.notchRole === "fullpanel" ? barWindow.notchPanelZone : barWindow.parkedSize
+''')
     cutout = "!remapGuard.remapping && (cutoutWaitOver || !cutoutPending)"
-    stock_visible = [("!remapGuard.remapping", auto), (cutout, auto), (cutout, zone)]
-    text = replace_variant(text, [(f'''    visible: {v}
-{ex[0]}''', '''    // omarchy-notch-bar: notchRemap, see below.
+    stock_visible = [("!remapGuard.remapping", auto), (cutout, auto), (cutout, zone),
+                     ("cutoutWaitOver || !cutoutPending", zone_46)]
+    window = '''    // omarchy-notch-bar: notchRemap, see below.
     visible: VISIBLE && !notchRemap.remapping
     // omarchy-notch-bar: role of this copy ("notch", "parked" or "").
     readonly property string notchRole: root.notchRoleFor(screen)
@@ -2073,10 +2295,8 @@ def main():
 EXCLUSION
     // omarchy-notch-bar: Hyprland leaves a mapped layer surface at its old
     // place when its output moves (the bar is then on no screen at all).
-    // Omarchy's ScreenMoveRemap is meant to remap it, but it waits for
-    // xChanged/yChanged, which Quickshell's screens do not have (they only
-    // have geometryChanged), so it never fires. This does the same on
-    // geometryChanged, when the output's position really changed.
+    // Quickshell's screens have no xChanged/yChanged, only geometryChanged:
+    // this remaps it there, when the output's position really changed.
     Item {
       id: notchRemap
       visible: false
@@ -2118,12 +2338,14 @@ EXCLUSION
       Timer { id: notchRemapSettle; interval: 200; onTriggered: notchRemap.remapping = true }
       Timer { interval: 100; running: notchRemap.remapping; onTriggered: notchRemap.remapping = false }
     }
-'''.replace("VISIBLE", v).replace("STOCK_SIZE", stock_size).replace("EXCLUSION", ex[1]))
+'''.replace("STOCK_SIZE", stock_size)
+    text = replace_variant(text, [(f"    visible: {v}\n{ex[0]}",
+                                   window.replace("VISIBLE", v if "remapGuard" in v else f"({v})").replace("EXCLUSION", ex[1]))
                                   for v, ex in stock_visible], "the bar's visible line")
-    text = replace_once(text, stock_margins[SIZES.index(stock_size)], '''      top: barWindow.parked && root.position === "top" ? -barWindow.parkedSize : 0
-      bottom: barWindow.parked && root.position === "bottom" ? -barWindow.parkedSize : 0
-      left: barWindow.parked && root.position === "left" ? -barWindow.parkedSize : 0
-      right: barWindow.parked && root.position === "right" ? -barWindow.parkedSize : 0''')
+    text = replace_once(text, stock_margins[stock_park], '''      top: barWindow.parked && EDGE === "top" ? -barWindow.parkedSize : 0
+      bottom: barWindow.parked && EDGE === "bottom" ? -barWindow.parkedSize : 0
+      left: barWindow.parked && EDGE === "left" ? -barWindow.parkedSize : 0
+      right: barWindow.parked && EDGE === "right" ? -barWindow.parkedSize : 0'''.replace("EDGE", EDGES[stock_park]))
 
     # Omarchy raises the bar to the camera cutout on Apple notched panels:
     # omarchy-mac on Apple Silicon hosts (notchFloor), upstream from about
@@ -2136,15 +2358,78 @@ EXCLUSION
         ("thickness", "thickness"),
         ("(screen ? screen.width : thickness)", "(screen ? screen.height : thickness)"),
     ]
+    # Omarchy 4.6's surface is the strip, of the thickness it settled to.
+    surface_46 = ("    implicitWidth: surfaceVertical ? surfaceThickness : 0\n"
+                  "    implicitHeight: surfaceVertical ? 0 : surfaceThickness\n")
     text = replace_variant(text, [
         (f"    implicitWidth: root.vertical ? {width} : 0\n    implicitHeight: root.vertical ? 0 : {height}\n",
          f"    implicitWidth: root.vertical ? {width} : 0\n"
          f"    implicitHeight: root.vertical ? 0 : (barWindow.notchRole === \"\" ? {height} : barWindow.parkedSize)\n")
-        for width, height in stock_heights], "the bar's implicitHeight line")
+        for width, height in stock_heights] + [
+        (surface_46, surface_46.replace(": surfaceThickness\n",
+                                        ": (barWindow.notchRole === \"\" ? surfaceThickness : barWindow.parkedSize)\n"))],
+        "the bar's implicitHeight line")
+    if form46:
+        # A notch role's window keeps its strip's size whatever Omarchy's
+        # thickness is: nothing to settle there (it would wait for a size
+        # the window never takes, and stay clear until the watchdog).
+        text = replace_once(text, '''    readonly property bool resizeDue: presented && (''', '''    // omarchy-notch-bar: a notch role's window keeps its strip's size
+    // (parkedSize), so it has nothing to settle.
+    readonly property bool resizeDue: presented && barWindow.notchRole === "" && (''')
+        # Omarchy's mist behind a clear bar goes with the bar parked in the
+        # notch strip: no band of it without a bar on that display.
+        # NOTCH's wallpaper is on the overlay layer, over the mist's: none
+        # there either. Bind on the Variants delegate against modelData rather
+        # than PanelWindow.screen, which changes as the window maps and causes
+        # a visible binding loop in Quickshell. FullPanel's bar is its strip:
+        # the mist's depth from it.
+        text = replace_once(text, '''      BarMistPanel {
+        required property var modelData
+
+        screen: modelData
+      }
+''', '''      BarMistPanel {
+        required property var modelData
+
+        screen: modelData
+        // omarchy-notch-bar: not under a bar parked in the notch strip, nor on NOTCH.
+        visible: root.requestedTransparent && !root.barHidden && ["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0
+      }
+''')
+        text = replace_once(text, '''    return Math.round(thicknessFor(screen) * 1.5)
+''', '''    // omarchy-notch-bar: none under the parked bar or on NOTCH (the mist
+    // window is not shown there); under FullPanel's bar, its strip (parkedSize).
+    var role = notchRoleFor(screen)
+    if (role === "parked" || role === "notch") return 0
+    var bar = role === "" ? null : panels.instances.find(w => w.screen === screen)
+    return Math.round((bar ? bar.parkedSize : thicknessFor(screen)) * 1.5)
+''')
 
     # The bar's content: in its window (4.0), or in the strip along the edge
-    # of a window that spans the screen (4.5), where a notch role's strip is
-    # its whole window.
+    # of a window that spans the screen (4.5) or is the strip (4.6), where a
+    # notch role's strip is its whole window. 4.6 fills a clear bar while its
+    # Quake console is down; FullPanel's bar hidden stays clear.
+    strip_46 = '''      height: root.vertical ? parent.height : barWindow.thickness
+
+      Rectangle {
+        anchors.fill: parent
+        color: root.transparent ? "transparent" : (root.glassy ? root.glassBackground : root.background)
+      }
+
+      // Fills a clear or glassy bar with the theme background while the Quake
+      // console is down, along the same blend as the text (consoleBlend), so
+      // the bar settles as the panel lands and clears as it retracts.
+      Rectangle {
+        anchors.fill: parent
+        color: root.background
+        visible: opacity > 0 && (root.transparent || root.glassy)
+        opacity: root.consoleBlend
+      }
+
+      Loader {
+        anchors.fill: parent
+        sourceComponent: root.vertical ? verticalBar : horizontalBar
+'''
     text = replace_variant(text, [('''    Loader {
       anchors.fill: parent
       sourceComponent: root.vertical ? verticalBar : horizontalBar
@@ -2179,7 +2464,20 @@ EXCLUSION
         anchors.bottomMargin: barWindow.notchPadBottom
         visible: !barWindow.notchClear
         sourceComponent: root.vertical ? verticalBar : horizontalBar
-''')], "the bar's content")
+'''), (strip_46, strip_46
+        .replace("      height: root.vertical ? parent.height : barWindow.thickness\n",
+                 "      // omarchy-notch-bar: a notch role's window is its strip (parkedSize).\n"
+                 "      height: root.vertical ? parent.height : (barWindow.notchRole === \"\" ? barWindow.thickness : parent.height)\n")
+        .replace("        anchors.fill: parent\n        color: root.transparent",
+                 "        anchors.fill: parent\n        visible: !barWindow.notchClear\n        color: root.transparent")
+        .replace("        visible: opacity > 0 && (root.transparent || root.glassy)\n",
+                 "        visible: !barWindow.notchClear && opacity > 0 && (root.transparent || root.glassy)\n")
+        .replace("        anchors.fill: parent\n        sourceComponent:",
+                 "        anchors.fill: parent\n"
+                 "        anchors.topMargin: barWindow.notchPadTop\n"
+                 "        anchors.bottomMargin: barWindow.notchPadBottom\n"
+                 "        visible: !barWindow.notchClear\n"
+                 "        sourceComponent:"))], "the bar's content")
 
     # 4. Pass the layout mode to the horizontal centre section (from about
     #    October 2026 Omarchy also gives it its entries there), and Skip the
@@ -2632,8 +2930,11 @@ EXCLUSION
     z: modulePointer.dragging ? 100 : (slot.notchShift && slot.notchShift.peekAt !== undefined ? -1 : 0)
 ''')
 
-    # 10. Omarchy 4.5's indicator peek where the indicators are (#763, #764).
-    if form45:
+    # 10. Omarchy 4.5's indicator peek where the indicators are (#763, #764);
+    #     on 4.6 the indicators' own hover, also where they open.
+    if form46:
+        text = peek_46(text)
+    elif form45:
         text = peek_45(text)
 
     # 11. Omarchy 4.5: the NOTCH bar's workspaces from the copy (#760).

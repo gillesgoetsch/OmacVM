@@ -54,7 +54,7 @@ r=$(python3 - "$patch" "$out/clean.qml" "$fixture" "$out/Background.qml" <<'PY'
 import importlib.util, subprocess, sys
 spec = importlib.util.spec_from_file_location("bg", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 full, stock = open(sys.argv[2]).read(), open(sys.argv[3]).read()
-for piece in m.PIECES:
+for piece in m.pieces(stock):
     # A tuple: one of these lines, by Omarchy's form.
     found = [q for q in (piece if isinstance(piece, tuple) else (piece,)) if q in full]
     if not found or any(q in stock for q in found):
@@ -66,7 +66,7 @@ for piece in m.PIECES:
     out = subprocess.run([sys.executable, sys.argv[1], sys.argv[4]], capture_output=True, text=True)
     if out.returncode or "incomplete or older" not in out.stdout or open(sys.argv[4]).read() != full:
         print("not patched again without %r: %s %s" % (piece, out.stdout, out.stderr)); sys.exit(1)
-print(len(m.PIECES))
+print(len(m.pieces(stock)))
 PY
 ) && ok "each of the $r pieces missing: patched again from the backup" || bad "$r"
 
@@ -161,7 +161,9 @@ JS
 
 # A theme switch's reveal: the strip and the built-in display both take part,
 # whichever output's new image is decoded first (an Omarchy theme switch
-# showed the display's new picture only at the end of the reveal).
+# showed the display's new picture only at the end of the reveal). Omarchy
+# 4.6's own maybeStartReveal does it (its incomingReady() below); the patch
+# leaves it as it is there.
 reveal=$(awk '/function maybeStartReveal\(\) \{/ {on = 1} on {print} on && /^      \}$/ {exit}' "$qml")
 [[ -n $reveal ]] || { bad "maybeStartReveal not found in the patched file"; exit 1; }
 cat > "$out/r.js" <<JS
@@ -174,6 +176,7 @@ function reset() {
 function Panel(name) {
   var p = { name: name, maskReady: false, incomingFrame: { status: 0 } }
   p.panel = p
+  p.incomingReady = function () { return root.incomingBackground !== "" && p.incomingFrame.status === Image.Ready }
   with (p) { p.maybeStartReveal = eval("(" + $(printf '%s' "$reveal" | sed 's/^ *function maybeStartReveal/function/' | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))') + ")") }
   return p
 }
