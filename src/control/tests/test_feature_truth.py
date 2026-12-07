@@ -71,6 +71,24 @@ def test_local_reads_sddm_not_only_the_env(tmp_path, monkeypatch):
     env.write_text("OMACVM_VM_TYPE=app\nOMACVM_FEATURE_autologin=on\n")
     os.remove(str(root / "etc/sddm.conf.d/20-autologin.conf"))
     assert L.Local().on["autologin"] is False          # switched off outside OmacVM
+    # Omarchy 4.6: greetd's file decides; SDDM's folder may be left behind, empty or not.
+    write(str(root / "etc/sddm.conf.d/20-autologin.conf"), MIGRATED)
+    write(str(root / "etc/greetd/config.toml"), GREETER)
+    assert L.Local().on["autologin"] is False          # greetd, no initial session
+    write(str(root / "etc/greetd/config.toml"), GREETER + INITIAL)
+    env.write_text("OMACVM_VM_TYPE=app\nOMACVM_FEATURE_autologin=off\n")
+    assert L.Local().on["autologin"] is True
+
+
+GREETER = "# written by omarchy-system-login\n[default_session]\ncommand = \"/usr/share/omarchy/default/splash/greeter zorro\"\nuser = \"greeter\"\n"
+INITIAL = '\n[initial_session]\ncommand = "/usr/share/omarchy/default/splash/login-session"\nuser = "zorro"\n'
+
+
+def test_greetd_autologin_user():
+    assert S.greetd_autologin_user(GREETER + INITIAL) == "zorro"
+    assert S.greetd_autologin_user(GREETER) == ""
+    assert S.greetd_autologin_user("") is None
+    assert S.greetd_autologin_user('[default_session]\ncommand = "agreety"\n') is None
 
 
 # ---- the Mac fixed the record ----

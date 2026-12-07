@@ -200,8 +200,9 @@ desktop)
       sudo -u "$U" sh -c 'cat > "$1.tmp" && mv -f "$1.tmp" "$1"' _ "$NOTE"
   fi
   say "the desktop lost its GPU context on the Mac ($why): restarting the session; closing: ${apps:-no app windows}"
-  # The login manager logs the user in again (autologin) or shows its screen.
-  exec systemctl restart sddm
+  # The login manager logs the user in again (autologin) or shows its screen:
+  # SDDM, or greetd from Omarchy 4.6 on (both are display-manager.service).
+  exec systemctl restart display-manager
   ;;
 shell)
   [[ -n $U ]] || { say "no desktop user in $ENV"; exit 1; }

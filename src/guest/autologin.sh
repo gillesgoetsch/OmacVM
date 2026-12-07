@@ -4,8 +4,28 @@
 # /usr/lib/sddm/sddm.conf.d/*.conf, then /etc/sddm.conf.d/*.conf, then
 # /etc/sddm.conf; the last User= of an [Autologin] section wins.
 # SDDM_ROOT: another root, for tests.
+# Omarchy 4.6 logs in with greetd instead (its migration moves SDDM's
+# autologin.conf over, not OmacVM's file): there omarchy-system-login writes
+# /etc/greetd/config.toml, autologin = its [initial_session] user.
 SDDM_ROOT=${SDDM_ROOT:-}
 OMACVM_AUTOLOGIN_CONF=$SDDM_ROOT/etc/sddm.conf.d/20-omacvm-autologin.conf
+GREETD_CONF=$SDDM_ROOT/etc/greetd/config.toml
+
+greetd_in_use() {   # Omarchy's greetd login (4.6 and newer) is this VM's login screen
+  [[ -f $GREETD_CONF ]] && grep -q '/omarchy/default/splash/greeter' "$GREETD_CONF" 2>/dev/null
+}
+
+greetd_autologin_user() {   # the user greetd logs in at boot ("" none): [initial_session] user
+  awk '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[initial_session\]/) }
+    s && /^[[:space:]]*user[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*"?/, ""); sub(/"?[[:space:]]*$/, ""); u = $0 }
+    END { print u }' "$GREETD_CONF" 2>/dev/null
+}
+
+autologin_user() {   # who logs in by itself: greetd's on Omarchy 4.6 and newer, else SDDM's
+  if greetd_in_use; then greetd_autologin_user; else sddm_autologin_user; fi
+}
+
+autologin_by() { if greetd_in_use; then echo greetd; else echo SDDM; fi; }
 
 sddm_user_of() {   # FILE... -> the user they log in ("" none)
   cat "$@" 2>/dev/null | awk '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[Autologin\]/) }

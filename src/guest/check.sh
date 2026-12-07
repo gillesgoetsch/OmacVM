@@ -1385,14 +1385,15 @@ FEATURE=autologin
 # As SDDM does it, whoever wrote the file (the Mac's omacvm check fixes OmacVM's record to match).
 # Run with bash -s from the Mac: the VM's copy (an older one has OmacVM's own file only).
 if [[ -f /usr/local/share/omacvm/guest/autologin.sh ]]; then
-  source /usr/local/share/omacvm/guest/autologin.sh; al=$(sddm_autologin_user)
-else al=""; [[ -f /etc/sddm.conf.d/20-omacvm-autologin.conf ]] && al=$U; fi
-if [[ -n $al ]]; then ok "autologin" "on: SDDM logs $al in"
+  source /usr/local/share/omacvm/guest/autologin.sh
+  if declare -F autologin_user >/dev/null; then al=$(autologin_user); alb=$(autologin_by); else al=$(sddm_autologin_user); alb=SDDM; fi
+else al=""; alb=SDDM; [[ -f /etc/sddm.conf.d/20-omacvm-autologin.conf ]] && al=$U; fi
+if [[ -n $al ]]; then ok "autologin" "on: $alb logs $al in"
 else
   ok "autologin" "off"
   # Omarchy's login screen sends SDDM's last user's name (#837); the VM's copy
   # of autologin.sh before 3.5.2 cannot tell.
-  if declare -F sddm_last_user >/dev/null && [[ -d /var/lib/sddm ]]; then
+  if declare -F sddm_last_user >/dev/null && [[ -d /var/lib/sddm && $alb == SDDM ]]; then
     lu=$(sddm_last_user)
     sddm_is_user "$lu" || warn "login screen" "names no user (SDDM's last user: ${lu:-none}): Omarchy's login screen sends an empty user name, so no password works; Update VM in OmacVM.app sets it to user $U"
   fi
