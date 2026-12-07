@@ -1,34 +1,32 @@
 #!/usr/bin/env bash
-# omacvm check's "Omarchy version" line: a VM on an Omarchy newer than the
-# newest one in guest/omarchy-versions gets a warning (no block), offline.
+# omacvm check's "Omarchy version" line (guest/check.sh's omarchy_newer and
+# its one list, OMARCHY_KNOWN): an Omarchy newer than the newest known gets a
+# warning (no block), offline.
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
-K=$R/src/guest/omarchy-known.sh
+C=$R/src/guest/check.sh
 fails=0
-t() {  # want-rc want-out version [list]
-  local out rc
-  out=$(bash "$K" "$3" ${4:+"$4"}); rc=$?
-  if [[ "$rc $out" == "$1 $2" ]]; then echo "ok   $3 ${4:+($4) }-> $rc $out"
-  else echo "FAIL $3: want '$1 $2', got '$rc $out'"; fails=$((fails + 1)); fi
+eval "$(awk '/^# >>> omarchy-known/ {on = 1} on {print} /^# <<< omarchy-known/ {exit}' "$C")"
+declare -F omarchy_newer >/dev/null || { echo "FAIL no omarchy_newer in check.sh"; exit 1; }
+t() {  # want version
+  local out; out=$(omarchy_newer "$2")
+  if [[ $out == "$1" ]]; then echo "ok   '$2' -> '$out'"; else echo "FAIL '$2': want '$1', got '$out'"; fails=$((fails + 1)); fi
 }
-newest=$(grep -E '^[0-9]+\.[0-9]+$' "$R/src/guest/omarchy-versions" | tail -n 1)
-[[ $newest == 4.6 ]] && echo "ok   the newest known is 4.6" || { echo "FAIL newest known: $newest"; fails=$((fails + 1)); }
-t 0 "" 4.6.0-1
-t 0 "" 4.6.3-2
-t 0 "" 4.5.0-3
-t 0 "" 4.0.1
-t 1 4.6 4.7.0-1
-t 1 4.6 5.0.0
-t 1 4.6 4.10.0
-t 2 "" ""
-t 2 "" "not-a-version"
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-printf '# c\n4.5\n4.6\n4.10\n' > "$T/list"
-t 0 "" 4.10.2 "$T/list"
-t 1 4.10 4.11.0 "$T/list"
-t 2 "" 4.6.0 "$T/none"
-# check.sh reads the list through this helper and warns, never fails.
-grep -q 'omarchy-known.sh' "$R/src/guest/check.sh" && echo "ok   check.sh asks omarchy-known.sh" || { echo "FAIL check.sh does not ask"; fails=$((fails + 1)); }
-line=$(grep -n 'omarchy-known.sh' "$R/src/guest/check.sh" | head -1 | cut -d: -f1)
-sed -n "$line,$((line + 3))p" "$R/src/guest/check.sh" | grep -q 'warn "Omarchy version"' && echo "ok   a warning (no block)" || { echo "FAIL not a warn line"; fails=$((fails + 1)); }
+[[ ${OMARCHY_KNOWN##* } == 4.6 ]] && echo "ok   the newest known is 4.6" || { echo "FAIL newest known: $OMARCHY_KNOWN"; fails=$((fails + 1)); }
+t "" 4.6.0-1
+t "" 4.6.3-2
+t "" 4.5.0-3
+t "" 4.0.1
+t 4.6 4.7.0-1
+t 4.6 5.0.0
+t 4.6 4.10.0
+t 4.6 4.08.0
+t "" ""
+t "" not-a-version
+OMARCHY_KNOWN="4.5 4.10"
+t "" 4.10.2
+t 4.10 4.11.0
+t "" 4.9.0
+# The line is a warning: never a FAIL.
+grep -A3 '^om_k=$(omarchy_newer' "$C" | grep -q '^  warn "Omarchy version"' && echo "ok   a warning (no block)" || { echo "FAIL not a warn line"; fails=$((fails + 1)); }
 (( fails == 0 )) && echo "omarchy-known: all ok" || { echo "omarchy-known: $fails failed"; exit 1; }

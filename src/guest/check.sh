@@ -204,9 +204,24 @@ elif grep -q '^\[omarchy-aarch64\]' /etc/pacman.conf 2>/dev/null; then
 else
   skip "Omarchy" "${om_v:-no omarchy package} (repos: neither Omarchy's aarch64 nor omarchy-mac's)"
 fi
-# An Omarchy newer than any this OmacVM knows (guest/omarchy-versions, #877:
-# 4.6 came out before OmacVM's patches for it): a warning, no block.
-if [[ -n $om_v ]] && om_k=$(bash "$(dirname "$(readlink -f "$0")")/omarchy-known.sh" "$om_v"; true) && [[ -n $om_k ]]; then
+# An Omarchy newer than any this OmacVM knows (#877: 4.6 came out before
+# OmacVM's patches for it): a warning, no block. check.sh also runs piped
+# from the Mac (cmd/check.sh), so the list lives here.
+# >>> omarchy-known (src/tests/omarchy-known.sh)
+# The Omarchy versions this OmacVM knows, major.minor, oldest first: the one
+# list. Add the new one when OmacVM supports it.
+OMARCHY_KNOWN="4.0 4.5 4.6"
+omarchy_newer() {   # VERSION (pacman's, 4.6.0-1): the newest known on stdout when VERSION is newer
+  local n=${OMARCHY_KNOWN##* } a b
+  [[ $1 =~ ^([0-9]+)\.([0-9]+) ]] || return 0
+  a=$((10#${BASH_REMATCH[1]})) b=$((10#${BASH_REMATCH[2]}))
+  [[ $n =~ ^([0-9]+)\.([0-9]+)$ ]] || return 0
+  (( a > 10#${BASH_REMATCH[1]} || (a == 10#${BASH_REMATCH[1]} && b > 10#${BASH_REMATCH[2]}) )) && echo "$n"
+  return 0
+}
+# <<< omarchy-known
+om_k=$(omarchy_newer "${om_v:-}")
+if [[ -n $om_k ]]; then
   warn "Omarchy version" "$om_v is newer than $om_k, the newest Omarchy this OmacVM knows: Omanotch and the display panel may not fit it yet; wait for an OmacVM update, then Update VM"
 fi
 # Omarchy's shell colours (#376). Qt 6.12's QtQuick has a Color of its own,
