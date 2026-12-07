@@ -44,7 +44,8 @@ done
 say "building notchcast"
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-cp "$here/notchcast/notchcast.c" "$here/notchcast/notch-place.h" "$here/notchcast/notchrule.h" "$here/notchcast/build.sh" "$build/"
+# Every header notchcast.c includes, so a new one is never left behind (#876).
+cp "$here/notchcast/notchcast.c" "$here/notchcast/"*.h "$here/notchcast/build.sh" "$build/"
 bash "$build/build.sh" "$build/out" >/dev/null
 mkdir -p "$bin"
 install -m 755 "$build/out/notchcast" "$bin/notchcast"
