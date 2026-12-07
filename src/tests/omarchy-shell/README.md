@@ -16,5 +16,12 @@ switch and tooltip of OmacVM.app's Extra brightness row):
   center, centerEnd); the notifications ask the bar for its room through
   `Delivery.js` (here too); each bar's workspaces widget shows its own output's
   workspaces (`widgets/Workspaces.qml`).
+- `omarchy-1b37ae97/`: https://github.com/omacom/omarchy tag `v4.6.0`
+  (1b37ae97), Omarchy 4.6.0: each bar surface is only its strip (no screen
+  move remap; hidden indicators reveal in place), the wallpaper joins a late
+  output to its reveal itself, and a display panel that sets each display by
+  name (`panels/monitor/Model.js` here too); PasswordlessLogin among the
+  indicators; the tray's drawer runs its own animation, and a left click on
+  its chevron opens the tray's list.
 
 Same paths as in Omarchy (`shell/plugins/...`). Omarchy's MIT licence: `LICENSE`.
