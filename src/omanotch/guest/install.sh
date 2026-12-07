@@ -44,9 +44,9 @@ done
 say "building notchcast"
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-# Every header of notchcast.c with it (3.6.0 and 3.6.1 left notchqueue.h out:
-# notchcast did not build, src/tests/omanotch-build-files.sh).
-cp "$here/notchcast/notchcast.c" "$here/notchcast/build.sh" "$here"/notchcast/*.h "$build/"
+# Every header notchcast.c includes, so a new one is never left behind (#876;
+# 3.6.0 and 3.6.1 left notchqueue.h out).
+cp "$here/notchcast/notchcast.c" "$here/notchcast/"*.h "$here/notchcast/build.sh" "$build/"
 bash "$build/build.sh" "$build/out" >/dev/null
 mkdir -p "$bin"
 install -m 755 "$build/out/notchcast" "$bin/notchcast"

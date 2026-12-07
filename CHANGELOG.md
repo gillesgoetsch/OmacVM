@@ -3,6 +3,14 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.7.0 (unreleased)
+
+- **Pick the VM's camera**: Settings, Sharing & Devices, **Camera** chooses which of the Mac's
+  cameras Linux apps get as Mac Camera: a display's or USB camera, an iPhone, or a virtual camera
+  such as Opal Composer, OBS or Camo. Automatic (the default) works as before: the built-in camera
+  while the lid is open. A chosen camera that is unplugged, or whose app is not running, is skipped
+  until it is back, and then the VM switches to it, also during a call. Needs the app update.
+
 ## 3.6.1
 
 Apple Watch for Touch ID, AirPlay and headphone modes in the Audio panel, and a few fixes.

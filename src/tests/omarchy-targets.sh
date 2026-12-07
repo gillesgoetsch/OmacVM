@@ -57,6 +57,8 @@ cat > "$T/bin/pacman" <<'EOF'
 echo "$*" >> "$PACLOG"
 case " $* " in
   *" -Sl omarchy "*) [[ -n ${FAKE_SL+x} ]] || { echo "error: repository 'omarchy' was not found" >&2; exit 1; }; printf '%s' "$FAKE_SL" ;;
+  *" -Si omarchy/hyprland "*) [[ -n ${FAKE_DEPS+x} ]] || exit 1
+    printf 'Repository      : omarchy\nName            : hyprland\nDepends On      : %s\nOptional Deps   : None\n' "$FAKE_DEPS" ;;
   *" -Q "*) exit 1 ;;
 esac
 EOF
@@ -99,6 +101,23 @@ t "$ALL" "$(run targets)" "repo list unreadable (pacman fails, pipefail): upstre
 export FAKE_SL=""
 t "$ALL" "$(run targets)" "empty repo list: upstream's targets"
 
+# Omarchy's hyprland needs a newer aquamarine than ALARM's (2026-12): the repo's comes with it.
+FAKE_SL=$'omarchy hyprland 0.57.2-15\nomarchy aquamarine 0.16.0-1.4\nomarchy omarchy 4.6.0-2\n'
+export FAKE_DEPS='cairo  aquamarine>=0.16.0-1.2  libgcc  hyprutils  libhyprutils.so=13-64  hyprlang>=0.6'
+t "omarchy/hyprland omarchy/aquamarine " "$(run targets)" "hyprland needs aquamarine>=0.16.0-1.2: the repo's aquamarine is a target"
+t "--ignore hyprland,aquamarine omarchy/hyprland omarchy/aquamarine " "$(run args)" "  pacman's arguments ignore it in the system upgrade too"
+t "yes " "$(run selected aquamarine)" "  aquamarine selected"
+FAKE_DEPS='cairo  aquamarine  hyprutils'
+t "omarchy/hyprland " "$(run targets)" "no versioned dependency: hyprland only"
+unset FAKE_DEPS
+t "omarchy/hyprland " "$(run targets)" "hyprland's dependencies unreadable: hyprland only"
+FAKE_SL=$'omarchy hyprland 0.57.2-15\nomarchy hyprtoolkit 0.6.0-1\nomarchy hyprland-guiutils 0.2.2-4\nomarchy aquamarine 0.16.0-1.4\n'
+export FAKE_DEPS='aquamarine>=0.16.0-1.2 hyprtoolkit>=0.6'
+t "${ALL}omarchy/aquamarine " "$(run targets)" "a dependency already a target is not listed twice"
+FAKE_SL=$'omarchy hyprtoolkit 0.6.0-1\nomarchy aquamarine 0.16.0-1.4\n'
+t "omarchy/hyprtoolkit " "$(run targets)" "no hyprland in the repo: no dependency of it"
+unset FAKE_DEPS
+
 # The channel installer's probe: its config and db, not the system's.
 FAKE_SL=$'omarchy hyprland 0.56.2-7\n'
 : > "$PACLOG"
@@ -117,7 +136,7 @@ got=$("$BASH" -c 'set -euo pipefail; source "$1"; source "$1"; omarchy_arm_packa
 t "omarchy/hyprland " "$got" "sourced twice"
 
 # An older block (another OmacVM version) is replaced, not added to.
-sed 's/^# from Arch Linux ARM\./# from Arch Linux ARM (old)./' "$T/once" > "$F"
+sed 's/^# A repo list it cannot read: all of them, as upstream\./# A repo list it cannot read: all of them (old)./' "$T/once" > "$F"
 t "not patched" "$("$BASH" "$FIX" --status "$F")" "an older block: not patched"
 "$BASH" "$FIX" "$F" >/dev/null
 cmp -s "$F" "$T/once"; t 0 $? "  replaced by the current one"

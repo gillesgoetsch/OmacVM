@@ -85,6 +85,7 @@ MainActor.assumeIsolated {
         case "partialPresent": Settings.partialPresent = value == "true"
         case "ghosttyGPU": Settings.ghosttyGPU = value == "true"
         case "mediaControls": Settings.mediaControls = value == "true"
+        case "camera": CameraPreference.save(value == "automatic" ? nil : CameraPreference(name: value))
         case "closeAction": Settings.closeAction = CloseAction.parse(value)
         case "appIconTheme": AppIcon.set(IconTheme.choice(stored: value))
         case "escapeSwipe": EscapeSetting.set(EscapeSetting.Choice(rawValue: value) ?? .pointer)
