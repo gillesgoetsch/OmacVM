@@ -100,6 +100,22 @@ const kitchenFirst = M.outputStops(M.outputLists(onPods, bluetooth, podsListed(d
 expect(M.stopIndex(kitchenFirst, kitchenFirst[3]) === 3 && M.stopIndex(stops, kitchenFirst[3]) === 5
   && M.stopIndex(stops, stops[2]) === 2 && M.stopIndex(kitchenFirst, stops[2]) === -1,
   "the cursor on Kitchen stays on Kitchen when a read adds the AirPods' two groups above it, and a group that is gone is gone")
+// Two outputs of the same make: CoreAudio names them alike, their uids differ.
+const usbA = { uid: "usb-audio-a-uid", name: "USB Audio Device", transport: "usb", has_output: true, has_input: false, default_output: true, default_input: false }
+const usbB = Object.assign({}, usbA, { uid: "usb-audio-b-uid", default_output: false })
+const usbStops = () => M.outputStops(M.outputLists({ output: usbA, devices: [usbA, usbB, builtIn] }, bluetooth, null).outputs, [])
+const usbBefore = usbStops(), usbAfter = usbStops()
+expect(M.stopIndex(usbAfter, usbBefore[1]) === 1 && M.stopIndex(usbAfter, usbBefore[0]) === 0,
+  "two outputs of the same name: the cursor on the second stays on the second when the list is built again, as on a volume change")
+const airplayAgain = Object.assign({}, airplayDevice, { uid: "airplay-session-2-uid" })
+const onAirplayAgain = { output: airplayAgain, devices: [Object.assign({}, usbA, { default_output: false }), airplayAgain].concat(onAirplay.devices.slice(1)) }
+expect(M.stopIndex(M.outputStops(M.outputLists(onAirplayAgain, bluetooth, null).outputs, []), M.outputStops(M.outputLists(onAirplay, bluetooth, null).outputs, [])[0]) === 1,
+  "a row whose uid changed, such as CoreAudio's AirPlay device, keeps the cursor by its name, also when an output comes above it")
+const headsetOn = { uid: "headset-uid", name: "Headset", transport: "bluetooth", has_output: true, has_input: false, default_output: false, default_input: false }
+const connected = M.outputStops(M.outputLists({ output: display, devices: [display, headsetOn, builtIn] }, bluetooth, withHeadset).outputs, [])
+const disconnected = M.outputStops(M.outputLists(onDisplay, bluetooth, withHeadset).outputs, [])
+expect(M.stopIndex(disconnected, connected[1]) === 2 && M.stopIndex(connected, disconnected[2]) === 1,
+  "the cursor stays on a headset's row when it connects or goes, from CoreAudio's row to the one macOS's list offers and back")
 const listening = l.outputs[0].modes[0]
 expect(M.optionCursor(listening, -1, 0) === 0 && M.optionCursor(listening, 0, 1) === 1 && M.optionCursor(listening, 2, 1) === 2 && M.optionCursor(listening, 0, -1) === 0,
   "on Listening Mode the cursor lands on Transparency, which macOS selected, and h/l walk the options and stop at the ends")
