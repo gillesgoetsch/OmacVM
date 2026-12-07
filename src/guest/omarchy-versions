@@ -1,0 +1,7 @@
+# The Omarchy versions this OmacVM knows (its patches, tests and moves are
+# made for them), oldest first, as major.minor. The one place for that list:
+# omacvm check warns when the VM's Omarchy is newer than the last line
+# (guest/omarchy-known.sh). Add a line when OmacVM supports a new Omarchy.
+4.0
+4.5
+4.6

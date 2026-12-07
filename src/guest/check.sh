@@ -204,6 +204,11 @@ elif grep -q '^\[omarchy-aarch64\]' /etc/pacman.conf 2>/dev/null; then
 else
   skip "Omarchy" "${om_v:-no omarchy package} (repos: neither Omarchy's aarch64 nor omarchy-mac's)"
 fi
+# An Omarchy newer than any this OmacVM knows (guest/omarchy-versions, #877:
+# 4.6 came out before OmacVM's patches for it): a warning, no block.
+if [[ -n $om_v ]] && om_k=$(bash "$(dirname "$(readlink -f "$0")")/omarchy-known.sh" "$om_v"; true) && [[ -n $om_k ]]; then
+  warn "Omarchy version" "$om_v is newer than $om_k, the newest Omarchy this OmacVM knows: Omanotch and the display panel may not fit it yet; wait for an OmacVM update, then Update VM"
+fi
 # Omarchy's shell colours (#376). Qt 6.12's QtQuick has a Color of its own,
 # which hides Omarchy's in every file that imports both: each colour the shell
 # reads is undefined (these lines in its log), and its bar, menus, OSD and

@@ -992,6 +992,9 @@ jobs:
       - name: omarchy-mac's ARM package targets that Omarchy's repo has (bash 5, as in the VM)
         run: src/tests/omarchy-targets.sh
 
+      - name: omacvm check warns about an Omarchy newer than any this OmacVM knows (guest/omarchy-versions)
+        run: src/tests/omarchy-known.sh
+
       - name: A prebuilt image VM makes its own pacman keyring; the Omarchy line (real gpg for the key files)
         run: src/tests/prebuilt-guest.sh
 
