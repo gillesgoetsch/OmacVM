@@ -7,8 +7,9 @@
 # This adds a block to omarchy-mac's arm-package-sources.sh: a target the
 # synced [omarchy] repo does not have is left out, and pacman takes Arch Linux
 # ARM's build of it (built against the same library versions as Omarchy's
-# hyprland). While the repo has them, or its list cannot be read, the targets
-# stay upstream's. Updates replace the file: the pacman hook patches it again.
+# hyprland). A versioned dependency of Omarchy's hyprland that the repo has
+# (aquamarine>=0.16.0-1.2 since 2026-12) is a target too. While the repo has
+# them all, or its list cannot be read, the targets stay upstream's. Updates replace the file: the pacman hook patches it again.
 #   omarchy-targets.sh [FILE...]        patch FILE (default: the installed Omarchy's); idempotent
 #   omarchy-targets.sh --hook           the pacman hook, then the installed Omarchy's file (root)
 #   omarchy-targets.sh --restore FILE   the block out again (the install's git checkout)
@@ -25,7 +26,8 @@ block() {
   cat <<'EOF'
 # Added by OmacVM (/usr/local/lib/omacvm/omarchy-targets.sh): only the
 # omarchy/NAME targets the synced [omarchy] repo has; pacman takes the others
-# from Arch Linux ARM. A repo list it cannot read: all of them, as upstream.
+# from Arch Linux ARM; plus the repo's versioned dependencies of its hyprland.
+# A repo list it cannot read: all of them, as upstream.
 if ! declare -F omacvm_upstream_arm_package_targets >/dev/null; then
   eval "omacvm_upstream_arm_package_targets() $(declare -f omarchy_arm_package_targets | tail -n +2)"
 fi
@@ -40,10 +42,25 @@ omarchy_arm_package_targets() {
     a=(--config "$OMARCHY_PACMAN_CONFIG")
   fi
   have=$(pacman ${a[@]+"${a[@]}"} -Sl omarchy 2>/dev/null | awk '{ print $2 }') || have=""
+  local out="" dep
   while read -r t; do
     if [[ -n $have && $t == omarchy/* ]] && ! grep -qxF "${t#omarchy/}" <<<"$have"; then continue; fi
-    printf '%s\n' "$t"
+    out+="$t"$'\n'
   done < <(omacvm_upstream_arm_package_targets)
+  printf '%s' "$out"
+  # Omarchy's hyprland can need a newer library than Arch Linux ARM has
+  # (aquamarine>=0.16.0-1.2 since 2026-12, ALARM has 0.16.0-1): a versioned
+  # dependency of it that the repo has comes from the repo too, else the
+  # system upgrade takes ALARM's and pacman stops ("unable to satisfy
+  # dependency").
+  if [[ -n $have ]] && grep -qxF omarchy/hyprland <<<"$out"; then
+    for dep in $(LC_ALL=C pacman ${a[@]+"${a[@]}"} -Si omarchy/hyprland 2>/dev/null | sed -n 's/^Depends On *: //p' | head -n 1); do
+      [[ $dep == *[\<\>=]* ]] || continue
+      dep=${dep%%[<>=]*}
+      if grep -qxF "$dep" <<<"$have" && ! grep -qxF "omarchy/$dep" <<<"$out"; then printf 'omarchy/%s\n' "$dep"; fi
+    done
+  fi
+  return 0
 }
 EOF
 }
