@@ -22,9 +22,9 @@ exactly as before.
 
 The patch also remaps the wallpaper when its output moves: Hyprland leaves a
 mapped layer surface at the output's old place (the display then shows only
-Hyprland's own dark grey), and Omarchy's ScreenMoveRemap, meant for that,
-waits for xChanged/yChanged, which Quickshell's screens do not have (only
-geometryChanged), so it never fires.
+Hyprland's own dark grey). Omarchy's ScreenMoveRemap, meant for that, waited
+for xChanged/yChanged, which Quickshell's screens do not have (only
+geometryChanged), so it never fired; Omarchy 4.6 has none at all.
 
 The wallpaper is also decoded at the size it is shown at (the display's pixels),
 not at the image's own: Omarchy's 6016x3384 images made an 81 MB texture per
@@ -39,7 +39,9 @@ output at once. Omarchy starts it on the first output whose new image is
 decoded, and an output whose image is ready a moment later sat it out: its
 picture only changed when the reveal ended. With the NOTCH output there are
 always two (the strip and the built-in display), so the display often skipped
-the animation. The patch lets a late output join the running reveal.
+the animation. The patch lets a late output join the running reveal. Omarchy
+4.6 does that itself (it waits a moment for every output, then a late one
+joins): there this step leaves the file as it is.
 
 Omarchy's Background.qml changed in October 2026: it decodes the wallpaper
 at the display's size itself (decodeWidth/decodeHeight, from the image's own
@@ -61,9 +63,12 @@ VERSION_LINE = f"// omarchy-notch-bar background patch v{VERSION}"
 
 
 # One line each step below leaves in the file and no stock Background.qml has.
-# All of them must be there for a file with VERSION_LINE to count as patched.
+# All of them must be there for a file with VERSION_LINE to count as patched
+# (pieces(): step 6's only where it changes the file).
 # A tuple: one of its lines, for a step that differs between Omarchy's forms.
 DECODED = "      readonly property int decodeWidth: sized ? Math.ceil(notchCanvas.width * "  # 5., newer form
+LATE_JOIN = "      // omarchy-notch-bar: a late output joins a running reveal.\n"
+OWN_LATE_JOIN = "!incomingReady() || root.revealProgress >= 1 || maskReady"
 PIECES = [
     "  function notchPeerOf(s) {\n",                                             # 1. pairing helpers
     "      WlrLayershell.layer: root.notchIsStrip(panel.modelData) ? WlrLayer.Overlay : WlrLayer.Background\n",  # 2.
@@ -78,13 +83,24 @@ PIECES = [
     ("      readonly property size notchImageSize: ", DECODED),
     ("          id: incomingFrame\n          anchors.fill: parent\n          sourceSize: panel.notchImageSize\n",
      "      readonly property int decodeHeight: sized ? Math.ceil(notchCanvas.height * "),
-    "      // omarchy-notch-bar: a late output joins a running reveal.\n",        # 6. late outputs
+    LATE_JOIN,                                                                    # 6. late outputs
 ]
 
 
+def own_late_join(text):
+    """Omarchy 4.6's reveal: a late output joins a running one by itself
+    (maybeStartReveal checks for a finished reveal, as step 6 makes it)."""
+    return "      function incomingReady() {\n" in text and text.count(OWN_LATE_JOIN) == 2
+
+
+def pieces(text):
+    """The PIECES of text's form: step 6's only where Omarchy lacks it."""
+    return [p for p in PIECES if p != LATE_JOIN or not own_late_join(text)]
+
+
 def missing_pieces(text):
-    """The PIECES not in text (each may appear more than once)."""
-    return [p for p in PIECES if not any(text.count(q) for q in (p if isinstance(p, tuple) else (p,)))]
+    """The pieces of text's form not in it (each may appear more than once)."""
+    return [p for p in pieces(text) if not any(text.count(q) for q in (p if isinstance(p, tuple) else (p,)))]
 
 
 def replace_once(text, old, new):
@@ -163,14 +179,14 @@ def main():
 
     # 3. A remap that fires when the output moves (see the docstring).
     #    Omarchy's own condition stays (from about October 2026 also
-    #    suspended), with the remap added.
-    stock_visible = ["!remapGuard.remapping", "!remapGuard.remapping && !root.suspended"]
+    #    suspended; 4.6 has no remap of its own), with the remap added.
+    stock_visible = ["!remapGuard.remapping", "!remapGuard.remapping && !root.suspended", "!root.suspended"]
     text = replace_variant(text, [(f"      visible: {v}\n", """      // omarchy-notch-bar: notchRemap, see below.
       visible: VISIBLE && !notchRemap.remapping
 
       // omarchy-notch-bar: remaps the wallpaper when its output really moved
-      // (Quickshell's screens only signal geometryChanged, so Omarchy's
-      // ScreenMoveRemap never fires). Without it the wallpaper stays at the
+      // (Quickshell's screens only signal geometryChanged, so a remap on
+      // xChanged/yChanged never fires). Without it the wallpaper stays at the
       // output's old place and the display shows Hyprland's dark grey.
       Item {
         id: notchRemap
@@ -265,13 +281,13 @@ def main():
                             "          sourceSize: panel.notchImageSize\n")
 
     # 6. An output whose new image is ready while the reveal runs joins it
-    #    (see the docstring): only a finished reveal is too late.
-    if text.count("root.revealProgress !== 0 || maskReady") != 2:
-        sys.exit("apply-patch: expected the reveal check twice in maybeStartReveal")
-    text = text.replace("root.revealProgress !== 0 || maskReady", "root.revealProgress >= 1 || maskReady")
-    text = replace_once(text, "      function maybeStartReveal() {\n",
-                        "      // omarchy-notch-bar: a late output joins a running reveal.\n"
-                        "      function maybeStartReveal() {\n")
+    #    (see the docstring): only a finished reveal is too late. Omarchy 4.6
+    #    does so itself.
+    if not own_late_join(text):
+        if text.count("root.revealProgress !== 0 || maskReady") != 2:
+            sys.exit("apply-patch: expected the reveal check twice in maybeStartReveal")
+        text = text.replace("root.revealProgress !== 0 || maskReady", "root.revealProgress >= 1 || maskReady")
+        text = replace_once(text, "      function maybeStartReveal() {\n", LATE_JOIN + "      function maybeStartReveal() {\n")
 
     open(path, "w").write(text)
     print(f"patched (v{VERSION})")

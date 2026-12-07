@@ -196,6 +196,9 @@ jobs:
           src/omanotch/mac/test.sh
           src/omanotch/guest/tests/test.sh
 
+      - name: Omanotch's install copies every header notchcast.c includes
+        run: src/tests/omanotch-build-files.sh
+
       - name: Keyboard layouts (Mac variants for new VMs, PC layout kept for VMs before, XKB names only; offline)
         run: src/keyboard/test.sh
 
@@ -991,6 +994,9 @@ jobs:
 
       - name: omarchy-mac's ARM package targets that Omarchy's repo has (bash 5, as in the VM)
         run: src/tests/omarchy-targets.sh
+
+      - name: omacvm check warns about an Omarchy newer than any this OmacVM knows (check.sh's OMARCHY_KNOWN)
+        run: src/tests/omarchy-known.sh
 
       - name: A prebuilt image VM makes its own pacman keyring; the Omarchy line (real gpg for the key files)
         run: src/tests/prebuilt-guest.sh

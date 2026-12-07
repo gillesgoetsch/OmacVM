@@ -113,7 +113,7 @@ JSON
 G=$R/src/app/guest/omacvm-desktop-recover
 : > "$CALLS"
 "$G" desktop memory > /dev/null
-expect "desktop: the login manager restarts"     "systemctl restart sddm" "$(grep '^systemctl' "$CALLS")"
+expect "desktop: the login manager restarts (SDDM, or greetd on Omarchy 4.6)"     "systemctl restart display-manager" "$(grep '^systemctl' "$CALLS")"
 expect "desktop: the note says why"              memory                   "$(sed -n 's/^why=//p' "$T/run/desktop/restarted")"
 expect "desktop: the note names the apps once, on one line"   "chromium, Alacritty, obsidian, bad why=x" "$(sed -n 's/^apps=//p' "$T/run/desktop/restarted")"
 grep -q "closing: chromium, Alacritty, obsidian, bad why=x" "$CALLS" && expect "desktop: logged to the journal" yes yes \
@@ -148,7 +148,7 @@ rm -f "$LOCK_FAILS"
 # No Hyprland answer (hung): still restarts, the note says apps closed.
 : > "$CALLS"; echo 'not json' > "$CLIENTS"
 "$G" desktop graphics > /dev/null
-expect "desktop without an app list: still restarts" "systemctl restart sddm" "$(grep '^systemctl' "$CALLS")"
+expect "desktop without an app list: still restarts" "systemctl restart display-manager" "$(grep '^systemctl' "$CALLS")"
 "$G" notify
 grep -q "Apps that were open were closed; anything not saved in them is lost." "$CALLS" \
   && expect "notify without an app list: says apps closed" yes yes || expect "notify without an app list: says apps closed" yes no
@@ -225,7 +225,7 @@ printf 'OMACVM_VM_TYPE=app\n' > "$T/env"
 "$G" shell > /dev/null; rc=$?
 expect "shell without a user: refused"           1 "$rc"
 "$G" desktop graphics > /dev/null
-expect "desktop without a user: still restarts"  "systemctl restart sddm" "$(grep '^systemctl' "$CALLS")"
+expect "desktop without a user: still restarts"  "systemctl restart display-manager" "$(grep '^systemctl' "$CALLS")"
 "$G" app chromium guard > /dev/null; rc=$?
 expect "app note without a user: refused"        1 "$rc"
 "$G" venus vkcube venus > /dev/null; rc=$?

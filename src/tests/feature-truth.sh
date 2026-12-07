@@ -238,7 +238,7 @@ case_() {   # WHAT WANT(on|off) then the files as PATH=TEXT
   for kv in "$@"; do mkdir -p "$(dirname "$root/${kv%%=*}")"; printf '%b' "${kv#*=}" > "$root/${kv%%=*}"; done
   local p g
   p=$(vm_probe ip | sed -n 's/^OMACVM_REAL_autologin=//p')
-  g=$(SDDM_ROOT=$root; source "$R/src/guest/autologin.sh"; [[ -n $(sddm_autologin_user) ]] && echo on || echo off)
+  g=$(SDDM_ROOT=$root; source "$R/src/guest/autologin.sh"; [[ -n $(autologin_user) ]] && echo on || echo off)
   expect "autologin rule, $what: probe" "$want" "$p"
   expect "autologin rule, $what: guest" "$want" "$g"
 }
@@ -248,6 +248,10 @@ case_ "theme and wayland only" off "etc/sddm.conf.d/10-theme.conf=[Theme]\nCurre
 case_ "an empty User= later wins" off "etc/sddm.conf.d/20-autologin.conf=[Autologin]\nUser=x\n" "etc/sddm.conf=[Autologin]\nUser=\n"
 case_ "User= in another section" off "etc/sddm.conf.d/30-x.conf=[Users]\nUser=x\n"
 case_ "the system's own folder" on "usr/lib/sddm/sddm.conf.d/50-x.conf=[Autologin]\nUser=y\n"
+# Omarchy 4.6: greetd's file (omarchy-system-login), SDDM's left behind is not read.
+case_ "greetd, autologin" on "etc/greetd/config.toml=# The login screen and autologin, written by omarchy-system-login\n[terminal]\nvt = 1\n\n[default_session]\ncommand = \"/usr/share/omarchy/default/splash/greeter zorro\"\nuser = \"greeter\"\n\n[initial_session]\ncommand = \"/usr/share/omarchy/default/splash/login-session\"\nuser = \"zorro\"\n"
+case_ "greetd, no autologin (SDDM's old file stays)" off "etc/greetd/config.toml=# The login screen and autologin, written by omarchy-system-login\n[terminal]\nvt = 1\n\n[default_session]\ncommand = \"/usr/share/omarchy/default/splash/greeter zorro\"\nuser = \"greeter\"\n" "etc/sddm.conf.d/20-omacvm-autologin.conf=[Autologin]\nUser=zorro\n"
+case_ "a greetd file not Omarchy's: SDDM's rule" on "etc/greetd/config.toml=[default_session]\ncommand = \"agreety\"\n" "etc/sddm.conf.d/20-omacvm-autologin.conf=[Autologin]\nUser=zorro\n"
 
 # guest/autologin.sh: the files that are not OmacVM's own (install.sh sets them aside for off).
 rm -rf "$root"; mkdir -p "$root/etc/sddm.conf.d"
