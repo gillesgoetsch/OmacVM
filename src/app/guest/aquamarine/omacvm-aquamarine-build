@@ -21,7 +21,8 @@
 # start that asks, and by hand. Download, patch and build run as a user id of
 # their own (no account, nothing else runs as it); root only checks and
 # installs the result: the library must have the installed one's soname and
-# every symbol it has, so Hyprland loads it as it loads Omarchy's.
+# every symbol it has (a weak inline copy only if Hyprland does not import it:
+# symbols_ok, weak_ok), so Hyprland loads it as it loads Omarchy's.
 # Usage (root):
 #   omacvm-aquamarine-build            build for the installed aquamarine;
 #                                      drops the builds of other versions
