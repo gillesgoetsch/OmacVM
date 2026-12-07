@@ -35,6 +35,7 @@ enum SettingsDump {
             "partialPresent": Settings.partialPresent,
             "ghosttyGPU": Settings.ghosttyGPU,
             "mediaControls": Settings.mediaControls,
+            "camera": CameraPreference.load()?.name ?? "automatic",
             "closeAction": Settings.closeAction.rawValue,
             "appIconTheme": IconTheme.choice(stored: UserDefaults.standard.object(forKey: IconTheme.key)).id,
             "escapeSwipe": EscapeSetting.current().rawValue,

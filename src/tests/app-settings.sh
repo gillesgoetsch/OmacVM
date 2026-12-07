@@ -87,6 +87,7 @@ expect "fresh: Show frames directly off" false "$(val app.presentDirect)"
 expect "fresh: Copy only what changed on (partialPresent)" true "$(val app.partialPresent)"
 expect "fresh: Ghostty on the Mac's GPU off" false "$(val app.ghosttyGPU)"
 expect "fresh: AirPods and media controls on" true "$(val app.mediaControls)"
+expect "fresh: Camera Automatic" automatic "$(val app.camera)"
 expect "  on for the app (org.omacvm.app)" true "$(run mediadefault org.omacvm.app)"
 expect "  off for the test identity: a test VM never takes the person's AirPods" "false false" \
   "$(run mediadefault org.omacvm.app.test) $(run mediadefault org.omacvm.app.test.lane)"
@@ -121,7 +122,7 @@ done
 
 # (b) Changes as the window makes them, read by the next launches; (c) per VM.
 mkdir -p "$H/Shared"
-for kv in "startFullScreen false" "keepDockAway false" "audioThread false" "gpuOffMainLoop false" "shareKeyboard true" "vkWindowsNoCopy false" "hdr true" "extraBrightness true" "hdrFullScreenOnly true" "pauseWhileHidden true" "vcpuClockSaver true" "pointerPlane true" "presentTiles true" "presentDirect true" "partialPresent false" "ghosttyGPU true" "mediaControls false" "closeAction ask" "appIconTheme flexoki-light" \
+for kv in "startFullScreen false" "keepDockAway false" "audioThread false" "gpuOffMainLoop false" "shareKeyboard true" "vkWindowsNoCopy false" "hdr true" "extraBrightness true" "hdrFullScreenOnly true" "pauseWhileHidden true" "vcpuClockSaver true" "pointerPlane true" "presentTiles true" "presentDirect true" "partialPresent false" "ghosttyGPU true" "mediaControls false" "camera Composer" "closeAction ask" "appIconTheme flexoki-light" \
           "escapeSwipe all" "mouseSwipeFingers 3" "swipeOut true" "updateChecks false"; do
   run set $kv || { echo "FAIL set $kv"; fail=1; }
 done
@@ -148,6 +149,7 @@ for launch in 1 2; do
   expect "launch $launch: Copy only what changed off" false "$(val app.partialPresent)"
   expect "launch $launch: Ghostty on the Mac's GPU on" true "$(val app.ghosttyGPU)"
   expect "launch $launch: AirPods and media controls off" false "$(val app.mediaControls)"
+  expect "launch $launch: Camera Composer" Composer "$(val app.camera)"
   expect "launch $launch: Closing the window asks" ask "$(val app.closeAction)"
   expect "launch $launch: icon Flexoki Light" flexoki-light "$(val app.appIconTheme)"
   expect "launch $launch: escape combo: all monitors" all "$(val app.escapeSwipe)"
@@ -178,6 +180,7 @@ expect "the pause switch is the key QEMU reads in the app's domain" 1 "$(default
 expect "the VM CPU clock saver switch is the key QEMU reads in the app's domain" 1 "$(defaults read "$D" vcpuClockSaver)"
 expect "HDR only in full screen is the key QEMU reads in the app's domain" 1 "$(defaults read "$D" hdrFullScreenOnly)"
 expect "the media controls switch is the key the launcher watches in the app's domain" 0 "$(defaults read "$D" mediaControls)"
+expect "the camera choice is the key the app's camera reads in the app's domain" Composer "$(defaults read "$D" cameraName)"
 expect "update checks in the file the control centre shares" "false" \
   "$(plutil -extract update_checks raw -o - "$T/settings/settings.json")"
 
