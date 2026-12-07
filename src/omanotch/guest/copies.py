@@ -8,6 +8,8 @@ usage: copies.py [--install]   follow Omarchy now (install.sh; --install also
                                started at login and by OmacVM's pacman hook)
        copies.py --check       one line per copy for omacvm check:
                                status<TAB>name<TAB>detail (status ok or warn)
+       copies.py --in-use NAME exit 1 when Omarchy's own plugin is in the
+                               copy's place (it did not fit, #877)
 
 Omanotch runs Omarchy's bar and background as copies in
 ~/.config/omarchy/plugins ($USER.bar, $USER.background: Omarchy's own way to
@@ -36,6 +38,16 @@ rules:
   * After a change the shell restarts and must load the copies without errors
     (and the bar answer on its notchbar IPC target); otherwise every changed
     file goes back as it was and the shell restarts again.
+  * A copy must name only what the installed shell has: the Ui types it uses
+    and the PluginBarApi members it sets (#877: Omarchy 4.6 dropped
+    ScreenMoveRemap and three of the bar API's members, and a 4.5 copy drew
+    no bar at all). A copy that names something gone is made new from
+    Omarchy's plugin (the folder before it kept beside it, hidden), and a
+    patch whose result would name something gone does not fit.
+  * A copy that stays as it is because the patch does not fit, or that could
+    not load on this Omarchy, is not left in use: Omarchy's own plugin takes
+    its place (shell.json), the shell restarts, and a notification says so.
+    The copy comes back by itself once a patch fits again (Update VM).
 
 Lines that shell-colors.py (#376) changes in the copies and in Omarchy's own
 files (a marked import) are OmacVM's, not yours: compared without them.
@@ -62,6 +74,11 @@ SHELL_COLORS = "/usr/local/lib/omacvm/shell-colors.py"
 QML_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "quickshell/qmlcache")
 PACMAN_LOCK = "/var/lib/pacman/db.lck"
 BACKUP = ".before-notchbar"
+which = shutil.which   # tests replace it
+
+
+def omarchy_path():
+    return os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
 
 # shell-colors.py's marked import (OmacVM's, #376): back to the plain import.
 PINNED = re.compile(r"^import QtQuick \d+\.\d+ // omacvm #376: QtQuick's own Color \(Qt 6\.12\) would hide Omarchy's[ \t]*$", re.M)
@@ -173,7 +190,7 @@ def write_tree(top, tree):
 
 def stock_dir(source):
     """Omarchy's own plugin folder (the one omarchy plugin clone copies)."""
-    base = os.path.join(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy", "shell/plugins")
+    base = os.path.join(omarchy_path(), "shell/plugins")
     try:
         names = sorted(os.listdir(base))
     except OSError:
@@ -233,6 +250,115 @@ def expected(c, stock):
         if rel in stock:
             tree[rel] = patch_text(c, stock[rel], rel, patcher)
     return tree
+
+
+# ---- what the installed shell has (#877) ----
+
+# Omarchy's Ui types up to now (4.5.0 and 4.6.0's shell/Ui/qmldir): a copy
+# that uses one the installed shell no longer has does not load ("X is not a
+# type"). The shell a copy was last made on adds its own (state "ui").
+KNOWN_UI = frozenset("""
+BackgroundMedia BarIconButton BarIconContent BarIndicator BarWidget BorderOverlay BorderSurface Button
+ButtonGroup ConfirmDialog CursorSurface Dropdown EdgeMist FilterInput HeroButton IconContentBounds
+KeyboardPanel MultiSelect NumberField OpticalGlyph OverlayWindow Panel PanelActionButton PanelController
+PanelHero PanelKeyCatcher PanelSectionHeader PanelSeparator PanelSlider PanelToolTip PluginBarApi
+PointerMoveGate PopupCard PopupMenuRow ScreenMoveRemap SearchableDropdown SizedImage SpeedTestOverlay
+TextField Toggle ToggleSwitch WheelScroll WidgetButton
+""".split())
+UI_IMPORT = re.compile(r'^\s*import\s+(?:qs\.Ui|"[./]*Ui/?")\s*(?:as\s+\w+)?\s*$', re.M)
+UI_USE = re.compile(r"(?<![\w.])(?:[A-Za-z_]\w*\.)?([A-Z]\w*)\s*\{")
+API_USE = re.compile(r"\bapi\.([A-Za-z_]\w*)")
+API_NEW = "pluginBarApiComponent.createObject("
+QTOBJECT = {"destroy", "objectName", "objectNameChanged", "toString", "destroyed"}
+
+
+def read_text(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def shell_api():
+    """The installed shell's Ui types (its shell/Ui/qmldir) and PluginBarApi
+    members (properties, functions, signals): None for what it does not have
+    (omarchy-mac: no PluginBarApi), so nothing is checked against it."""
+    ui = os.path.join(omarchy_path(), "shell/Ui")
+    qmldir = read_text(os.path.join(ui, "qmldir"))
+    types = None if qmldir is None else set(re.findall(r"^([A-Z]\w*)\s+\d", qmldir, re.M))
+    api = read_text(os.path.join(ui, "PluginBarApi.qml"))
+    members = None
+    if api is not None:
+        members = set(re.findall(r"^\s*(?:(?:required|readonly|default)\s+)*property\s+\S+\s+(\w+)", api, re.M))
+        members |= {m + "Changed" for m in members}
+        members |= set(re.findall(r"^\s*function\s+(\w+)\s*\(", api, re.M))
+        members |= set(re.findall(r"^\s*signal\s+(\w+)", api, re.M)) | QTOBJECT
+    return types, members
+
+
+def shell_sum():
+    """What the copies are checked against besides the plugins: Ui's qmldir
+    and PluginBarApi.qml (a change there checks the copies again)."""
+    h = hashlib.sha256()
+    for name in ("qmldir", "PluginBarApi.qml"):
+        h.update(name.encode() + b"\0" + (read_text(os.path.join(omarchy_path(), "shell/Ui", name)) or "").encode())
+    return h.hexdigest()[:16]
+
+
+def flat_block(text, start):
+    """The object literal that starts at the first { from start, with the
+    literals inside it taken out (its own keys stay)."""
+    i = text.find("{", start)
+    if i < 0:
+        return ""
+    depth, j = 0, i
+    while j < len(text):
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            break
+        j += 1
+    inner = text[i + 1:j]
+    while True:
+        out = re.sub(r"\{[^{}]*\}", "", inner)
+        if out == inner:
+            return out
+        inner = out
+
+
+def unloadable(tree, known=()):
+    """What the copy's QML names that the installed shell lacks: Ui types
+    (in a file that imports qs.Ui; the copy's own files and inline components
+    are its own) and members of PluginBarApi it reads or sets, or hands to a
+    new one. A list of "file: what" lines; empty when it fits."""
+    types, members = shell_api()
+    known = KNOWN_UI | set(known or ())
+    out = []
+    for rel in sorted(tree):
+        if not rel.endswith(".qml") or tree[rel] is None:
+            continue
+        code = re.sub(r"/\*.*?\*/", "", tree[rel].decode("utf-8", "replace"), flags=re.S)
+        code = re.sub(r"(?m)^\s*//.*$", "", code)
+        if types is not None and UI_IMPORT.search(code):
+            here = os.path.dirname(rel)
+            own = {os.path.basename(r)[:-4] for r in tree if r.endswith(".qml") and os.path.dirname(r) == here}
+            own |= set(re.findall(r"^\s*component\s+(\w+)\s*:", code, re.M))
+            for t in sorted(set(UI_USE.findall(code)) & known - types - own):
+                out.append(f"{rel}: {t} (no such Ui type in this Omarchy)")
+        if members is not None:
+            used = set(API_USE.findall(code))
+            at = code.find(API_NEW)
+            while at >= 0:
+                used |= set(re.findall(r"(?:^|,)\s*([A-Za-z_]\w*)\s*:", flat_block(code, at + len(API_NEW))))
+                at = code.find(API_NEW, at + 1)
+            for m in sorted(used - members):
+                out.append(f"{rel}: PluginBarApi.{m} (not in this Omarchy's bar API)")
+    return out
+
+
+def lacking(gaps):
+    """unloadable()'s lines, short: the names only."""
+    return ", ".join(sorted({g.split(": ", 1)[-1].split(" (")[0] for g in gaps}))
 
 
 # ---- the three-way merge ----
@@ -535,10 +661,11 @@ def clear_qml_cache():
     shutil.rmtree(QML_CACHE, ignore_errors=True)
 
 
-def restart_and_check(copies):
+def restart_and_check(copies, must_answer=()):
     """Restarts the shell. The copies that did not load -> why; None when the
     shell did not come back at all; LATER when it did not restart (the session
-    got locked in the meantime: Omarchy refuses then)."""
+    got locked in the meantime: Omarchy refuses then). A copy in MUST_ANSWER
+    (back in use after Omarchy's own) must answer on its IPC target."""
     answered = any(c.ipc for c in copies) and bar_answers()
     clear_qml_cache()
     before = shell_logs()
@@ -564,7 +691,7 @@ def restart_and_check(copies):
             # From the copy's own path on: "Bar.qml[14:-1]: ReferenceError: ..."
             e = " ".join(lines[0].split())
             bad[c.name] = e[e.index(where) + len(where):][:160]
-        elif c.ipc and answered:
+        elif c.ipc and (answered or c.name in must_answer):
             # Answered before: must answer again (a few tries: the bar loads last).
             if not any(bar_answers() or time.sleep(2) for _ in range(5)):
                 bad[c.name] = "the bar did not load (no answer on its notchbar IPC target)"
@@ -586,10 +713,11 @@ def same_copy(ours, theirs):
     return all(same_manifest(ours[r], theirs[r]) if r == "manifest.json" else ours[r] == theirs[r] for r in ours)
 
 
-def backup_dir(c):
-    """Where a copy from before OmacVM kept a record goes before it is made
-    new: beside it, hidden (Omarchy loads no plugin from a dot folder)."""
-    base = os.path.join(PLUGINS, f".{os.path.basename(c.dir)}.before-3.1.13")
+def backup_dir(c, tag="before-3.1.13"):
+    """Where a copy goes before it is made new (one from before OmacVM kept a
+    record, or one that could not load on this Omarchy): beside it, hidden
+    (Omarchy loads no plugin from a dot folder)."""
+    base = os.path.join(PLUGINS, f".{os.path.basename(c.dir)}.{tag}")
     path, n = base, 1
     while os.path.exists(path):
         n += 1
@@ -597,8 +725,33 @@ def backup_dir(c):
     return path
 
 
+def stale_of(c, ours, s):
+    """What the copy as it is names that this shell lacks (unloadable)."""
+    return unloadable(ours, (s or {}).get("ui") or ()) if ours else []
+
+
+STRAY = re.compile(r"\.qml\.(?:bak|orig)\b[^/]*$")
+
+
+def stray_files(ours, base, theirs):
+    """Files of the copy that neither OmacVM's last nor Omarchy's new has and
+    that only a stopgap puts there: a Ui type's file this shell lacks (#877:
+    Omarchy 4.5's ScreenMoveRemap.qml) and backups of its QML (Bar.qml.bak.*)."""
+    types = shell_api()[0]
+    out = []
+    for rel in ours:
+        if rel in base or rel in theirs:
+            continue
+        name = os.path.basename(rel)
+        ui = name.endswith(".qml") and types is not None and name[:-4] in KNOWN_UI and name[:-4] not in types
+        if ui or STRAY.search(name):
+            out.append(rel)
+    return sorted(out)
+
+
 def plan(c, install):
-    """What to do with one copy: None (nothing), a dict for apply(), or Stop."""
+    """What to do with one copy: None (nothing), a dict for apply(), or Stop
+    (its stale: what the copy as it is names that this shell lacks)."""
     s = load_state(c)
     if os.path.isdir(c.state_file("pending")):
         roll_back(c)   # a refresh that was cut short
@@ -606,7 +759,7 @@ def plan(c, install):
     if sd is None:
         raise Stop("misfit", f"Omarchy's {c.source} plugin is not installed")
     stock = read_tree(sd)
-    stock_sum, patch_sum = tree_sum(stock), c.patch_sum()
+    stock_sum, patch_sum, api_sum = tree_sum(stock), c.patch_sum(), shell_sum()
     fresh = False
     if not os.path.isfile(os.path.join(c.dir, c.entry)):
         if not install:
@@ -616,35 +769,59 @@ def plan(c, install):
             # Its reason is on stderr (omarchy-plugin-clone's fail()), the last line.
             raise Stop("missing", f"omarchy plugin clone {c.source} made no copy ({last_line(out)[:160]})")
         s, fresh = None, True   # a new copy: anything kept was about another one
-    if s and s.get("result") == "current" and (s.get("stock"), s.get("patch")) == (stock_sum, patch_sum):
+    if (s and s.get("result") == "current" and not s.get("inactive")
+            and (s.get("stock"), s.get("patch"), s.get("shell")) == (stock_sum, patch_sum, api_sum)):
         return None
     ours_raw = raw_tree(c)
     ours = read_tree(c.dir)
-    tried = {"stock": stock_sum, "patch": patch_sum, "copy": tree_sum(ours)}
+    tried = {"stock": stock_sum, "patch": patch_sum, "copy": tree_sum(ours), "shell": api_sum}
     if s and s.get("result") in ("conflict", "misfit", "rolled-back") and s.get("tried") == tried:
-        raise Stop(s["result"], s.get("why", ""), s.get("files", []), tried)
-    backup = False
+        e = Stop(s["result"], s.get("why", ""), s.get("files", []), tried)
+        e.stale = stale_of(c, ours, s)
+        raise e
+    backup, remade, strays = False, [], []
     try:
         theirs = expected(c, stock)
-        if s and not fresh and os.path.isdir(c.state_file("written")):
-            result, edits, conflicts = merge(c, read_tree(c.state_file("written")), ours, theirs)
-            if conflicts:
+        gaps = unloadable(theirs, s.get("ui") if s else ())
+        if gaps:
+            raise Stop("misfit", f"OmacVM's patch on Omarchy's {c.name} names what this Omarchy lacks: {lacking(gaps)}")
+        written = s and not fresh and os.path.isdir(c.state_file("written"))
+        stale = [] if fresh else stale_of(c, ours, s)
+        if written:
+            base = read_tree(c.state_file("written"))
+            # Files a stopgap put in the copy (#877: Omarchy 4.5's
+            # ScreenMoveRemap.qml copied in, Bar.qml.bak.*): out, with the
+            # folder kept beside it.
+            strays = stray_files(ours, base, theirs)
+            mine = {rel: v for rel, v in ours.items() if rel not in strays}
+            result, edits, conflicts = merge(c, base, mine, theirs)
+            if conflicts and not stale:
                 write_tree(c.state_file("conflict"), {rel: m for rel, m in conflicts.items() if m is not None})
                 raise Stop("conflict", "your edits overlap Omarchy's changes in " + ", ".join(sorted(conflicts)), sorted(conflicts))
-        else:
-            # No record: just cloned, or a copy from before OmacVM kept one
-            # (3.1.11 and older). It becomes what OmacVM makes now, and that is
-            # the record from here on. One that differs from it (your edits, an
-            # older Omarchy or patch) is kept whole beside it first (follow()).
-            result, edits = dict(theirs), []
+            # Your edits merged, but the copy names what this shell lacks:
+            # made new (below); also when they overlap and it could not load.
+            stale = (stale if conflicts else []) or unloadable(result, s.get("ui"))
+        if stale or not written:
+            # No record (just cloned, or a copy from before OmacVM kept one,
+            # 3.1.11 and older), or a copy that cannot load on this Omarchy
+            # (#877: names what it lacks, also with your edits merged in): it
+            # becomes what OmacVM makes now, and that is the record from here
+            # on. One that differs from what OmacVM wrote (your edits, an
+            # older Omarchy or patch, files of your own) is kept whole beside
+            # it first (follow()).
+            result, edits, remade = dict(theirs), [], stale
             if same_manifest(ours.get("manifest.json"), theirs["manifest.json"]):
                 result["manifest.json"] = ours["manifest.json"]
-            backup = not fresh and not same_copy(ours, theirs)
+            backup = not fresh and not same_copy(ours, base if written else theirs)
+        else:
+            backup = bool(strays)
     except Stop as e:
         e.tried = tried
+        e.stale = stale_of(c, ours, s)
         raise
     return {"result": result, "theirs": theirs, "edits": edits, "ours_raw": ours_raw,
-            "stock_entry": stock[c.entry], "tried": tried, "backup": backup,
+            "stock_entry": stock[c.entry], "tried": tried, "backup": backup, "remade": remade,
+            "strays": strays, "inactive": bool(s and s.get("inactive")),
             "changed": tree_sum(result) != tree_sum(ours)
             or normalize(c.entry + BACKUP, ours_raw.get(c.entry + BACKUP)) != stock[c.entry]}
 
@@ -655,6 +832,7 @@ def commit(c, p, updated):
     shutil.rmtree(c.state_file("conflict"), ignore_errors=True)
     old = load_state(c) or {}
     s = {"result": "current", "stock": p["tried"]["stock"], "patch": p["tried"]["patch"],
+         "shell": p["tried"]["shell"], "ui": sorted(shell_api()[0] or ()),
          "edits": p["edits"], "updated": now() if updated else old.get("updated", "")}
     if p.get("backup_path") or old.get("backup"):
         s["backup"], s["backup_at"] = (p["backup_path"], now()) if p.get("backup_path") else (old["backup"], old.get("backup_at", ""))
@@ -671,6 +849,66 @@ def show(path):
     return "~" + path[len(HOME):] if path.startswith(HOME + "/") else path
 
 
+# ---- Omarchy's own plugin in place of a copy that cannot be used (#877) ----
+
+def enable(plugin_id, bar):
+    """Omarchy's switch to a plugin: `omarchy plugin enable` (4.5 and newer:
+    a built-in one takes its copy's place, shell.json), else omarchy-mac's
+    omarchy-bar-use for a bar. (ok, why not)."""
+    if which("omarchy-plugin-enable"):
+        rc, out = run(["omarchy-plugin-enable", plugin_id], 30, errors=True)
+    elif bar and which("omarchy-bar-use"):
+        rc, out = run(["omarchy-bar-use", plugin_id], 30, errors=True)
+    else:
+        return False, "this Omarchy has no omarchy-plugin-enable"
+    return rc == 0, last_line(out)[:160]
+
+
+def notify(title, body):
+    """A notification in the session (also from an SSH shell: its bus)."""
+    env = dict(os.environ)
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={RUNTIME}/bus")
+    try:
+        subprocess.run(["notify-send", "-a", "Omanotch", "-u", "normal", title, body],
+                       env=env, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def stock_bar_drawn():
+    """Omarchy's bar shows: a layer surface in its namespace (omarchy-bar)."""
+    for _ in range(10):
+        rc, out = run(["hyprctl", "layers", "-j"], 10)
+        if rc == 0 and '"namespace": "omarchy-bar"' in out.replace('":"', '": "'):
+            return True
+        time.sleep(1)
+    return False
+
+
+def use_stock(c, why):
+    """Omarchy's own plugin in place of the copy (kept as it is, and in its
+    record: inactive). True when it switched now (the shell restarts after)."""
+    s = load_state(c) or {}
+    if s.get("inactive"):
+        return False
+    ok, out = enable(c.source, c.ipc)
+    if not ok:
+        print(f"{c.title}: could not switch to Omarchy's own {c.name} ({out}): the copy stays in use")
+        return False
+    s.update(inactive=True, inactive_at=now())
+    save_state(c, s)
+    print(f"{c.title}: not in use: Omarchy's own {c.name} instead")
+    notify(f"Omanotch: Omarchy's own {c.name} for now",
+           f"Omanotch's {c.name} does not fit this Omarchy yet ({why[:160]}). "
+           f"Omarchy's own {c.name} is back; Omanotch's comes back after Update VM in OmacVM.app once an update fits.")
+    return True
+
+
+def use_copy(c):
+    """The copy back in use (its patch fits again). (ok, why not)."""
+    return enable(f"{USER}.{c.name}", c.ipc)
+
+
 def follow(install=False):
     """Every copy; one line each. 0: done, 1: one was rolled back, 3: the
     session is locked (nothing done: the service does it after the unlock).
@@ -679,7 +917,7 @@ def follow(install=False):
     if session_locked(wait=20 if install else 0):
         print("copies: the session is locked: after the unlock")
         return 3
-    todo, rc = [], 0
+    todo, rc, swapped = [], 0, []
     for c in COPIES:
         if not install and load_state(c) is None and not os.path.isdir(c.dir):
             continue   # never set up here
@@ -687,32 +925,56 @@ def follow(install=False):
             p = plan(c, install)
         except Stop as e:
             stopped(c, e)
+            stale = getattr(e, "stale", [])
             print(f"{c.title}: kept as it is: {e.why}")
+            if stale:
+                print(f"{c.title}: cannot load on this Omarchy, it names what it lacks: {lacking(stale)}")
+            # A copy whose patch does not fit is an older Omarchy's; one that
+            # names what this shell lacks does not load: neither stays in use.
+            if (e.result == "misfit" or stale) and os.path.isdir(c.dir) and use_stock(c, e.why if e.result == "misfit" else f"it names what this Omarchy lacks: {lacking(stale)}"):
+                swapped.append(c)
             continue
-        if p is None or not p["changed"]:
+        if p is None or not (p["changed"] or p["inactive"]):
             if p is not None:
                 commit(c, p, updated=False)
             print(f"{c.title}: up to date")
             continue
         if p["backup"]:
-            p["backup_path"] = backup_dir(c)
+            p["backup_path"] = backup_dir(c, "unloadable" if p["remade"] else "stopgap" if p["strays"] else "before-3.1.13")
             shutil.copytree(c.dir, p["backup_path"], symlinks=True)
-        apply(c, p["ours_raw"], p["result"], p["stock_entry"])
-        recolor(c)
+        if p["changed"]:
+            apply(c, p["ours_raw"], p["result"], p["stock_entry"])
+            recolor(c)
+        if p["inactive"]:
+            ok, out = use_copy(c)
+            if not ok:
+                roll_back(c)
+                if p.get("backup_path"):
+                    shutil.rmtree(p["backup_path"], ignore_errors=True)
+                print(f"{c.title}: fits again, but could not be switched on ({out}): Omarchy's own {c.name} stays")
+                continue
         todo.append((c, p))
     if not todo:
         bar = COPIES[0]
-        if install and os.path.isfile(os.path.join(bar.dir, bar.entry)) and shell_up() and not bar_answers():
+        if swapped:
+            restart_and_check([])
+            if bar in swapped:
+                print(f"{bar.title}: Omarchy's own bar " + ("shows" if stock_bar_drawn() else "does not show yet (see omacvm check)"))
+            print("copies: the shell restarted")
+        elif install and os.path.isfile(os.path.join(bar.dir, bar.entry)) and shell_up() and not bar_answers() \
+                and not (load_state(bar) or {}).get("inactive"):
             # The copy is patched but the bar does not answer: the shell's
             # compiled QML from before the patch (above).
             restart_and_check([])
             print(f"{bar.title}: did not load: the shell restarted without its old compiled QML"
                   f" ({'it loads now' if bar_answers() else 'still not: another bar in use?'})")
         return rc
-    bad = restart_and_check([c for c, _ in todo])
+    bad = restart_and_check([c for c, _ in todo], must_answer={c.name for c, p in todo if p["inactive"]})
     if bad == LATER:
         for c, p in todo:
             roll_back(c)
+            if p["inactive"]:
+                enable(c.source, c.ipc)   # still Omarchy's own (its record says so)
             if p.get("backup_path"):
                 shutil.rmtree(p["backup_path"], ignore_errors=True)
         print("copies: the shell did not restart (the session is locked?): after the unlock")
@@ -727,13 +989,26 @@ def follow(install=False):
                             tried=p["tried"]))
             print(f"{c.title}: rolled back: {why}")
             rc = 1
+            # Back as it was: the copy that did not fit stays out of use, and
+            # one that does not load now either goes out of use.
+            if p["inactive"]:
+                enable(c.source, c.ipc)
+            elif stale_of(c, read_tree(c.dir), load_state(c)) and use_stock(c, why):
+                swapped.append(c)
         else:
             commit(c, p, updated=True)
             kept = f" (your edits kept: {', '.join(p['edits'])})" if p["edits"] else ""
-            made = f"; made new, the copy before is in {show(p['backup_path'])}" if p.get("backup_path") else ""
-            print(f"{c.title}: follows Omarchy's {c.name}{kept}{made}")
-    if rc:
+            made = "; made new, as it could not load on this Omarchy" if p["remade"] \
+                else f"; {', '.join(p['strays'])} taken out" if p["strays"] \
+                else "; made new" if p.get("backup_path") else ""
+            if p.get("backup_path"):
+                made += f", the copy before is in {show(p['backup_path'])}"
+            back = "; in use again" if p["inactive"] else ""
+            print(f"{c.title}: follows Omarchy's {c.name}{kept}{made}{back}")
+    if rc or swapped:
         restart_and_check([])
+    if COPIES[0] in swapped:
+        print(f"{COPIES[0].title}: Omarchy's own bar " + ("shows" if stock_bar_drawn() else "does not show yet (see omacvm check)"))
     print("copies: the shell restarted")
     return rc
 
@@ -783,17 +1058,40 @@ def needs_work():
         sd = stock_dir(c.source)
         if sd is None or not os.path.isdir(c.dir):
             continue
-        sums = (tree_sum(read_tree(sd)), c.patch_sum())
+        sums = (tree_sum(read_tree(sd)), c.patch_sum(), shell_sum())
         if s.get("result") == "current":
-            if (s.get("stock"), s.get("patch")) != sums:
+            # Also a change of the shell's Ui or bar API (#877), and a record
+            # from before it kept that (it checks the copy once).
+            if (s.get("stock"), s.get("patch"), s.get("shell")) != sums or s.get("inactive"):
                 return True
         elif s.get("result") == "unknown":   # 3.1.12's: such a copy is made new now
             return True
         else:
             t = s.get("tried") or {}
-            if (t.get("stock"), t.get("patch"), t.get("copy")) != sums + (tree_sum(read_tree(c.dir)),):
+            if (t.get("stock"), t.get("patch"), t.get("shell"), t.get("copy")) != sums + (tree_sum(read_tree(c.dir)),):
+                return True
+            # A copy that stayed as it is and is still in use (#877: 3.6.1
+            # left a 4.5 copy in use on 4.6): Omarchy's own takes its place.
+            if s.get("result") in ("misfit", "rolled-back", "conflict") and not s.get("inactive") \
+                    and (s.get("result") == "misfit" or stale_of(c, read_tree(c.dir), s)):
                 return True
     return False
+
+
+def summary():
+    """One line per copy when there is nothing to do: up to date only for a
+    copy that is (#877: never for one that stayed as it is)."""
+    lines = []
+    for c in COPIES:
+        s = load_state(c)
+        if s is None:
+            continue
+        if s.get("result") == "current":
+            lines.append(f"{c.title}: up to date")
+        else:
+            use = f"; Omarchy's own {c.name} is in use" if s.get("inactive") else ""
+            lines.append(f"{c.title}: not updated ({s.get('result')}): {s.get('why', '')}{use}")
+    return lines or ["copies: none set up"]
 
 
 # ---- omacvm check ----
@@ -820,6 +1118,10 @@ def check_lines():
                 out.append(("ok", c.title, "Omanotch's patch on Omarchy's; follows Omarchy's updates from the next login"))
             continue
         res = s.get("result")
+        if res != "current" and s.get("inactive"):
+            out.append(("warn", c.title, f"not in use, Omarchy's own {c.name} instead: {s.get('why')}. It comes back "
+                                          "by itself after Update VM once an OmacVM update fits this Omarchy"))
+            continue
         if res == "current":
             sd = stock_dir(c.source)
             if sd and (tree_sum(read_tree(sd)), c.patch_sum()) != (s.get("stock"), s.get("patch")):
@@ -889,6 +1191,10 @@ def notch_workspaces_line():
 
 
 def main(argv):
+    if argv[:1] == ["--in-use"] and len(argv) == 2:
+        # 1 when copies.py put Omarchy's own plugin in its place (#877).
+        c = next((c for c in COPIES if c.name == argv[1]), None)
+        return 1 if c and (load_state(c) or {}).get("inactive") else 0
     if argv[:1] == ["--check"]:
         for st, name, d in check_lines():
             print(f"{st}\t{name}\t{d}")
@@ -905,7 +1211,7 @@ def main(argv):
     if "--wait" not in argv:
         return follow_alone(install="--install" in argv)
     if not needs_work():
-        print("copies: up to date")
+        print("\n".join(summary()))
         return 0
     for _ in range(3):
         if not wait_quiet():

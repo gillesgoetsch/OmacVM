@@ -57,6 +57,7 @@ class Copies(unittest.TestCase):
         self.refuse = {}     # what the stand-in shell refuses to load: copy name -> error
         self.locked = False
         self.clone_fails = ""
+        self.ran, self.notes, self.must_answer, self.in_use, self.stock_bar = [], [], [], {}, True
         self.shell("bar", MAC)
         self.shell("background", MAC)
 
@@ -71,17 +72,25 @@ class Copies(unittest.TestCase):
         spec.loader.exec_module(self.m)
         m = self.m
 
-        def restart(copies):
+        def restart(copies, must_answer=()):
             self.restarts += 1
+            self.must_answer.append(set(must_answer))
             if self.refuse == m.LATER:
                 return m.LATER
             return {c.name: self.refuse[c.name] for c in copies if c.name in self.refuse}
 
         def run(cmd, timeout=30, errors=False):
+            self.ran.append(list(cmd))
             if cmd[:1] == ["omarchy-plugin-clone"]:
                 if self.clone_fails:   # as omarchy-plugin-clone's fail(): stdout empty, the reason on stderr
                     return 1, self.clone_fails if errors else ""
                 return self.clone(cmd[1]), ""
+            if cmd[:1] == ["omarchy-plugin-enable"]:
+                # Omarchy's switch: a built-in one takes its copy's place (shell.json).
+                self.in_use[cmd[1].split(".", 1)[1]] = cmd[1]
+                return 0, "ok"
+            if cmd[:2] == ["hyprctl", "layers"]:
+                return 0, '{"Virtual-1": {"levels": {"2": [{"namespace": "omarchy-bar"}]}}}' if self.stock_bar else "{}"
             return 1, ""
         m.print = lambda *a, **k: None   # its one line per copy
         m.restart_and_check = restart
@@ -89,6 +98,9 @@ class Copies(unittest.TestCase):
         m.session_locked = lambda wait=0: self.locked
         m.recolor = lambda c: None
         m.run = run
+        m.which = lambda name: "/usr/bin/" + name if name == "omarchy-plugin-enable" else None
+        m.notify = lambda title, body: self.notes.append((title, body))
+        m.time.sleep = lambda s: None
 
     # ---- Omarchy's side ----
     def shell(self, name, which, change=None):
@@ -101,6 +113,13 @@ class Copies(unittest.TestCase):
         (d / "README.md").write_text(f"Omarchy's {name} ({which})\n")
         if change:
             change(d)
+        # Its Ui types and bar API (only Omarchy 4.5 and 4.6's are here).
+        ui = self.omarchy / "shell/Ui"
+        shutil.rmtree(ui, ignore_errors=True)
+        if (SHELLS / which / "shell/Ui/qmldir").exists():
+            ui.mkdir(parents=True)
+            for f in ("qmldir", "PluginBarApi.qml"):
+                shutil.copy(SHELLS / which / "shell/Ui" / f, ui / f)
 
     def clone(self, source):
         """omarchy plugin clone: the folder, and jq's manifest."""
@@ -586,6 +605,210 @@ class Copies(unittest.TestCase):
         st, d = self.check()["bar copy"]
         self.assertEqual(st, "warn")
         self.assertIn("OmacVM's patch does not fit", d)
+
+    # ---- #877: a copy that cannot be used is not left in use ----
+    MISFIT = {"bar": "apply-patch: could not find the bar's margins (Omarchy changed it?)",
+              "background": "apply-patch: could not find the wallpaper's visible line (Omarchy changed it?)"}
+
+    def misfit_patchers(self):
+        """3.6.1's patchers on Omarchy 4.6 (#877): they stop. Returns a
+        function that puts the real ones back (an Update VM with a fit)."""
+        real = {n: (self.lib / n / "apply-patch.py").read_text() for n in self.MISFIT}
+        for n, why in self.MISFIT.items():
+            (self.lib / n / "apply-patch.py").write_text(f"import sys\nsys.exit({why!r})\n")
+        return lambda: [(self.lib / n / "apply-patch.py").write_text(t) for n, t in real.items()]
+
+    def no_up_to_date(self):
+        lines = []
+        self.m.print = lambda *a, **k: lines.append(" ".join(map(str, a)))
+        self.assertEqual(self.m.main(["--wait"]), 0)
+        self.assertFalse(any("up to date" in l for l in lines), lines)
+        return lines
+
+    def test_45_copies_on_46_with_a_patch_that_does_not_fit_go_out_of_use(self):
+        # The user's report: Omarchy 4.5.0-3 -> 4.6.0-1 with 3.6.1's patches.
+        self.reset(UP45)
+        self.follow(install=True)
+        written = {n: self.files(self.copy(n)) for n in ("bar", "background")}
+        fits = self.misfit_patchers()
+        self.shell("bar", UP46)
+        self.shell("background", UP46)
+        n = self.restarts
+        self.assertEqual(self.follow(), 0)
+        for name in ("bar", "background"):
+            self.assertEqual(self.files(self.copy(name)), written[name], "the copy itself stays as it is")
+            self.assertEqual(self.state(name)["result"], "misfit")
+            self.assertTrue(self.state(name)["inactive"])
+            st, d = self.check()[f"{name} copy"]
+            self.assertEqual(st, "warn")
+            self.assertIn(f"not in use, Omarchy's own {name} instead", d)
+            self.assertIn(self.MISFIT[name].split(": ", 1)[1], d)
+        self.assertEqual(self.in_use, {"bar": "omarchy.bar", "background": "omarchy.background"})
+        self.assertEqual(self.restarts, n + 1, "one restart: Omarchy's own bar draws from a fresh shell")
+        self.assertIn(["hyprctl", "layers", "-j"], self.ran, "and it is looked for")
+        self.assertEqual([t for t, _ in self.notes], ["Omanotch: Omarchy's own bar for now",
+                                                      "Omanotch: Omarchy's own background for now"])
+        # Never "up to date", and nothing again for the same Omarchy.
+        self.assertFalse(self.m.needs_work())
+        self.assertIn("bar copy: not updated (misfit)", "\n".join(self.no_up_to_date()))
+        self.in_use, n = {}, self.restarts
+        self.assertEqual(self.follow(), 0)
+        self.assertEqual((self.in_use, self.restarts, len(self.notes)), ({}, n, 2))
+        # An Update VM brings a patch that fits: the copies come back by themselves.
+        fits()
+        self.assertTrue(self.m.needs_work())
+        self.assertEqual(self.follow(), 0)
+        for name in ("bar", "background"):
+            self.assertEqual(self.entry(name).read_bytes(), self.patched(name, UP46))
+            self.assertEqual(self.state(name)["result"], "current")
+            self.assertNotIn("inactive", self.state(name))
+            self.assertEqual(self.check()[f"{name} copy"][0], "ok")
+        self.assertEqual(self.in_use, {"bar": f"{USER}.bar", "background": f"{USER}.background"})
+        self.assertEqual(self.must_answer[-1], {"bar", "background"}, "the bar copy back must answer")
+        self.assertNotIn("ScreenMoveRemap", self.entry().read_text())
+
+    def test_a_copy_361_left_in_use_goes_out_of_use(self):
+        # 3.6.1 recorded the misfit but left the copy in use: the next look does it.
+        self.reset(UP45)
+        self.follow(install=True)
+        self.misfit_patchers()
+        self.shell("bar", UP46)
+        self.shell("background", UP46)
+        self.follow()
+        for name in ("bar", "background"):
+            s = self.state(name)
+            del s["inactive"]
+            (self.home / ".local/state/omanotch/copies" / name / "state.json").write_text(json.dumps(s))
+        self.in_use = {}
+        self.assertTrue(self.m.needs_work())
+        self.follow()
+        self.assertEqual(self.in_use, {"bar": "omarchy.bar", "background": "omarchy.background"})
+
+    def test_a_copy_back_that_does_not_load_goes_out_again(self):
+        self.reset(UP45)
+        self.follow(install=True)
+        fits = self.misfit_patchers()
+        self.shell("bar", UP46)
+        self.shell("background", UP46)
+        self.follow()
+        fits()
+        self.refuse = {"bar": "Bar.qml[12:3]: TypeError: x"}
+        self.assertEqual(self.follow(), 1)
+        self.assertEqual(self.in_use["bar"], "omarchy.bar", "the copy that did not fit is back, out of use")
+        self.assertEqual(self.in_use["background"], f"{USER}.background")
+        self.assertTrue(self.state("bar")["inactive"])
+
+    def test_omarchys_own_bar_not_showing_is_said(self):
+        self.reset(UP45)
+        self.follow(install=True)
+        self.misfit_patchers()
+        self.shell("bar", UP46)
+        self.shell("background", UP46)
+        lines = []
+        self.m.print = lambda *a, **k: lines.append(" ".join(map(str, a)))
+        self.stock_bar = False
+        self.follow()
+        self.assertIn("bar copy: Omarchy's own bar does not show yet (see omacvm check)", lines)
+
+    def test_no_switch_command_leaves_the_copy_in_use_and_says_so(self):
+        # omarchy-mac without omarchy-plugin-enable or omarchy-bar-use.
+        self.m.which = lambda name: None
+        self.shell("bar", MAC, change=lambda d: (d / "Bar.qml").write_text(
+            (d / "Bar.qml").read_text().replace('  property string home: Quickshell.env("HOME")\n', "")))
+        self.follow(install=False)
+        self.assertEqual(self.in_use, {})
+        self.assertNotIn("inactive", self.state("bar") if (self.home / ".local/state/omanotch/copies/bar/state.json").exists() else {})
+
+    def test_the_stopgap_is_replaced(self):
+        # The user's stopgap on 4.6 with 3.6.1: 4.5's ScreenMoveRemap.qml in
+        # both copies, two bindings out of Bar.qml, a Bar.qml.bak.*. The next
+        # Update VM makes clean 4.6 copies; the folders before stay beside them.
+        self.reset(UP45)
+        self.follow(install=True)
+        fits = self.misfit_patchers()
+        self.shell("bar", UP46)
+        self.shell("background", UP46)
+        self.follow()
+        remap = "import QtQuick\nItem { property bool remapping: false }\n"
+        for name in ("bar", "background"):
+            (self.copy(name) / "ScreenMoveRemap.qml").write_text(remap)
+        bar = self.entry().read_text()
+        (self.copy() / "Bar.qml.bak.1765100000").write_text(bar)
+        for line in ("    api.centerSectionRevealHeld = Qt.binding(function() { return root.centerSectionRevealHeld })\n",
+                     "    api._centerHoverRevealSuppressed = Qt.binding(function() { return root.centerHoverRevealSuppressed })\n"):
+            self.assertEqual(bar.count(line), 1, line)
+            bar = bar.replace(line, "")
+        self.entry().write_text(bar)
+        fits()
+        self.assertEqual(self.follow(), 0)
+        for name in ("bar", "background"):
+            files = self.files(self.copy(name))
+            self.assertNotIn("ScreenMoveRemap.qml", files)
+            self.assertFalse([f for f in files if ".bak" in f])
+            self.assertEqual(self.entry(name).read_bytes(), self.patched(name, UP46))
+            self.assertEqual(self.check()[f"{name} copy"][0], "warn", "made new: says where the copy before is")
+            kept = pathlib.Path(self.state(name)["backup"])
+            self.assertTrue(kept.name.startswith(f".{USER}.{name}."), kept)
+            self.assertTrue((kept / "ScreenMoveRemap.qml").exists())
+        self.assertTrue((pathlib.Path(self.state("bar")["backup"]) / "Bar.qml.bak.1765100000").exists())
+        self.assertEqual(self.in_use, {"bar": f"{USER}.bar", "background": f"{USER}.background"})
+
+    # ---- #877: before a copy is used, it names only what the shell has ----
+    def test_a_patch_whose_result_names_a_gone_ui_type_does_not_fit(self):
+        self.reset(UP46)
+        real = (self.lib / "background/apply-patch.py").read_text()
+        (self.lib / "background/apply-patch.py").write_text(real.replace(
+            '    open(path, "w").write(text)\n',
+            '    text = text.replace("  Variants {\\n", "  ScreenMoveRemap { }\\n  Variants {\\n", 1)\n'
+            '    open(path, "w").write(text)\n'))
+        self.follow(install=True)
+        s = self.state("background")
+        self.assertEqual(s["result"], "misfit")
+        self.assertTrue(s["why"].endswith("names what this Omarchy lacks: ScreenMoveRemap"), s["why"])
+        self.assertEqual(self.in_use.get("background"), "omarchy.background")
+        self.assertEqual(self.state("bar")["result"], "current")
+
+    def test_a_shell_update_outside_the_plugins_is_checked(self):
+        # Omarchy's bar plugin unchanged, but its Ui and bar API are 4.6's:
+        # the 4.5 copy cannot load, and its patch on 4.5's bar names the same.
+        self.reset(UP45)
+        self.follow(install=True)
+        self.assertFalse(self.m.needs_work())
+        for f in ("qmldir", "PluginBarApi.qml"):
+            shutil.copy(SHELLS / UP46 / "shell/Ui" / f, self.omarchy / "shell/Ui" / f)
+        self.assertTrue(self.m.needs_work())
+        self.follow()
+        self.assertEqual(self.state("bar")["result"], "misfit")
+        for gone in ("ScreenMoveRemap", "PluginBarApi.centerSectionRevealHeld", "PluginBarApi._setCenterHoverRevealSuppressed"):
+            self.assertIn(gone, self.state("bar")["why"])
+        self.assertEqual(self.in_use, {"bar": "omarchy.bar", "background": "omarchy.background"})
+
+    def test_unloadable_on_omarchys_own_files(self):
+        def stock(which, name):
+            entry = "Bar.qml" if name == "bar" else "Background.qml"
+            return {entry: (SHELLS / which / "shell/plugins" / name / entry).read_bytes()}
+        self.shell("bar", UP46)
+        self.assertEqual(self.m.unloadable(stock(UP46, "bar")), [])
+        self.assertEqual(self.m.unloadable({"Bar.qml": self.patched("bar", UP46)}), [])
+        self.assertEqual(self.m.unloadable(stock(UP45, "background")),
+                         ["Background.qml: ScreenMoveRemap (no such Ui type in this Omarchy)"])
+        # The copy's own file of that name, or an inline component, is its own.
+        own = dict(stock(UP45, "background"), **{"ScreenMoveRemap.qml": b"import QtQuick\nItem {}\n"})
+        self.assertEqual(self.m.unloadable(own), [])
+        self.assertEqual([g.split(": ", 1)[1] for g in self.m.unloadable(stock(UP45, "bar"))], [
+            "ScreenMoveRemap (no such Ui type in this Omarchy)",
+            "PluginBarApi._centerHoverRevealSuppressed (not in this Omarchy's bar API)",
+            "PluginBarApi._setCenterHoverRevealSuppressed (not in this Omarchy's bar API)",
+            "PluginBarApi.centerSectionRevealHeld (not in this Omarchy's bar API)"])
+        self.shell("bar", UP45)
+        self.assertEqual(self.m.unloadable(stock(UP45, "bar")), [])
+        self.assertEqual([g.split(": ", 1)[1] for g in self.m.unloadable(stock(UP46, "bar"))], [
+            "EdgeMist (no such Ui type in this Omarchy)",
+            "PluginBarApi.barHidden (not in this Omarchy's bar API)",
+            "PluginBarApi.sessionLocked (not in this Omarchy's bar API)"])
+        # omarchy-mac: no Ui list or bar API to check against.
+        self.shell("bar", MAC)
+        self.assertEqual(self.m.unloadable(stock(UP45, "bar")), [])
 
     def test_locked_session_waits(self):
         self.follow(install=True)
