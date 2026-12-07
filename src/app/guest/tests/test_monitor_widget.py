@@ -22,11 +22,12 @@ build = importlib.util.module_from_spec(spec)
 loader.exec_module(build)
 
 NOTCH_LINE = "// omarchy-notch-bar display panel patch v"
+OMARCHY_46 = OMARCHY_COPIES / "omarchy-1b37ae97/shell/plugins/panels/monitor"
 
 
 def panel(optional=True):
-    """A stand-in for Omarchy's Panel.qml: every line build.py and Omanotch's patch change."""
-    lines = [a for a, _ in build.EDITS] + ([a for a, _ in build.OPTIONAL_EDITS] if optional else [])
+    """A stand-in for Omarchy's Panel.qml up to 4.5: every line build.py and Omanotch's patch change."""
+    lines = [a for a, _ in build.EDITS_45] + ([a for a, _ in build.OPTIONAL_EDITS_45] if optional else [])
     lines += ['    if (brightnessAvailable) list.push("brightness")\n', "          // ---------- Text size ----------\n"]
     lines += ["  property var displays: []\n",
               "    var parsed = Model.parseDisplays(displaysJson)\n",
@@ -70,7 +71,8 @@ class Build(unittest.TestCase):
         # undoes the window's size; the VM's main output goes through omacvm-displays too.
         self.assertEqual(self.build(), 0)
         text = (self.out / "Panel.qml").read_text()
-        self.assertIn('|| /^Virtual-[1-9][0-9]*$/.test(display.name)', text)
+        self.assertIn('|| /^Virtual-[1-9][0-9]*$/.test(name)', text)
+        self.assertIn("if (displays[i] && displays[i].focused) return root.macScaleManaged(displays[i].name)", text)
         self.assertNotIn('display.name !== "Virtual-1"', text)
 
     def test_every_scale_in_fullpanel(self):
@@ -247,7 +249,7 @@ class Build(unittest.TestCase):
 
     def test_extra_brightness_on_omarchys_panels(self):
         # Omarchy's own files: omarchy-mac's and upstream's newer shell.
-        for v in ("omarchy-mac-ba546a61", "omarchy-a06ec133"):
+        for v in ("omarchy-mac-ba546a61", "omarchy-a06ec133", "omarchy-ac2690cd", "omarchy-1b37ae97"):
             source = OMARCHY_COPIES / v / "shell/plugins/panels/monitor"
             out = self.tmp / v
             with mock.patch.object(sys, "argv", ["build.py", str(out), str(source)]), mock.patch("sys.stderr"):
@@ -260,6 +262,119 @@ class Build(unittest.TestCase):
     def test_patch_path(self):
         # The same copy of src/ in the repository and in the VM (/usr/local/share/omacvm).
         self.assertTrue(build.NOTCH_PATCH.is_file(), build.NOTCH_PATCH)
+
+    def test_neither_form(self):
+        # A panel that fits no form: exit 1, and the stock widget stays.
+        (self.source / "Panel.qml").write_text(build.COMMONS + "Panel {\n}\n")
+        with mock.patch.object(sys, "argv", ["build.py", str(self.out), str(self.source)]), \
+             mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as err:
+            self.assertEqual(build.main(), 1)
+        self.assertFalse(self.out.exists())
+        self.assertIn("up to 4.5: no", err.getvalue())
+        self.assertIn("4.6: no", err.getvalue())
+
+
+class Omarchy46(unittest.TestCase):
+    """Omarchy 4.6's panel (v4.6.0): a picker of the displays, the one shown
+    (`current`) set by name, one row per section."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.source = self.tmp / "shell/plugins/panels/monitor"
+        shutil.copytree(OMARCHY_46, self.source)
+        shutil.copytree(OMARCHY_46.parents[2] / "Ui", self.tmp / "shell/Ui")
+        self.out = self.tmp / "omacvm.monitor"
+        self.assertEqual(self.build(), 0)
+        self.text = (self.out / "Panel.qml").read_text()
+
+    def build(self):
+        with mock.patch.object(sys, "argv", ["build.py", str(self.out), str(self.source)]), \
+             mock.patch("sys.stderr"):
+            return build.main()
+
+    def test_the_vms_outputs_by_name(self):
+        # Each display by its name, whichever has the focus: the VM's outputs through
+        # omacvm-displays (it takes the output's name), anything else Omarchy's own.
+        self.assertIn('  function setScale(name, scale) {\n'
+                      '    runAction(root.macScaleManaged(name) ? ["/usr/local/bin/omacvm-displays", "scale", '
+                      'String(scale), name]\n'
+                      '      : ["omarchy-hyprland-monitor-scaling", "--monitor", name, scale])\n', self.text)
+        self.assertIn("  function macScaleManaged(name) {\n    return (root.macFullPanel !== \"\" && "
+                      "name === root.macFullPanel) || /^Virtual-[1-9][0-9]*$/.test(name)\n", self.text)
+        self.assertNotIn("macScaleManagedFocused", self.text)
+        self.assertEqual(self.text.count("omarchy-hyprland-monitor-scaling"), 1)
+
+    def test_every_scale_in_fullpanel(self):
+        # #355: every preset on the output in "Full screen including notch", labelled as itself.
+        self.assertIn('      var scales = root.macFullPanel !== "" && display.name === root.macFullPanel\n'
+                      '        ? Array.prototype.slice.call(scalePresets)\n'
+                      '        : Model.availableScales(scalePresets, display.width, display.height)\n', self.text)
+        self.assertIn('root.current.name === root.macFullPanel\n      ? root.normalizeScale(scaleValue)\n'
+                      '      : Model.cleanScale(scaleValue, root.current.width, root.current.height)) + "x"', self.text)
+        self.assertIn("if (!macFullPanelProc.running) macFullPanelProc.running = true", self.text)
+
+    def test_mac_displays_last(self):
+        # The section after the layout, the last row for j/k; Enter switches it.
+        self.assertIn('    if (layoutMovable) list.push("layout")\n    if (macDisplays) list.push("mac")\n'
+                      '    return list\n', self.text)
+        self.assertIn('    if (section === "mac") return 1\n', self.text)
+        activate = self.text[self.text.index("  function activateCursor() {"):]
+        self.assertLess(activate.index('focusSection === "mac"'), activate.index('focusSection === "mirror"'))
+        self.assertLess(activate.index("toggleMacExternal()"), activate.index("if (!current) return"))
+        layout, mac = self.text.index('Commons.I18n.t("monitor.layoutHint")'), self.text.index('"MAC DISPLAYS"')
+        self.assertLess(layout, mac)
+        self.assertLess(mac, self.text.index("// The layout map's right-click menu sits over"))
+        # Inside the panel's column: the column, the scroll view and the key catcher close after it.
+        self.assertIn("          }\n        }\n      }\n\n      // The layout map's right-click menu", self.text)
+
+    def test_scale_hint_for_the_shown_display(self):
+        self.assertIn("  readonly property int macScaleWidth: current ? current.width : 0\n", self.text)
+        hint = self.text.index("which scale suits a 4K or 5K display")
+        self.assertLess(self.text.index("// ---------- Scale ----------"), hint)
+        self.assertLess(hint, self.text.index("// ---------- Resolution ----------"))
+        self.assertIn("visible: root.macScaleWidth >= 3840", self.text)
+        self.assertEqual(self.text.count("macScaleWidth"), 2)       # one property, read once
+
+    def test_extra_brightness_under_brightness(self):
+        self.assertIn('    if (currentBrightness >= 0) list.push("brightness")\n'
+                      '    if (macExtraShown) list.push("extra")\n', self.text)
+        self.assertIn('    if (section === "extra") return 1\n', self.text)
+        self.assertIn("visible: root.macExtraShown && root.currentBrightness < 0", self.text)
+        self.assertNotIn("brightnessAvailable", self.text[self.text.index("id: macExtraRow") - 300:
+                                                          self.text.index("// ---------- Text size ----------")])
+        self.assertLess(self.text.index('// ---------- Brightness ----------'), self.text.index("id: macExtraRow"))
+        self.assertLess(self.text.index("id: macExtraRow"), self.text.index("// ---------- Text size ----------"))
+        self.assertEqual(self.text.count("toggleMacExtra()"), 3)   # defined, Enter/Space, click
+        activate = self.text[self.text.index("  function activateCursor() {"):]
+        self.assertLess(activate.index('focusSection === "extra"'), activate.index('focusSection === "mac"'))
+
+    def test_extra_brightness_anchors_all_or_nothing(self):
+        panel46 = (self.source / "Panel.qml").read_text()
+        (self.source / "Panel.qml").write_text(
+            panel46.replace('    if (currentBrightness >= 0) list.push("brightness")\n', ""))
+        self.assertEqual(self.build(), 0)
+        text = (self.out / "Panel.qml").read_text()
+        self.assertIn('"MAC DISPLAYS"', text)
+        self.assertNotIn("macExtra", text)
+
+    def test_notch_left_out_and_bar_guarded(self):
+        self.assertIn(NOTCH_LINE, self.text)
+        self.assertIn("Model.parseDisplays(root.notchFilterJson(displaysJson))", self.text)
+        self.assertIn("root.notchScreenCount() > 1", self.text)
+        self.assertEqual(re.findall(r"root\.bar\.\w+", self.text), [])
+        self.assertEqual(self.text.count(build.COMMONS_ALIAS), 1)
+        # Omarchy's own Model.js beside it, as Omarchy ships it.
+        self.assertEqual((self.out / "Model.js").read_bytes(), (OMARCHY_46 / "Model.js").read_bytes())
+
+    def test_scale_buttons_changed_still_builds(self):
+        panel46 = (self.source / "Panel.qml").read_text()
+        (self.source / "Panel.qml").write_text(panel46.replace(build.OPTIONAL_EDITS_46[0][0], "      var scales = []\n"))
+        self.assertEqual(self.build(), 0)
+        text = (self.out / "Panel.qml").read_text()
+        self.assertIn('"MAC DISPLAYS"', text)
+        self.assertNotIn("Array.prototype.slice.call(scalePresets)", text)
+        self.assertNotIn("root.normalizeScale(scaleValue)", text)
 
 
 if __name__ == "__main__":

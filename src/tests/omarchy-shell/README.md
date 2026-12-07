@@ -2,7 +2,8 @@ Omarchy's own shell files, unchanged, for the offline tests of what OmacVM
 patches in them (Omanotch's bar and background, the notifications, the display
 panels, the night light indicator, the shell colours), finds by their shape
 (the tray, for Omanotch's strip) or uses (`shell/Ui`: the
-switch and tooltip of OmacVM.app's Extra brightness row):
+switch and tooltip of OmacVM.app's Extra brightness row; 4.5's and 4.6's
+`qmldir` and `PluginBarApi.qml`, what Omanotch's copies may name, #877):
 
 - `omarchy-mac-ba546a61/`: https://github.com/omacom/omarchy-mac branch
   `quattro` at ba546a61 (2026-09-25), what OmacVM's VMs have.
@@ -16,5 +17,12 @@ switch and tooltip of OmacVM.app's Extra brightness row):
   center, centerEnd); the notifications ask the bar for its room through
   `Delivery.js` (here too); each bar's workspaces widget shows its own output's
   workspaces (`widgets/Workspaces.qml`).
+- `omarchy-1b37ae97/`: https://github.com/omacom/omarchy tag `v4.6.0`
+  (1b37ae97), Omarchy 4.6.0: each bar surface is only its strip (no screen
+  move remap; hidden indicators reveal in place), the wallpaper joins a late
+  output to its reveal itself, and a display panel that sets each display by
+  name (`panels/monitor/Model.js` here too); PasswordlessLogin among the
+  indicators; the tray's drawer runs its own animation, and a left click on
+  its chevron opens the tray's list.
 
 Same paths as in Omarchy (`shell/plugins/...`). Omarchy's MIT licence: `LICENSE`.

@@ -208,8 +208,12 @@ class Local:
         self.env = S.parse_env(read(env_file()))
         self.on = S.desired(self.features, self.env)
         # Autologin as SDDM does it, whoever wrote the file (the Mac fixes the record to match).
+        # Omarchy 4.6 logs in with greetd: its file decides there.
+        greetd = S.greetd_autologin_user(read(sddm_root() + "/etc/greetd/config.toml"))
         texts = sddm_texts()
-        if texts is not None and "autologin" in self.on:
+        if "autologin" in self.on and greetd is not None:
+            self.on["autologin"] = bool(greetd)
+        elif texts is not None and "autologin" in self.on:
             self.on["autologin"] = bool(S.sddm_autologin_user(texts))
         self.vm_type = self.env.get("OMACVM_VM_TYPE", "")
         self.omarchy = omarchy_version()

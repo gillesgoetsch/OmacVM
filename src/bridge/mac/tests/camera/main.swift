@@ -25,6 +25,31 @@ check(pickCamera([lg, gone], systemDefault: "opal") == "lg", "pick: the default 
 check(pickCamera([lidClosed], systemDefault: "builtin") == nil, "pick: only the closed lid's camera: none")
 check(pickCamera([], systemDefault: nil) == nil, "pick: no camera: none")
 
+// ---- the chosen camera (Settings, Camera) ----
+let composer = CameraChoice(id: "uuid-composer", builtIn: false, usable: true, name: "Opal Composer")
+let lgPort2 = CameraChoice(id: "lg-port2", builtIn: false, usable: true, name: "LG UltraFine Display Camera")
+let lgNamed = CameraChoice(id: "lg", builtIn: false, usable: true, name: "LG UltraFine Display Camera")
+let composerOff = CameraChoice(id: "uuid-composer", builtIn: false, usable: false, name: "Opal Composer")
+let chooseComposer = CameraPreference(id: "uuid-composer", name: "Opal Composer")
+let chooseLG = CameraPreference(id: "lg", name: "LG UltraFine Display Camera")
+check(pickCamera([builtIn, lgNamed, composer], systemDefault: nil, preferred: chooseComposer) == "uuid-composer",
+      "chosen: before the built-in camera")
+check(pickCamera([builtIn, lgPort2], systemDefault: nil, preferred: chooseLG) == "lg-port2",
+      "chosen: found by its name when its ID changed (another USB port)")
+check(pickCamera([builtIn, composerOff], systemDefault: nil, preferred: chooseComposer) == "builtin",
+      "chosen but not usable: Automatic (the built-in camera)")
+check(pickCamera([lidClosed, lgNamed], systemDefault: nil, preferred: chooseComposer) == "lg",
+      "chosen and gone, lid closed: Automatic (the display's camera)")
+check(pickCamera([builtIn, composer], systemDefault: nil, preferred: CameraPreference(name: "Opal Composer")) == "uuid-composer",
+      "chosen by name only (defaults write ... cameraName)")
+check(pickCamera([builtIn, composer], systemDefault: nil, preferred: nil) == "builtin", "Automatic: as before")
+let d = UserDefaults(suiteName: "org.omacvm.camera-test.\(getpid())")!
+check(CameraPreference.load(d) == nil, "preference: none saved: Automatic")
+CameraPreference.save(chooseComposer, d)
+check(CameraPreference.load(d) == chooseComposer, "preference: saved and read back")
+CameraPreference.save(nil, d)
+check(CameraPreference.load(d) == nil, "preference: Automatic removes it")
+
 // ---- the hub ----
 /// The camera stand-in: start answers with the next name (or fails), frames
 /// and failures come when the test says.
@@ -32,8 +57,13 @@ final class FakeSource: CameraSource {
   let test = false
   var onFrame: ((Data) -> Void)?
   var onFailure: ((String) -> Void)?
-  var onCameraAdded: (() -> Void)?
+  var onCameraAdded: ((Bool) -> Void)?
   private let lock = NSLock()
+  private var skip = false
+  var skipPreferred: Bool {
+    get { lock.lock(); defer { lock.unlock() }; return skip }
+    set { lock.lock(); skip = newValue; lock.unlock() }
+  }
   private var camera: String?   // what a start finds now; nil: no camera
   private(set) var starts = 0, stops = 0
   func answer(_ name: String?) { lock.lock(); camera = name; lock.unlock() }
@@ -155,19 +185,57 @@ _ = until(1.5) { false }   // the retries are 0.8 s apart and more by now
 let waiting = source.counts.0
 source.answer("Opal C1")
 let at = Date()
-source.onCameraAdded?()
+source.onCameraAdded?(false)
 check(until(2) { saw("streaming:Opal C1") }, "a camera connected: taken")
 check(Date().timeIntervalSince(at) < 0.5 && source.counts.0 >= waiting + 1, "a camera connected: at once, not at the next retry")
 source.onFrame?(Data(count: 16))
 
-// 5. The VM stops reading: the camera goes off, nothing starts again.
+// 5. The chosen camera is connected while another one runs (Opal Composer
+//    started after the call began): switched to it at once.
+seen = []
+source.answer("Opal Composer")
+let running = source.counts
+source.onCameraAdded?(false)
+_ = until(0.3) { false }
+check(source.counts.0 == running.0, "another camera connected while one runs: no switch")
+source.onCameraAdded?(true)
+check(until(2) { saw("streaming:Opal Composer") }, "the chosen camera connected: switched to it")
+check(source.counts.0 == running.0 + 1 && source.counts.1 > running.1, "the chosen camera connected: the old session ended, one new start")
+source.onFrame?(Data(count: 16))
+
+// 6. The chosen camera gives no picture (a virtual camera whose app quit):
+//    the next start is Automatic; the chosen camera connected again clears it.
+seen = []
+source.answer("FaceTime HD Camera")
+check(until(3) { saw("streaming:FaceTime HD Camera") }, "no picture from the chosen camera: started again")
+check(source.skipPreferred, "no picture: the next starts are Automatic")
+source.onFrame?(Data(count: 16))
+source.answer("Opal Composer")
+source.onCameraAdded?(true)
+check(!source.skipPreferred, "the chosen camera connected again: chosen again")
+check(until(2) { saw("streaming:Opal Composer") }, "the chosen camera connected again: switched back")
+source.onFrame?(Data(count: 16))
+
+// 7. Settings' Camera changed while it runs: picked again at once.
+seen = []
+source.answer("LG UltraFine Display Camera")
+let beforeChoice = source.counts.0
+CameraPreference.save(CameraPreference(name: "LG UltraFine Display Camera"), d)
+check(until(2) { saw("streaming:LG UltraFine Display Camera") } && source.counts.0 == beforeChoice + 1,
+      "the choice changed while it runs: picked again at once")
+CameraPreference.save(nil, d)
+check(until(2) { source.counts.0 == beforeChoice + 2 }, "back to Automatic: picked again")
+source.onFrame?(Data(count: 16))
+d.removePersistentDomain(forName: "org.omacvm.camera-test.\(getpid())")
+
+// 8. The VM stops reading: the camera goes off, nothing starts again.
 seen = []
 vm.say("stop")
 check(until(2) { saw("idle") }, "stop: the VM hears idle")
 let off = source.counts
 _ = until(1.2) { false }
 check(source.counts.0 == off.0 && source.counts.1 >= 1, "stop: off, and no start after it (no watchdog, no retry)")
-source.onCameraAdded?()
+source.onCameraAdded?(false)
 _ = until(0.3) { false }
 check(source.counts.0 == off.0, "stop: a camera connected later starts nothing")
 

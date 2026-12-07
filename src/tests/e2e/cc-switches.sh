@@ -567,10 +567,12 @@ prepare_system() {   # a kept VM older than the mirrors: OmacVM cannot install i
   t0=$(date +%s)
   # As the desktop user, as the control centre's "o" runs it; sudo without a password only meanwhile
   # (verifypw=any: its sudo -v too, as src/vm/omarchy-install.sh does). omarchy-update -y still asks
-  # about orphaned packages (gum confirm, Omarchy 4.0.3): the default (no) after 5 s.
+  # about orphaned packages (gum confirm, Omarchy 4.0.3): the default (no) after 5 s. The session's
+  # D-Bus address as a terminal in the session has it: Omarchy 4.6's rtkit migration reads the
+  # portal over it and fails the update without it.
   gssh 'U=$(sed -n "s/^OMACVM_USER=//p" /etc/omacvm/env); printf "Defaults:%s verifypw=any\n%s ALL=(ALL) NOPASSWD: ALL\n" "$U" "$U" > /etc/sudoers.d/99-omacvm-e2e; chmod 440 /etc/sudoers.d/99-omacvm-e2e
-    runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" GUM_CONFIRM_TIMEOUT=5s bash -c "source /usr/share/omarchy/default/bash/env-bootstrap; omarchy-update -y" > /var/tmp/omacvm-e2e-update.log 2>&1 < /dev/null
-    rc=$?; rm -f /etc/sudoers.d/99-omacvm-e2e; tail -3 /var/tmp/omacvm-e2e-update.log; exit $rc' > "$OUT/${PFX}omarchy-update.txt" 2>&1
+    runuser -u "$U" -- env HOME="/home/$U" XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$U")/bus" GUM_CONFIRM_TIMEOUT=5s bash -c "source /usr/share/omarchy/default/bash/env-bootstrap; omarchy-update -y" > /var/tmp/omacvm-e2e-update.log 2>&1 < /dev/null
+    rc=$?; rm -f /etc/sudoers.d/99-omacvm-e2e; tail -25 /var/tmp/omacvm-e2e-update.log; exit $rc' > "$OUT/${PFX}omarchy-update.txt" 2>&1
   rc=$?
   if (( rc == 0 )) && tmo 1800 "$CLI" apply --vm "$VM" --yes > "$OUT/${PFX}apply.log" 2>&1; then
     # Textual comes with the control centre: a kept VM may have it off until features_as_new.

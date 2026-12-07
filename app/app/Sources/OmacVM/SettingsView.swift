@@ -253,6 +253,9 @@ struct SettingsSections: View {
                 MacFolderRow(state: state)
                 DragDropRow(state: state)
                 USBRow(state: state)
+                if !VMRecord.isOff("camera", folder: state.config.folder) {
+                    CameraRow(tick: state.tick)
+                }
                 FastNetworkRow(state: state)
             }
         }

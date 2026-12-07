@@ -141,6 +141,23 @@ def desired(features: list[Feature], env: dict[str, str]) -> dict[str, bool]:
     return out
 
 
+def greetd_autologin_user(text: str) -> str | None:
+    """Omarchy 4.6's login (greetd, /etc/greetd/config.toml written by
+    omarchy-system-login): the user of its [initial_session], "" nobody;
+    None when the file is not Omarchy's greetd login. The same rule as
+    src/guest/autologin.sh."""
+    if "/omarchy/default/splash/greeter" not in text:
+        return None
+    user, section = "", False
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("["):
+            section = t.startswith("[initial_session]")
+        elif section and t.split("=", 1)[0].strip() == "user" and "=" in t:
+            user = t.split("=", 1)[1].strip().strip('"')
+    return user
+
+
 def sddm_autologin_user(texts: list[str]) -> str:
     """Who SDDM logs in, from its config files in the order SDDM reads them
     (/usr/lib/sddm/sddm.conf.d, /etc/sddm.conf.d, /etc/sddm.conf): the last

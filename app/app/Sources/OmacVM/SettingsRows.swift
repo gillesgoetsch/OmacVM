@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import Combine
 import OmacVMDesktop
 import OmacVMFeatures
 import OmacVMUpdate
@@ -925,4 +927,67 @@ struct UpdateRow: View {
             RowSwitch(title: "Check for updates once a week", isOn: Binding(get: { updater.enabled }, set: { updater.setEnabled($0) }))
         }
     }
+}
+
+// MARK: Sharing & Devices: the camera
+
+/// Which of the Mac's cameras the VM gets as Mac Camera (CameraPreference in
+/// camera.swift: `cameraID` and `cameraName` in org.omacvm.app, every VM).
+/// Automatic: the built-in camera while it can be used, else macOS's default,
+/// else the first. A chosen camera that is not there now (unplugged, its app
+/// not running) stays chosen, Automatic stands in until it is back. Counts at
+/// once, also while a Linux app reads the camera (CameraHub.choiceChanged).
+struct CameraRow: View {
+    var tick = 0
+    // Filled on appear, not as the initial value: SwiftUI evaluates that at
+    // every init of the row, and each list asks AVFoundation for its devices.
+    @State private var cameras: [Cam] = []
+    @State private var chosen = CameraPreference.load()
+
+    struct Cam: Hashable { let id: String, name: String }
+
+    static let info = "Which of the Mac’s cameras Linux apps get as Mac Camera: the built-in one, a display’s or USB camera, an iPhone (Continuity Camera), or a virtual camera such as Opal Composer, OBS or Camo. Automatic takes the built-in camera while the lid is open, else macOS’s default camera. A chosen camera that is not there (unplugged, or its app not running) is skipped until it is back, and then the VM switches to it. Counts at once, also during a call. For every VM."
+
+    static func listed() -> [Cam] { cameraDevices().map { Cam(id: $0.uniqueID, name: $0.localizedName) } }
+
+    /// "" Automatic, a listed camera's ID, or "missing": chosen, not there now.
+    private var tag: String {
+        guard let p = chosen else { return "" }
+        let c = cameras.first { !p.id.isEmpty && $0.id == p.id } ?? cameras.first { !p.name.isEmpty && $0.name == p.name }
+        return c?.id ?? "missing"
+    }
+
+    private var selection: Binding<String> {
+        Binding(get: { tag }, set: { t in
+            guard t != "missing", t != tag else { return }
+            let p = t.isEmpty ? nil : cameras.first { $0.id == t }.map { CameraPreference(id: $0.id, name: $0.name) }
+            chosen = p
+            CameraPreference.save(p)
+        })
+    }
+
+    private var subtitle: String {
+        if chosen == nil { return "The built-in camera, else macOS’s default one." }
+        return tag == "missing" ? "Not connected now: the VM gets the Automatic camera until it is back." : "Linux apps see it as Mac Camera."
+    }
+
+    var body: some View {
+        SettingRow(title: "Camera", subtitle: subtitle, info: Self.info, probe: "camera") {
+            Picker("Camera", selection: selection) {
+                Text("Automatic").tag("")
+                ForEach(cameras, id: \.id) { Text($0.name).tag($0.id) }
+                if tag == "missing", let p = chosen {
+                    Text("\(p.name.isEmpty ? p.id : p.name) (not connected)").tag("missing")
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .onAppear { reload() }
+        .onChange(of: tick) { _, _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification).receive(on: DispatchQueue.main)) { _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification).receive(on: DispatchQueue.main)) { _ in reload() }
+    }
+
+    private func reload() { cameras = Self.listed(); chosen = CameraPreference.load() }
 }

@@ -204,6 +204,26 @@ elif grep -q '^\[omarchy-aarch64\]' /etc/pacman.conf 2>/dev/null; then
 else
   skip "Omarchy" "${om_v:-no omarchy package} (repos: neither Omarchy's aarch64 nor omarchy-mac's)"
 fi
+# An Omarchy newer than any this OmacVM knows (#877: 4.6 came out before
+# OmacVM's patches for it): a warning, no block. check.sh also runs piped
+# from the Mac (cmd/check.sh), so the list lives here.
+# >>> omarchy-known (src/tests/omarchy-known.sh)
+# The Omarchy versions this OmacVM knows, major.minor, oldest first: the one
+# list. Add the new one when OmacVM supports it.
+OMARCHY_KNOWN="4.0 4.5 4.6"
+omarchy_newer() {   # VERSION (pacman's, 4.6.0-1): the newest known on stdout when VERSION is newer
+  local n=${OMARCHY_KNOWN##* } a b
+  [[ $1 =~ ^([0-9]+)\.([0-9]+) ]] || return 0
+  a=$((10#${BASH_REMATCH[1]})) b=$((10#${BASH_REMATCH[2]}))
+  [[ $n =~ ^([0-9]+)\.([0-9]+)$ ]] || return 0
+  (( a > 10#${BASH_REMATCH[1]} || (a == 10#${BASH_REMATCH[1]} && b > 10#${BASH_REMATCH[2]}) )) && echo "$n"
+  return 0
+}
+# <<< omarchy-known
+om_k=$(omarchy_newer "${om_v:-}")
+if [[ -n $om_k ]]; then
+  warn "Omarchy version" "$om_v is newer than $om_k, the newest Omarchy this OmacVM knows: Omanotch and the display panel may not fit it yet; wait for an OmacVM update, then Update VM"
+fi
 # Omarchy's shell colours (#376). Qt 6.12's QtQuick has a Color of its own,
 # which hides Omarchy's in every file that imports both: each colour the shell
 # reads is undefined (these lines in its log), and its bar, menus, OSD and
@@ -1365,14 +1385,15 @@ FEATURE=autologin
 # As SDDM does it, whoever wrote the file (the Mac's omacvm check fixes OmacVM's record to match).
 # Run with bash -s from the Mac: the VM's copy (an older one has OmacVM's own file only).
 if [[ -f /usr/local/share/omacvm/guest/autologin.sh ]]; then
-  source /usr/local/share/omacvm/guest/autologin.sh; al=$(sddm_autologin_user)
-else al=""; [[ -f /etc/sddm.conf.d/20-omacvm-autologin.conf ]] && al=$U; fi
-if [[ -n $al ]]; then ok "autologin" "on: SDDM logs $al in"
+  source /usr/local/share/omacvm/guest/autologin.sh
+  if declare -F autologin_user >/dev/null; then al=$(autologin_user); alb=$(autologin_by); else al=$(sddm_autologin_user); alb=SDDM; fi
+else al=""; alb=SDDM; [[ -f /etc/sddm.conf.d/20-omacvm-autologin.conf ]] && al=$U; fi
+if [[ -n $al ]]; then ok "autologin" "on: $alb logs $al in"
 else
   ok "autologin" "off"
   # Omarchy's login screen sends SDDM's last user's name (#837); the VM's copy
   # of autologin.sh before 3.5.2 cannot tell.
-  if declare -F sddm_last_user >/dev/null && [[ -d /var/lib/sddm ]]; then
+  if declare -F sddm_last_user >/dev/null && [[ -d /var/lib/sddm && $alb == SDDM ]]; then
     lu=$(sddm_last_user)
     sddm_is_user "$lu" || warn "login screen" "names no user (SDDM's last user: ${lu:-none}): Omarchy's login screen sends an empty user name, so no password works; Update VM in OmacVM.app sets it to user $U"
   fi

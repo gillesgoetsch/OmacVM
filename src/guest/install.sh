@@ -153,8 +153,8 @@ ENV=/etc/omacvm/env
 source "$R/guest/autologin.sh"
 AUTOLOGIN_CONF=$OMACVM_AUTOLOGIN_CONF
 # Set up before choices were kept, or by someone else (an Omarchy install, a
-# migration): SDDM logs someone in.
-[[ -n $(sddm_autologin_user) ]] && F[autologin]=on
+# migration): SDDM (greetd on Omarchy 4.6) logs someone in.
+[[ -n $(autologin_user) ]] && F[autologin]=on
 [[ -x $H/.local/bin/notchcast ]] && F[omanotch]=on
 [[ $NAME64 =~ ^[A-Za-z0-9+/=]*$ ]] || { echo "guest/install.sh: --vm-name-b64: not base64" >&2; exit 2; }
 if [[ -r $ENV ]]; then
@@ -350,6 +350,16 @@ fi
 # ---- end of the Mac's proxy ----
 if ! want autologin; then
   :
+elif greetd_in_use; then
+  # Omarchy 4.6's login (greetd): its own command writes the file; at the next boot.
+  OSL=/usr/share/omarchy/bin/omarchy-system-login
+  if [[ ${F[autologin]} == on && $(greetd_autologin_user) != "$U" ]]; then
+    "$OSL" "$U" --autologin >/dev/null && log "autologin: greetd logs the desktop user in from the next start" \
+      || log "autologin: omarchy-system-login --autologin failed"
+  elif [[ ${F[autologin]} != on && -n $(greetd_autologin_user) ]]; then
+    "$OSL" --no-autologin >/dev/null && log "autologin: off (greetd)" || log "autologin: omarchy-system-login --no-autologin failed"
+  fi
+  rm -f "$AUTOLOGIN_CONF"   # SDDM's file of OmacVM's from before 4.6: nobody reads it now
 elif [[ ${F[autologin]} == on ]]; then
   # The Mac is FileVault-encrypted and locked already; hyprlock still locks
   # the session after idle (unless no-idle-lock is on).

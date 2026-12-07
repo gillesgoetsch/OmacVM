@@ -50,8 +50,11 @@ vm_probe() {
     # A move to Omarchy 4.5 began here and its package switch is not done (apply stops: OmacVM.app).
     m=/usr/local/share/omacvm/guest/omarchy-move.sh
     [ -x "$m" ] && "$m" pending >/dev/null 2>&1 && echo OMACVM_MOVE_PENDING=1
-    # Autologin as SDDM does it, whoever wrote the file (src/guest/autologin.sh: the same rule).
-    if [ -d /etc/sddm.conf.d ] || [ -f /etc/sddm.conf ]; then
+    # Autologin as greetd (Omarchy 4.6) or SDDM does it, whoever wrote the file (src/guest/autologin.sh: the same rule).
+    if grep -q /omarchy/default/splash/greeter /etc/greetd/config.toml 2>/dev/null; then
+      u=$(awk "/^[[:space:]]*\\[/ { s = (\$0 ~ /^[[:space:]]*\\[initial_session\\]/) } s && /^[[:space:]]*user[[:space:]]*=/ { u = \$0 } END { print u }" /etc/greetd/config.toml)
+      [ -n "$u" ] && echo OMACVM_REAL_autologin=on || echo OMACVM_REAL_autologin=off
+    elif [ -d /etc/sddm.conf.d ] || [ -f /etc/sddm.conf ]; then
       u=$(cat /usr/lib/sddm/sddm.conf.d/*.conf /etc/sddm.conf.d/*.conf /etc/sddm.conf 2>/dev/null |
         awk "/^[[:space:]]*\\[/ { s = (\$0 ~ /^[[:space:]]*\\[Autologin\\]/) } s && /^[[:space:]]*User[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, \"\"); sub(/[[:space:]]+\$/, \"\"); u = \$0 } END { print u }")
       [ -n "$u" ] && echo OMACVM_REAL_autologin=on || echo OMACVM_REAL_autologin=off

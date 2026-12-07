@@ -44,7 +44,9 @@ done
 say "building notchcast"
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
-cp "$here/notchcast/notchcast.c" "$here/notchcast/notch-place.h" "$here/notchcast/notchrule.h" "$here/notchcast/build.sh" "$build/"
+# Every header notchcast.c includes, so a new one is never left behind (#876;
+# 3.6.0 and 3.6.1 left notchqueue.h out).
+cp "$here/notchcast/notchcast.c" "$here/notchcast/"*.h "$here/notchcast/build.sh" "$build/"
 bash "$build/build.sh" "$build/out" >/dev/null
 mkdir -p "$bin"
 install -m 755 "$build/out/notchcast" "$bin/notchcast"
@@ -70,9 +72,15 @@ copies_rc=0
 copies_out=$(python3 "$lib/copies.py" --install) || copies_rc=$?
 sed 's/^/    /' <<<"$copies_out"
 [[ -f $clone/Bar.qml ]] || die "bar clone not found at $clone"
-grep -q omarchy-notch-bar "$clone/Bar.qml" || die "the notch patch is not in $clone/Bar.qml (see above)"
-if command -v omarchy-bar-use >/dev/null; then
-  omarchy-bar-use "$USER.bar" >/dev/null 2>&1 || true
+# A copy that does not fit this Omarchy is out of use (#877: copies.py put
+# Omarchy's own bar back and said so): left that way, not an install error.
+if python3 "$lib/copies.py" --in-use bar; then
+  grep -q omarchy-notch-bar "$clone/Bar.qml" || die "the notch patch is not in $clone/Bar.qml (see above)"
+  if command -v omarchy-bar-use >/dev/null; then
+    omarchy-bar-use "$USER.bar" >/dev/null 2>&1 || true
+  fi
+else
+  echo "    Omarchy's own bar stays in use until an OmacVM update fits this Omarchy"
 fi
 # A locked session: the service does it right after the unlock.
 if (( copies_rc == 3 )); then systemctl --user start --no-block omanotch-copies.service 2>/dev/null || true; fi

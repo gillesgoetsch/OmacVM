@@ -3,6 +3,32 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.7.0
+
+Omarchy 4.6 support, picking the VM's camera, and fixes. The guest parts come with Update VM.
+
+- **Omarchy 4.6** (#880, by @rubas; reported in #877 by @epicoun): Omanotch's bar, wallpaper,
+  strip and full screen work on 4.6, and display scales are saved where 4.6 keeps them. If an
+  Omarchy update ever changes the bar so that Omanotch's copy no longer fits, Omarchy's own bar
+  and wallpaper come back, you get a notification and `omacvm check` warns. The copy comes back
+  by itself after the next Update VM that fits. Files of a hand-made fix are set aside.
+- **omacvm check warns about a newer Omarchy** than OmacVM knows, with the hint to wait for an
+  OmacVM update and then run Update VM. Nothing is blocked.
+- **Autologin on Omarchy 4.6**: the switch now works with 4.6's new login screen.
+- **Omanotch installs again** (#878, by @rubas; reported in #876 by @thetechjam): its build got
+  every file it needs again. 3.6.0 and 3.6.1 left one out.
+- **Omarchy 4.0: `omarchy update` works again**: Omarchy's newer Hyprland needs a newer
+  aquamarine, which now comes from Omarchy's packages with it. Run Update VM first, then
+  `omarchy update`.
+- **Mac pointer (experimental) builds on Omarchy 4.6** (#879, by @rubas).
+- **Audio panel**: the cursor stays on the right output when two outputs have the same name
+  (#874, by @rubas).
+- **Pick the VM's camera**: Settings, Sharing & Devices, **Camera** chooses which of the Mac's
+  cameras Linux apps get as Mac Camera: a display's or USB camera, an iPhone, or a virtual camera
+  such as Opal Composer, OBS or Camo. Automatic (the default) works as before: the built-in camera
+  while the lid is open. A chosen camera that is unplugged, or whose app is not running, is skipped
+  until it is back, and then the VM switches to it, also during a call. Needs the app update.
+
 ## 3.6.1
 
 Apple Watch for Touch ID, AirPlay and headphone modes in the Audio panel, and a few fixes.
