@@ -196,6 +196,9 @@ jobs:
           src/omanotch/mac/test.sh
           src/omanotch/guest/tests/test.sh
 
+      - name: Omanotch's install copies every header notchcast.c includes
+        run: src/tests/omanotch-build-files.sh
+
       - name: Keyboard layouts (Mac variants for new VMs, PC layout kept for VMs before, XKB names only; offline)
         run: src/keyboard/test.sh
 
