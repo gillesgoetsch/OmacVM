@@ -57,7 +57,15 @@ EOF
 # A "library" is a text file: its first line the soname, then its symbols.
 # As the real ones, they fail on an empty file (what a failed build leaves).
 printf '#!/bin/bash\n[[ -s $2 ]] || { echo "objdump: $2: file format not recognized" >&2; exit 1; }\necho "  SONAME               $(head -n1 "$2")"\n' > "$T/bin/objdump"
-printf '#!/bin/bash\n[[ -s $3 ]] || { echo "nm: $3: no symbols" >&2; exit 1; }\ntail -n +2 "$3" | sed "s/^/0000000000001000 T /"\n' > "$T/bin/nm"
+cat > "$T/bin/nm" <<'EOF'
+#!/bin/bash
+[[ -s $3 ]] || { echo "nm: $3: no symbols" >&2; exit 1; }
+if [[ $2 == --undefined-only ]]; then
+  awk '{ print "                 U " $0 }' "$3"
+else
+  awk 'NR > 1 { if ($0 ~ /^[A-Za-z] /) print "0000000000001000 " $0; else print "0000000000001000 T " $0 }' "$3"
+fi
+EOF
 # flock: one build at a time (macOS has none; the lock itself is the kernel's).
 printf '#!/bin/bash\necho "flock $*" >> "$CALLS"\n' > "$T/bin/flock"
 for tool in makepkg fakeroot cmake hyprwayland-scanner g++; do
@@ -177,6 +185,32 @@ out=$(run --lib); expect "another soname: --lib names nothing" "1:" "$?:$out"
 guest
 out=$(FAKE_BUILD=$'libaquamarine.so.14\n_ZN10Aquamarine8CBackend6createEv\n_ZN10Aquamarine17CDRMAtomicRequest17planePropsHotspotEv' run)
 has "a symbol of the installed library missing: not installed" "lacks symbols of the installed library" "$out"
+guest
+printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN10Aquamarine8CBackend6createEv' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run); expect "an unimported weak function (inlined template) may go: exit 0" 0 $?
+guest
+printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+out=$(FAKE_BUILD=$OURS run)
+has "a weak function missing when Hyprland cannot be inspected: not installed" "lacks symbols of the installed library" "$out"
+guest
+printf '%s\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@@AQ_1\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@AQ_1' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run)
+has "a versioned weak function imported by Hyprland missing: not installed" "lacks symbols of the installed library" "$out"
+out=$(FAKE_BUILD="$OURS"$'\nW _ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv@AQ_1' run)
+has "a default-versioned weak export (@@) downgraded to non-default (@): not installed" "lacks symbols of the installed library" "$out"
+printf '%s\n' '_ZN9Hyprutils6Signal8CSignalTIJEvE4emitEv' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run)
+has "a default-versioned weak function imported unversioned by Hyprland missing: not installed" "lacks symbols of the installed library" "$out"
+guest
+printf '%s\nV _ZTVN10Aquamarine7IBufferE\n' "$STOCK" > "$T/root/usr/lib/libaquamarine.so.0.15.1"
+mkdir -p "$T/root/usr/bin"
+printf '%s\n' '_ZN10Aquamarine8CBackend6createEv' > "$T/root/usr/bin/Hyprland"
+out=$(FAKE_BUILD=$OURS run)
+has "a weak object (vtable/typeinfo) missing: not installed" "lacks symbols of the installed library" "$out"
 guest
 out=$(FAKE_BUILD=$STOCK run)
 has "Omarchy's library again (the patch did nothing): not installed" "the build does not send cursor hotspots" "$out"

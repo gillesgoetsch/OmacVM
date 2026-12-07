@@ -96,7 +96,27 @@ failed() {   # VERSION WHY: said, and kept for --status
 # "" for a file that is no library (a failed build leaves an empty one).
 soname() { objdump -p "$1" 2>/dev/null | awk '$1 == "SONAME" { print $2 }' || true; }
 
-symbols() { nm -D --defined-only "$1" 2>/dev/null | awk '{ print $NF }' | sort -u || true; }
+# 0 when BUILT defines every ABI symbol Hyprland needs from SYS, 1 otherwise.
+# Non-W symbols (strong defs, V vtables/typeinfo, u unique globals) are always
+# required. W symbols (weak inline/template copies GCC can inline away when our
+# hotspot patch changes DRM.cpp) are skipped only when Hyprland is readable and
+# does not import them; if Hyprland is absent or unreadable, every W stays required.
+symbols_ok() {
+  local sys=$1 built=$2 dir=$3 bin=$P/usr/bin/Hyprland missing
+  nm -D --defined-only "$sys" > "$dir/sys.nm" 2>/dev/null || return 1
+  nm -D --defined-only "$built" > "$dir/our.nm" 2>/dev/null || return 1
+  awk '{ print $NF }' "$dir/our.nm" | LC_ALL=C sort -u > "$dir/our.syms" || return 1
+  if [[ -f $bin ]] && nm -D --undefined-only "$bin" > "$dir/hl.nm" 2>/dev/null; then
+    awk 'FILENAME == ARGV[1] { imp[$NF] = 1; next }
+         { s = $NF; v = s; sub(/@@/, "@", v); u = s; sub(/@@.*/, "", u)
+           if (!(NF >= 3 && $(NF-1) == "W") || (s in imp) || (v in imp) || (u != s && (u in imp))) print s }' \
+      "$dir/hl.nm" "$dir/sys.nm" | LC_ALL=C sort -u > "$dir/req.syms" || return 1
+  else
+    awk '{ print $NF }' "$dir/sys.nm" | LC_ALL=C sort -u > "$dir/req.syms" || return 1
+  fi
+  missing=$(LC_ALL=C comm -23 "$dir/req.syms" "$dir/our.syms") || return 1
+  [[ -z $missing ]]
+}
 
 # As the build's own user id, in its own WORK folder: the pinned recipe of
 # VERSION (every file checked by its sha256), the patch on top, makepkg. The
@@ -192,9 +212,9 @@ build() {   # 0 = built, current or not needed; 1 = failed
     failed "$version" "${why:-exit $rc}"
   elif [[ -z $ours || $ours != "$(soname "$sys")" ]]; then
     failed "$version" "the build is ${ours:-no library}, Hyprland loads $(soname "$sys")"; rc=1
-  elif [[ -n $(comm -23 <(symbols "$sys") <(symbols "$stage/lib")) ]]; then
+  elif ! symbols_ok "$sys" "$stage/lib" "$stage"; then
     failed "$version" "the build lacks symbols of the installed library: not the recipe it was built from"; rc=1
-  elif [[ $(symbols "$stage/lib") != *planePropsHotspot* ]]; then
+  elif ! grep -q planePropsHotspot "$stage/our.syms"; then
     failed "$version" "the build does not send cursor hotspots"; rc=1
   # The stamp last: a library without its stamp is never loaded.
   elif ! { install -d ${own[@]+"${own[@]}"} -m 0755 "$root/$version" &&
