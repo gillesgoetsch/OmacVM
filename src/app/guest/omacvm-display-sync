@@ -14,11 +14,13 @@ set -euo pipefail
 # reader never sees its end: a reload then waits for the reader while this
 # waits on hyprctl, and the desktop stays black. Keep only standard input,
 # output and error. The list also names the descriptor bash read /dev/fd
-# through, gone by then: closing it again does nothing.
+# through, gone by then: closing it again does nothing. eval, as bash 3.2 runs
+# exec {fd}>&- as a command named {fd}; no 2>/dev/null on it, as bash would
+# keep stderr meanwhile in a free descriptor, which may be the one it closes.
 for fd in /dev/fd/*; do
   fd=${fd##*/}
   if [[ $fd =~ ^[0-9]+$ ]] && ((fd > 2)); then
-    exec {fd}>&-
+    eval "exec $fd>&-"
   fi
 done
 
