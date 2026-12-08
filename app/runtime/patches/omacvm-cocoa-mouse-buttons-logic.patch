@@ -1,0 +1,67 @@
+From: OmacVM
+Subject: [PATCH] ui: which guest button a Mac mouse's other buttons press, tested without AppKit
+
+What: a header with no AppKit in it: the guest's button for AppKit's
+buttonNumber of an other button (2 the middle button, 3 Back as
+INPUT_BUTTON_SIDE, 4 Forward as INPUT_BUTTON_EXTRA, any other: none), and
+the list of every button the VM's windows press, all let go when QEMU lets
+go of the pointer. Used by omacvm-cocoa-mouse-buttons.patch (which explains
+the why).
+
+Why its own file: so the rules are tested without QEMU or a window
+(app/runtime/Tests/display/test-mouse-buttons.sh applies this patch to an
+empty folder; at build time and in CI).
+
+Upstream: with omacvm-cocoa-mouse-buttons.patch; not sent.
+Test: app/runtime/Tests/display/test-mouse-buttons.c.
+diff --git a/ui/omacvm-mouse-buttons.h b/ui/omacvm-mouse-buttons.h
+new file mode 100644
+--- /dev/null
++++ b/ui/omacvm-mouse-buttons.h
+@@ -0,0 +1,46 @@
++/*
++ * OmacVM: which button in the guest a Mac mouse's other buttons press.
++ *
++ * No AppKit in here, so it is tested on its own
++ * (app/runtime/Tests/display/test-mouse-buttons.c); ui/cocoa.m uses it.
++ * Needs QEMU's InputButton (ui/input.h has it).
++ *
++ * AppKit sends every button past the right one as otherMouseDown: and
++ * otherMouseUp:, its number in [NSEvent buttonNumber]: 2 the middle
++ * button, 3 and 4 a mouse's side buttons, Back and Forward. Upstream
++ * QEMU presses the middle button for all of them: Back and Forward then
++ * paste the selection in the guest. Linux calls the side buttons
++ * BTN_SIDE and BTN_EXTRA, QEMU INPUT_BUTTON_SIDE and INPUT_BUTTON_EXTRA
++ * (virtio-input has them, QEMU's SDL and GTK windows send them). A higher
++ * number has no button in QEMU: nothing is pressed for it.
++ */
++#ifndef OMACVM_MOUSE_BUTTONS_H
++#define OMACVM_MOUSE_BUTTONS_H
++
++/* The guest's button for an other button's buttonNumber, or -1: none. */
++static inline int omacvm_other_button(long number)
++{
++    switch (number) {
++    case 2:
++        return INPUT_BUTTON_MIDDLE;
++    case 3:
++        return INPUT_BUTTON_SIDE;    /* Back */
++    case 4:
++        return INPUT_BUTTON_EXTRA;   /* Forward */
++    default:
++        return -1;
++    }
++}
++
++/*
++ * Every button the VM's windows press: left, right and each one
++ * omacvm_other_button gives. When QEMU lets go of the pointer (another
++ * app or window takes the focus, Touch ID's panel shows) a held button's
++ * up may never reach the guest, so all of these go up in it then.
++ */
++static const InputButton omacvm_mouse_buttons[] = {
++    INPUT_BUTTON_LEFT, INPUT_BUTTON_RIGHT,
++    INPUT_BUTTON_MIDDLE, INPUT_BUTTON_SIDE, INPUT_BUTTON_EXTRA,
++};
++
++#endif
