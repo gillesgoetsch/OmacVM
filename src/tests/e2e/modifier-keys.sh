@@ -10,6 +10,9 @@
 #                     right after it (with and without the left/right key
 #                     bits): Universal Control; 3.1.8 typed 2 here; the
 #                     pointer event changes nothing (omacom/try-omarchy#421)
+#   pointer-caps      pointer events with and without the Caps Lock flag press
+#                     Caps Lock: QEMU checks the flags of the pointer events
+#                     posted here (else uc-flagless* would pass without them)
 #   right-shift-twice, both-shifts, option-*, control-*, caps-lock, held-repeat
 #   command-nocap-*   Command while the VM does not have the keyboard: nothing
 #
@@ -106,6 +109,7 @@ uc-twice|fc:0x38:0x20102 fc:0x38:0x20102 wait:300 kd:0x13:0x20102 ku:0x13:0x2010
 uc-flagless|fc:0x38:0x20102 ptr:0x0 wait:300 kd:0x13:0x20102 ku:0x13:0x20102 fc:0x38:0x100|42:1 3:1 3:0 42:0
 uc-twice-nobits|fc:0x38:0x20000 fc:0x38:0x20000 kd:0x13:0x20000 ku:0x13:0x20000 fc:0x38:0x0|42:1 3:1 3:0 42:0
 uc-flagless-nobits|fc:0x38:0x20000 ptr:0x0 kd:0x13:0x20000 ku:0x13:0x20000 fc:0x38:0x0|42:1 3:1 3:0 42:0
+pointer-caps|ptr:0x10000 wait:300 ptr:0x0|58:1 58:0 58:1 58:0
 right-shift-twice|fc:0x3c:0x20104 fc:0x3c:0x20104 kd:0x13:0x20104 ku:0x13:0x20104 fc:0x3c:0x100|54:1 3:1 3:0 54:0
 both-shifts|fc:0x38:0x20102 fc:0x3c:0x20106 fc:0x3c:0x20102 kd:0x13:0x20102 ku:0x13:0x20102 fc:0x38:0x100|42:1 54:1 54:0 3:1 3:0 42:0
 option-left|fc:0x3a:0x80120 kd:0x69:0x80120 ku:0x69:0x80120 fc:0x3a:0x100|56:1 183:1 183:0 56:0
