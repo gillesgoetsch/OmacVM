@@ -659,6 +659,8 @@ exec "{real}" "$@"
             time.sleep(0.05)
         # Nobody writes, so readable = its end. Closed before hyprctl ran, so no wait.
         ended, _, _ = select.select([read_end], [], [], 0)
+        # A run that ended (hyprctl gave up on the gate) closes the pipe either way.
+        self.assertIsNone(p.poll(), "display-sync exited before the gate opened")
         return p, bool(ended)
 
     def test_reload_run_lets_go_while_it_waits_on_hyprctl(self):
