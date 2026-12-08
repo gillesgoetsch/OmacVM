@@ -69,15 +69,15 @@ Applies after omacvm-cocoa-modifier-state.patch.
  
      /*
 -     * Caps Lock: a change of its flag is a press and a release. The other
--     * modifiers follow the flags (omacvmSyncModifiers), on every input event:
--     * a change while QEMU was not in front is put right with the next one.
+-     * modifiers follow the key events' flags (omacvmSyncModifiers): a change
+-     * while QEMU was not in front is put right with the next key event.
 +     * Caps Lock: a press and a release when the Mac's flag and the guest's
 +     * lock differ, the guest's lock as its Caps Lock LED reported it (#784: a
 +     * new session or a restart inside the VM clears it without a press of
 +     * ours). Shift as the guest has it now (Shift + Caps Lock can be Compose
-+     * there). The other modifiers follow the flags (omacvmSyncModifiers), on
-+     * every input event: a change while QEMU was not in front is put right
-+     * with the next one.
++     * there). The other modifiers follow the key events' flags
++     * (omacvmSyncModifiers): a change while QEMU was not in front is put
++     * right with the next key event.
       */
 -    if (!!(modifiers & NSEventModifierFlagCapsLock) !=
 -        qkbd_state_modifier_get(kbd, QKBD_MOD_CAPSLOCK)) {

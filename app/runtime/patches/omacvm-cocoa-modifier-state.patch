@@ -9,13 +9,22 @@ Shift down and up in the same millisecond, then the key: Shift+2 typed 2
 back up; an event without the flag right after releases it, and nothing
 pressed it again for the key.
 
-Now every input event sets each modifier from its flags
-(ui/omacvm-modifiers.h): down when the flag is set and the key is up, up when
-it is clear, left or right from the NX_DEVICE* bits (events without them: the
-key the flagsChanged names). Only a key going down or a modifier changing
-presses a key, so a pointer event never does; the same event twice changes
-nothing. Command still goes to the guest only while it has the keyboard (and
-not the left one with left-command-key=off); Caps Lock as before.
+Now every key event (key down, key up, flagsChanged) sets each modifier from
+its flags (ui/omacvm-modifiers.h): down when the flag is set and the key is
+up, up when it is clear, left or right from the NX_DEVICE* bits (events
+without them: the key the flagsChanged names). Only a key going down or a
+modifier changing presses a key; the same event twice changes nothing.
+Command still goes to the guest only while it has the keyboard (and not the
+left one with left-command-key=off); Caps Lock as before.
+
+A pointer, scroll or pinch event changes no modifier (as omacom/try-omarchy#421,
+MIT): its flags can lag the keyboard. With an external keyboard and mouse,
+wired or Bluetooth, a move within about 8 ms of a press lacks that key's flag,
+and releasing on it dropped Shift, Control or Option before the click
+(Shift+click, Shift+drag, Control+click); with Universal Control, moving the
+Mac's own mouse dropped the Shift held on the other Mac's keyboard. A key let
+go while QEMU was not in front goes up when the window loses the keyboard
+(raiseAllKeys), Command included.
 
 Upstream: upstreamable (upstream's ui/cocoa.m has the same toggle).
 Test: app/runtime/Tests/keys/test-modifier-state.sh (the rules, and with the
@@ -56,7 +65,7 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
 +    OmacVMModKeys now[OMACVM_MOD_PAIRS], next[OMACVM_MOD_PAIRS];
 +    NSEventType type = [event type];
 +    OmacVMModEvent kind = type == NSEventTypeKeyDown || type == NSEventTypeFlagsChanged ?
-+        OMACVM_MOD_EV_KEY : OMACVM_MOD_EV_INPUT;
++        OMACVM_MOD_EV_KEY : type == NSEventTypeKeyUp ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_POINTER;
 +    int code = type == NSEventTypeFlagsChanged ? [event keyCode] : -1;
 +    /* Command goes to the guest only while it has the keyboard. */
 +    bool captured = [self isKeyboardCaptured];
@@ -135,8 +144,8 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
 -     *   completely leaving your hands from the keyboard, which hopefully makes
 -     *   this implementation usable enough.
 +     * Caps Lock: a change of its flag is a press and a release. The other
-+     * modifiers follow the flags (omacvmSyncModifiers), on every input event:
-+     * a change while QEMU was not in front is put right with the next one.
++     * modifiers follow the key events' flags (omacvmSyncModifiers): a change
++     * while QEMU was not in front is put right with the next key event.
       */
      if (!!(modifiers & NSEventModifierFlagCapsLock) !=
          qkbd_state_modifier_get(kbd, QKBD_MOD_CAPSLOCK)) {

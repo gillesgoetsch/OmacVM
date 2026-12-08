@@ -1,11 +1,13 @@
 #!/bin/bash
-# The guest's modifier keys follow each event's flags (#412,
+# The guest's modifier keys follow each key event's flags (#412,
 # omacvm-cocoa-modifier-state-logic.patch, omacvm-cocoa-modifier-state.patch):
 # the patch makes ui/omacvm-modifiers.h in an empty folder and
-# test-modifier-state.c runs the report's sequences, every pair and side and a
-# random run against it, and QEMU's old rules, which must fail them. With
-# ui/cocoa.m as argument (the runtime build, after the wiring patch): also that
-# every input event goes through it and nothing flips a key any more.
+# test-modifier-state.c runs the report's sequences, every pair and side,
+# clicks after a move whose flags lag the keyboard (omacom/try-omarchy#421)
+# and a random run against it, and QEMU's old rules and #412's, which must
+# fail them. With ui/cocoa.m as argument (the runtime build, after the wiring
+# patch): also that every input event goes through it, a pointer event as
+# one that changes nothing, and nothing flips a key any more.
 #   test-modifier-state.sh                       (CI)
 #   test-modifier-state.sh <patched ui/cocoa.m>  (the runtime build)
 set -euo pipefail
@@ -34,9 +36,11 @@ awk '/qkbd_state_key_event\(kbd, KEY_CAPSLOCK, false\);/{c=NR} /\[self omacvmSyn
      /\[self handleInjectedText:event\]/{t=NR} /switch \(\[event type\]\) \{/{if (s && !w) w=NR}
      END{exit !(n == 1 && c && s > c && t > s && w > t)}' <<<"$handle" ||
   fail "the modifiers are not set once per event before it is handled"
-# A key going down or a modifier changing may press; Command only while the VM has the keyboard.
+# A key going down or a modifier changing may press, a key going up only release, anything else
+# (the pointer, scroll, pinch) changes nothing; Command only while the VM has the keyboard.
 grep -q 'OmacVMModEvent kind = type == NSEventTypeKeyDown || type == NSEventTypeFlagsChanged ?' <<<"$sync" &&
-  grep -q 'OMACVM_MOD_EV_KEY : OMACVM_MOD_EV_INPUT;' <<<"$sync" || fail "the event kinds are not as tested"
+  grep -q 'OMACVM_MOD_EV_KEY : type == NSEventTypeKeyUp ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_POINTER;' <<<"$sync" ||
+  fail "the event kinds are not as tested"
 grep -q 'int code = type == NSEventTypeFlagsChanged ? \[event keyCode\] : -1;' <<<"$sync" ||
   fail "a flagsChanged's key code is not passed"
 grep -q 'next\[p\] = omacvm_mod_next(p, now\[p\], kind, \[event modifierFlags\], code,' <<<"$sync" &&
