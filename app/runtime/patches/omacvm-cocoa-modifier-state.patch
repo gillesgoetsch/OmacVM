@@ -45,7 +45,7 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
  #include "hw/core/boards.h"
  #include "system/system.h"
  #include "system/runstate.h"
-@@ -2067,8 +2068,59 @@
+@@ -2067,8 +2068,64 @@
      }];
  }
  
@@ -67,12 +67,17 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
 +    };
 +    OmacVMModKeys now[OMACVM_MOD_PAIRS], next[OMACVM_MOD_PAIRS];
 +    NSEventType type = [event type];
-+    OmacVMModEvent kind = type == NSEventTypeKeyDown || type == NSEventTypeFlagsChanged ?
-+        OMACVM_MOD_EV_KEY : type == NSEventTypeKeyUp ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_POINTER;
++    OmacVMModEvent kind = type == NSEventTypeKeyUp ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_KEY;
 +    int code = type == NSEventTypeFlagsChanged ? [event keyCode] : -1;
-+    /* Command goes to the guest only while it has the keyboard. */
-+    bool captured = [self isKeyboardCaptured];
++    bool captured;
 +
++    /* Key events only: a pointer, scroll or pinch event's flags can lag the keyboard. */
++    if (type != NSEventTypeKeyDown && type != NSEventTypeKeyUp &&
++        type != NSEventTypeFlagsChanged) {
++        return;
++    }
++    /* Command goes to the guest only while it has the keyboard. */
++    captured = [self isKeyboardCaptured];
 +    if (swap_opt_cmd) {
 +        keys[OMACVM_MOD_OPTION][0] = KEY_LEFTMETA;
 +        keys[OMACVM_MOD_OPTION][1] = KEY_RIGHTMETA;
@@ -107,7 +112,7 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
  }
  
  // Does the work of sending input to the monitor
-@@ -2324,74 +2376,16 @@
+@@ -2324,74 +2381,16 @@
      }
  
      /*
@@ -186,7 +191,7 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
  
      if (qemu_console_is_graphic(dcl.con) && [self handleInjectedText:event]) {
          return true;
-@@ -2403,75 +2397,7 @@
+@@ -2403,75 +2402,7 @@
  
      switch ([event type]) {
          case NSEventTypeFlagsChanged:
@@ -263,7 +268,7 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
              return true;
          case NSEventTypeKeyDown:
              /*
-@@ -11521,6 +11447,7 @@
+@@ -11521,6 +11452,7 @@
          if ([cocoaView isMouseGrabbed]) {
              [cocoaView ungrabMouse];
          }

@@ -78,15 +78,18 @@ static void old_step(Guest *g, const Ev *e)
 }
 
 /*
- * omacvmSyncModifiers in ui/cocoa.m: releases first, then presses. With
- * pointer_releases, #412's rules: a pointer event released as a key up does.
+ * omacvmSyncModifiers in ui/cocoa.m: key events only, releases first, then
+ * presses. With pointer_releases, #412's rules: a pointer event released as a
+ * key up does.
  */
 static void new_step(Guest *g, const Ev *e)
 {
     OmacVMModKeys now[OMACVM_MOD_PAIRS], next[OMACVM_MOD_PAIRS];
-    OmacVMModEvent kind = e->type == KD || e->type == FC ? OMACVM_MOD_EV_KEY :
-                          e->type == KU || pointer_releases ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_POINTER;
+    OmacVMModEvent kind = e->type == KD || e->type == FC ? OMACVM_MOD_EV_KEY : OMACVM_MOD_EV_KEY_UP;
 
+    if (e->type != KD && e->type != KU && e->type != FC && !pointer_releases) {
+        return;
+    }
     for (int p = 0; p < OMACVM_MOD_PAIRS; p++) {
         now[p] = (OmacVMModKeys){ g->mod[p * 2], g->mod[p * 2 + 1] };
         next[p] = omacvm_mod_next(p, now[p], kind, e->flags, e->type == FC ? e->code : -1,

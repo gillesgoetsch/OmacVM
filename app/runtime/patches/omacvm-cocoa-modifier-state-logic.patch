@@ -2,12 +2,11 @@ From: OmacVM
 Subject: [PATCH] ui: the guest's modifier keys from each event's flags, tested without AppKit
 
 What: a header with no AppKit in it: which of a pair's keys (Shift, Control,
-Option, Command; left and right) the guest holds after an event, from the
-event's flags and the NX_DEVICE* bits that tell left from right. A key goes
-down when its flag is set and it is up, and up when the flag is clear; the
-same event twice changes nothing; a pointer, scroll or pinch event changes
-none (its flags can lag the keyboard, omacom/try-omarchy#421). Used by
-omacvm-cocoa-modifier-state.patch (which explains the why).
+Option, Command; left and right) the guest holds after a key event, from
+the event's flags and the NX_DEVICE* bits that tell left from right. A key
+goes down when its flag is set and it is up, and up when the flag is clear;
+the same event twice changes nothing. Used by omacvm-cocoa-modifier-state.patch
+(which explains the why, and why it gives the rules no pointer event).
 
 Why its own file: so the rules are tested without QEMU or a window
 (app/runtime/Tests/keys/test-modifier-state.sh applies this patch to an empty
@@ -20,7 +19,7 @@ diff --git a/ui/omacvm-modifiers.h b/ui/omacvm-modifiers.h
 new file mode 100644
 --- /dev/null
 +++ b/ui/omacvm-modifiers.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,98 @@
 +/*
 + * OmacVM: the guest's modifier keys follow each key event's flags (#412).
 + *
@@ -32,13 +31,13 @@ new file mode 100644
 + * NX_DEVICE* bits of IOLLEvent.h). A key goes down when its flag is set and
 + * it is up, and up when the flag is clear. The same event twice changes
 + * nothing. Only a key going down or a modifier changing presses a key, and
-+ * only a key event releases one: a pointer, scroll or pinch event changes
-+ * none. Its flags come from the Mac's own keyboard, which does not know the
-+ * keys of another Mac's keyboard (Universal Control), and can lag it: with an
-+ * external keyboard and mouse, a move a few milliseconds after a press lacks
-+ * that key, and Shift+click lost its Shift (as omacom/try-omarchy#421). A key
-+ * let go while QEMU was not in front goes up when QEMU loses the keyboard
-+ * (raiseAllKeys).
++ * only a key event releases one: ui/cocoa.m gives these rules no pointer,
++ * scroll or pinch event. Their flags come from the Mac's own keyboard, which
++ * does not know the keys of another Mac's keyboard (Universal Control), and
++ * can lag it: with an external keyboard and mouse, a move a few milliseconds
++ * after a press lacks that key, and Shift+click lost its Shift (as
++ * omacom/try-omarchy#421). A key let go while QEMU was not in front goes up
++ * when QEMU loses the keyboard (raiseAllKeys).
 + *
 + * SPDX-License-Identifier: GPL-2.0-or-later
 + */
@@ -70,7 +69,6 @@ new file mode 100644
 +};
 +
 +typedef enum {
-+    OMACVM_MOD_EV_POINTER,  /* the pointer, a click, scroll, pinch: changes nothing */
 +    OMACVM_MOD_EV_KEY_UP,   /* a key going up: only releases */
 +    OMACVM_MOD_EV_KEY,      /* a key going down or a modifier changing: also presses */
 +} OmacVMModEvent;
@@ -92,9 +90,6 @@ new file mode 100644
 +    bool lbit = flags & b->left_bit, rbit = flags & b->right_bit;
 +    OmacVMModKeys next = now;
 +
-+    if (kind == OMACVM_MOD_EV_POINTER) {
-+        return now;
-+    }
 +    if (!(flags & b->flag)) {
 +        next.left = next.right = false;
 +        return next;

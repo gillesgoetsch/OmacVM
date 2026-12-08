@@ -39,15 +39,18 @@ awk '/qkbd_state_key_event\(kbd, KEY_CAPSLOCK, false\);/{c=NR} /\[self omacvmSyn
      END{exit !(n == 1 && c && s > c && t > s && w > t)}' <<<"$handle" ||
   fail "the modifiers are not set once per event before it is handled"
 # A key going down or a modifier changing may press, a key going up only release, anything else
-# (the pointer, scroll, pinch) changes nothing; Command only while the VM has the keyboard.
-grep -q 'OmacVMModEvent kind = type == NSEventTypeKeyDown || type == NSEventTypeFlagsChanged ?' <<<"$sync" &&
-  grep -q 'OMACVM_MOD_EV_KEY : type == NSEventTypeKeyUp ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_POINTER;' <<<"$sync" ||
+# (the pointer, scroll, pinch) returns before the guest's keys are read; Command only while the
+# VM has the keyboard.
+grep -q 'OmacVMModEvent kind = type == NSEventTypeKeyUp ? OMACVM_MOD_EV_KEY_UP : OMACVM_MOD_EV_KEY;' <<<"$sync" &&
+  awk '/if \(type != NSEventTypeKeyDown && type != NSEventTypeKeyUp &&$/{i=NR}
+       i && NR == i + 1 && /^ *type != NSEventTypeFlagsChanged\) \{$/{c=NR} c && NR == c + 1 && /^ *return;$/{r=NR}
+       /qkbd_state_key_get/ && !g {g=NR} END{exit !(r && g > r)}' <<<"$sync" ||
   fail "the event kinds are not as tested"
 grep -q 'int code = type == NSEventTypeFlagsChanged ? \[event keyCode\] : -1;' <<<"$sync" ||
   fail "a flagsChanged's key code is not passed"
 grep -q 'next\[p\] = omacvm_mod_next(p, now\[p\], kind, \[event modifierFlags\], code,' <<<"$sync" &&
   grep -q '!command || (captured && left_command_key_enabled),' <<<"$sync" &&
-  grep -q '!command || captured);' <<<"$sync" && grep -q 'bool captured = \[self isKeyboardCaptured\];' <<<"$sync" ||
+  grep -q '!command || captured);' <<<"$sync" && grep -q 'captured = \[self isKeyboardCaptured\];' <<<"$sync" ||
   fail "Command does not follow the keyboard capture (and left-command-key)"
 # Option and Command swap with swap-opt-cmd, as before.
 grep -q 'if (swap_opt_cmd) {' <<<"$sync" && grep -q 'keys\[OMACVM_MOD_OPTION\]\[0\] = KEY_LEFTMETA;' <<<"$sync" &&
