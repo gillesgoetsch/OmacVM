@@ -1,0 +1,121 @@
+From: OmacVM
+Subject: [PATCH] cocoa: a mouse's Back and Forward buttons reach the VM as Back and Forward
+
+What: the VM's windows (the main one and every other display's) press the
+guest's button by the event's buttonNumber (ui/omacvm-mouse-buttons.h): 2
+the middle button, 3 Back (INPUT_BUTTON_SIDE, Linux's BTN_SIDE), 4 Forward
+(INPUT_BUTTON_EXTRA, BTN_EXTRA). A button QEMU has no name for presses
+nothing: the main window gives the pointer's place, as that button's drag
+does, another display's window a move. A click on another display's window
+still hands the key back first, and any button's drag that ends outside
+the VM's windows still lets go of the pointer. When QEMU lets go of the
+pointer (another app or window takes the focus, Touch ID's panel shows)
+Back and Forward go up in the guest too, with the left, right and middle
+buttons, and at once: the releases come with their own sync instead of
+the next motion or key.
+
+Why: upstream's otherMouseDown: and otherMouseUp: (and the other displays'
+windows, omacvm-cocoa-displays.patch) pressed the middle button for every
+button past the right one, so Back and Forward pasted the selection in the
+guest. The same bug as omacom/try-omarchy#497.
+
+Upstream: not sent (the main window's part is upstream QEMU's own bug).
+Test: app/runtime/Tests/display/test-mouse-buttons.sh (the rules, and the
+wiring in the patched ui/cocoa.m at build time);
+app/runtime/Tests/display/test-key-handback.sh (the key handed back first).
+Applies after omacvm-cocoa-displays.patch, omacvm-cocoa-key-handback.patch,
+omacvm-cocoa-vcpu-clock-saver.patch and omacvm-cocoa-video-awake.patch.
+
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -72,6 +72,7 @@
+ #include "ui/omacvm-guest-pause.h"
+ #include "qemu/omacvm-vcpu-clock-saver.h"
+ #include "ui/omacvm-video-awake.h"
++#include "ui/omacvm-mouse-buttons.h"
+ #include "hw/core/boards.h"
+ #include "system/system.h"
+ #include "system/runstate.h"
+@@ -3091,9 +3092,20 @@
+     [self handleMouseEvent:event button:INPUT_BUTTON_RIGHT down:true];
+ }
+ 
++/*
++ * OmacVM: the middle button, Back or Forward by the button's number
++ * (ui/omacvm-mouse-buttons.h). A button QEMU has no name for gives only
++ * the pointer's place, as its drag does.
++ */
+ - (void) otherMouseDown:(NSEvent *)event
+ {
+-    [self handleMouseEvent:event button:INPUT_BUTTON_MIDDLE down:true];
++    int button = omacvm_other_button([event buttonNumber]);
++
++    if (button >= 0) {
++        [self handleMouseEvent:event button:button down:true];
++    } else {
++        [self handleMouseEvent:event];
++    }
+ }
+ 
+ - (void) mouseDragged:(NSEvent *)event
+@@ -3127,9 +3139,16 @@
+     [self omacvmUngrabAfterDrag];
+ }
+ 
++/* OmacVM: as otherMouseDown:. Any button's drag that ends outside lets go of the pointer. */
+ - (void) otherMouseUp:(NSEvent *)event
+ {
+-    [self handleMouseEvent:event button:INPUT_BUTTON_MIDDLE down:false];
++    int button = omacvm_other_button([event buttonNumber]);
++
++    if (button >= 0) {
++        [self handleMouseEvent:event button:button down:false];
++    } else {
++        [self handleMouseEvent:event];
++    }
+     [self omacvmUngrabAfterDrag];
+ }
+ 
+@@ -3308,12 +3327,18 @@
+     });
+ }
+ 
++/*
++ * OmacVM: every button the VM's windows press, Back and Forward too
++ * (ui/omacvm-mouse-buttons.h), and at once: virtio-input holds events
++ * until a sync, and the next motion or key may be far off.
++ */
+ - (void) raiseAllButtons
+ {
+     with_bql(^{
+-        qemu_input_queue_btn(dcl.con, INPUT_BUTTON_LEFT, false);
+-        qemu_input_queue_btn(dcl.con, INPUT_BUTTON_RIGHT, false);
+-        qemu_input_queue_btn(dcl.con, INPUT_BUTTON_MIDDLE, false);
++        for (size_t i = 0; i < ARRAY_SIZE(omacvm_mouse_buttons); i++) {
++            qemu_input_queue_btn(dcl.con, omacvm_mouse_buttons[i], false);
++        }
++        qemu_input_event_sync();
+     });
+ }
+ 
+@@ -13852,14 +13877,18 @@
+     [self send:e button:INPUT_BUTTON_RIGHT down:false];
+     [cocoaView omacvmUngrabAfterDrag];
+ }
++/*
++ * The middle button, Back or Forward (ui/omacvm-mouse-buttons.h); -1, a
++ * button QEMU has no name for, is a move. The key goes back at any click.
++ */
+ - (void)otherMouseDown:(NSEvent *)e
+ {
+     [self handKeyBack];
+-    [self send:e button:INPUT_BUTTON_MIDDLE down:true];
++    [self send:e button:omacvm_other_button([e buttonNumber]) down:true];
+ }
+ - (void)otherMouseUp:(NSEvent *)e
+ {
+-    [self send:e button:INPUT_BUTTON_MIDDLE down:false];
++    [self send:e button:omacvm_other_button([e buttonNumber]) down:false];
+     [cocoaView omacvmUngrabAfterDrag];
+ }
+ @end
