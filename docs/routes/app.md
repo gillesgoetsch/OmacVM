@@ -221,7 +221,8 @@ VM runs, and goes back by itself when a new version does not start
   running* (the window goes away, the VM goes on; click OmacVM in the Dock to
   come back to it) or *Ask*. A change counts from the next time you close the
   window, also while the VM runs. The Mac's sleep pauses the VM; after waking,
-  the VM's clock is set to the Mac's.
+  the VM's clock is set to the Mac's. Suspend and hibernate inside the VM are
+  off (Omarchy's menu hides them): a suspended VM has nothing to wake it.
 - A window you cannot see (minimised, hidden, covered, on another Space) gets
   no new frames drawn until it shows again: no GPU time for pictures nobody
   sees (`OMACVM_PRESENT_HIDDEN=1` in QEMU's environment draws them anyway).

@@ -3,6 +3,7 @@
 #  * the display follows the Mac window (omacvm-display-sync, from try-omarchy);
 #    in full screen beside the notch, Omarchy's bar fills the strip
 #  * Quit on the Mac (the VM's power button) shuts Omarchy down
+#  * no suspend or hibernate in the VM (the Mac's sleep pauses it)
 #  * the clipboard, both ways (omacvm-clipboard, from try-omarchy)
 #  * the QEMU guest agent
 #  * the Mac's sound delay for A/V sync in videos (omacvm-audio-latency)
@@ -130,6 +131,9 @@ systemctl enable omacvm-mac-folder.service >/dev/null 2>&1 || true
 install -Dm644 90-omacvm-app.conf /etc/environment.d/90-omacvm-app.conf
 # Omarchy ignores the power key; here it comes only from the Mac's Quit.
 install -Dm644 90-omacvm-app-power.conf /etc/systemd/logind.conf.d/90-omacvm-app-power.conf
+# No suspend or hibernate (a suspended VM has no wake source): Omarchy's own
+# switch, by its name. logind reads sleep.conf.d at every call, so no reload.
+install -Dm644 omarchy-sleep-disabled.conf /etc/systemd/sleep.conf.d/omarchy-sleep-disabled.conf
 # Idle power: the display's vblank timer stops 100 ms after the last frame
 # instead of DRM's 5 s: now, at each boot (tmpfiles) and for a drm module
 # loaded later (modprobe.d).
