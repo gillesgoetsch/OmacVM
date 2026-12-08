@@ -901,7 +901,8 @@ app)
     skip "fast network" "not this start: QEMU's user network (omacvm check on the Mac says why)"
   else skip "fast network" "off (experimental: omacvm enable fast-network)"; fi
   check "power key" "Quit on the Mac shuts down" test -f /etc/systemd/logind.conf.d/90-omacvm-app-power.conf
-  check "suspend" "off, the Mac's sleep pauses the VM" test -f /etc/systemd/sleep.conf.d/omarchy-sleep-disabled.conf
+  if [[ -f /etc/systemd/sleep.conf.d/omarchy-sleep-disabled.conf ]]; then ok "suspend" "off, the Mac's sleep pauses the VM"
+  else bad "suspend" "not disabled: omacvm apply"; fi
   # Idle power: virtio-gpu's vblank timer stops 100 ms after a frame (DRM's default: 5 s).
   vb=$(cat /sys/module/drm/parameters/vblankoffdelay 2>/dev/null)
   if [[ $vb == 100 ]]; then ok "display vblank" "stops 100 ms after a frame"
