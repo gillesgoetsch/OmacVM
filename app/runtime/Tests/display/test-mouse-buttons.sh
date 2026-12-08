@@ -13,8 +13,9 @@
 #     panel); with hw/input/virtio-input-hid.c too: the guest's tablet has
 #     BTN_SIDE and BTN_EXTRA;
 #   - with --self-test [<ui/cocoa.m without the patch>]: every wiring check
-#     fails on that code (CI: a stub of the old code; the runtime build: the
-#     real cocoa.m before the patch).
+#     fails on that code (CI: the patch's removed side; the runtime build: the
+#     real cocoa.m before the patch); a file that is missing, empty or lacks
+#     one of the methods the checks read fails instead.
 #   test-mouse-buttons.sh [<patched ui/cocoa.m> [<virtio-input-hid.c>] |
 #                          --self-test [<old ui/cocoa.m>]]
 set -uo pipefail
@@ -46,6 +47,23 @@ order() {
     [[ -n $n ]] || return 1
     at=$n
     shift
+  done
+}
+# A side of the wiring patch: its hunks without the lines that start with DROP
+# (+: the code before the patch, -: the code after it).
+side() {
+  awk -v drop="$1" '/^@@/ {on=1; next} on && substr($0, 1, 1) == drop {next} on {print substr($0, 2)}' \
+    "$patches/omacvm-cocoa-mouse-buttons.patch"
+}
+# The methods the checks read. Code without one of them (a missing or empty
+# file, another file) fails every check by itself, which proves nothing.
+methods=('- (void) otherMouseDown:(NSEvent *)event' '- (void) otherMouseUp:(NSEvent *)event'
+         '- (void) raiseAllButtons' '- (void)otherMouseDown:(NSEvent *)e' '- (void)otherMouseUp:(NSEvent *)e')
+loaded() {
+  local h
+  [[ -s $1 ]] || { echo "FAIL no code to check: $1 is missing or empty" >&2; return 1; }
+  for h in "${methods[@]}"; do
+    [[ -n $(body "$1" "$h") ]] || { echo "FAIL $1 has no $h" >&2; return 1; }
   done
 }
 # What the patch adds: each fails on the code before it.
@@ -109,23 +127,10 @@ if [[ ${1:-} == --self-test ]]; then
   if [[ -z $old ]]; then
     T=$(mktemp -d "${TMPDIR:-/tmp}/omacvm-mouse-buttons.XXXXXX")
     trap 'rm -rf "$T"' EXIT
-    # The code before the patch: every button past the right one the middle one.
-    { printf -- '- (void) otherMouseDown:(NSEvent *)event\n{\n'
-      printf '    [self handleMouseEvent:event button:INPUT_BUTTON_MIDDLE down:true];\n}\n'
-      printf -- '- (void) otherMouseUp:(NSEvent *)event\n{\n'
-      printf '    [self handleMouseEvent:event button:INPUT_BUTTON_MIDDLE down:false];\n'
-      printf '    [self omacvmUngrabAfterDrag];\n}\n'
-      printf -- '- (void) raiseAllButtons\n{\n    with_bql(^{\n'
-      printf '        qemu_input_queue_btn(dcl.con, INPUT_BUTTON_LEFT, false);\n'
-      printf '        qemu_input_queue_btn(dcl.con, INPUT_BUTTON_RIGHT, false);\n'
-      printf '        qemu_input_queue_btn(dcl.con, INPUT_BUTTON_MIDDLE, false);\n    });\n}\n'
-      printf -- '- (void)otherMouseDown:(NSEvent *)e\n{\n    [self handKeyBack];\n'
-      printf '    [self send:e button:INPUT_BUTTON_MIDDLE down:true];\n}\n'
-      printf -- '- (void)otherMouseUp:(NSEvent *)e\n{\n'
-      printf '    [self send:e button:INPUT_BUTTON_MIDDLE down:false];\n'
-      printf '    [cocoaView omacvmUngrabAfterDrag];\n}\n'; } > "$T/old.m"
+    side + > "$T/old.m"
     old=$T/old.m
   fi
+  loaded "$old" || exit 1
   passed=$(checks "$old" | grep '^ok ')
   if [[ -z $passed ]]; then echo "ok   every wiring check fails on the code without the patch ($old)"; exit 0; fi
   echo "FAIL these wiring checks pass on the code without the patch ($old):" >&2
@@ -146,9 +151,8 @@ cc -std=c11 -Wall -Wextra -Werror "${san[@]}" -x c /dev/null -c -o "$work/probe.
 cc -std=c11 -Wall -Wextra -Werror ${san[@]+"${san[@]}"} -I"$work/ui" "$here/test-mouse-buttons.c" \
   -o "$work/test-mouse-buttons" || exit 1
 "$work/test-mouse-buttons" || exit 1
-# The wiring from the patch's new side: context and added lines, without the removed ones.
-awk '/^@@/ {on=1; next} on && /^-/ {next} on {print substr($0, 2)}' \
-  "$patches/omacvm-cocoa-mouse-buttons.patch" > "$work/new.m"
+# The wiring from the patch's new side.
+side - > "$work/new.m"
 out=$(checks "$work/new.m" | grep '^FAIL ')
 if [[ -n $out ]]; then echo "test-mouse-buttons: the patch's wiring:" >&2; echo "$out" >&2; exit 1; fi
 echo "test-mouse-buttons: the patch's wiring ok"

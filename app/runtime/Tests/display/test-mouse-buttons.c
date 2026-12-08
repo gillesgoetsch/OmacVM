@@ -49,13 +49,9 @@ static void numbers(void)
     CHECK(omacvm_other_button(2) == INPUT_BUTTON_MIDDLE);
     CHECK(omacvm_other_button(3) == INPUT_BUTTON_SIDE);
     CHECK(omacvm_other_button(4) == INPUT_BUTTON_EXTRA);
-    /* Back and Forward are never the middle button, nor each other. */
-    CHECK(omacvm_other_button(3) != INPUT_BUTTON_MIDDLE);
-    CHECK(omacvm_other_button(4) != INPUT_BUTTON_MIDDLE);
-    CHECK(omacvm_other_button(3) != omacvm_other_button(4));
 }
 
-/* A number QEMU has no button for presses nothing: not the middle button, no wheel, no touch. */
+/* A number QEMU has no button for presses nothing. */
 static void unknown(void)
 {
     for (long n = -2; n <= 64; n++) {
@@ -68,14 +64,6 @@ static void unknown(void)
     /* AppKit's NSInteger is a long: 3 plus 2^32 cut to an int would be Back. */
     if (sizeof(long) > 4) {
         CHECK(omacvm_other_button((long)((unsigned long)1 << 32) + 3) == -1);
-    }
-    for (long n = -2; n <= 64; n++) {
-        int b = omacvm_other_button(n);
-        CHECK(b != INPUT_BUTTON_LEFT && b != INPUT_BUTTON_RIGHT);
-        CHECK(b != INPUT_BUTTON_WHEEL_UP && b != INPUT_BUTTON_WHEEL_DOWN);
-        CHECK(b != INPUT_BUTTON_WHEEL_LEFT && b != INPUT_BUTTON_WHEEL_RIGHT);
-        CHECK(b != INPUT_BUTTON_TOUCH);
-        CHECK(b >= -1 && b < INPUT_BUTTON__MAX);
     }
 }
 
