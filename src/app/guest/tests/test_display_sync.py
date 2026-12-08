@@ -613,48 +613,65 @@ class InheritedPipe(SyncCase):
         self.set_window(2560, 1440)
         real = self.bin / "hyprctl-real"
         (self.bin / "hyprctl").rename(real)
-        self.answered = self.tmp / "hyprctl-answered"
-        slow = self.bin / "hyprctl"         # a Hyprland that takes 2 s to answer
-        slow.write_text(f'#!/bin/sh\nsleep 2\ntouch "{self.answered}"\nexec "{real}" "$@"\n')
+        self.called = self.tmp / "hyprctl-called"
+        self.gate = self.tmp / "hyprctl-gate"
+        # A busy Hyprland: answers once the test makes the gate (10 s at most,
+        # should the test be gone).
+        slow = self.bin / "hyprctl"
+        slow.write_text(f"""#!/bin/sh
+touch "{self.called}"
+i=0
+while [ ! -e "{self.gate}" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done
+exec "{real}" "$@"
+""")
         slow.chmod(0o755)
         udevadm = self.bin / "udevadm"      # the watcher's: no events, never ends
         udevadm.write_text("#!/bin/sh\nexec sleep 60\n")
         udevadm.chmod(0o755)
 
+    def stop(self, p: subprocess.Popen):
+        if p.returncode is None:            # not reaped yet: its group is still its own
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.communicate(timeout=10)
+
     def start_with_pipe(self, *args: str) -> tuple[subprocess.Popen, bool]:
         """display-sync with the write end of a pipe handed down, as Hyprland's
-        children get them; and whether the pipe's reader saw its end before
-        hyprctl first answered."""
+        children get them. Returns once it waits on hyprctl, with whether the
+        pipe's reader sees its end then."""
         read_end, write_end = os.pipe()
+        self.addCleanup(os.close, read_end)
         try:
             p = subprocess.Popen([BASH, str(SYNC), *args], env=self.sync_env(), pass_fds=(write_end,),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.PIPE, text=True, start_new_session=True)
         finally:
             os.close(write_end)
-        try:
-            ended, _, _ = select.select([read_end], [], [], 10)  # nobody writes: readable = its end
-            return p, bool(ended) and not self.answered.exists()
-        finally:
-            os.close(read_end)
+        self.addCleanup(self.stop, p)
+        deadline = time.monotonic() + 30
+        while not self.called.exists():
+            if p.poll() is not None:
+                self.fail(f"display-sync exited {p.returncode} before asking hyprctl: {p.communicate()[1]}")
+            if time.monotonic() > deadline:
+                self.fail("display-sync never asked hyprctl")
+            time.sleep(0.05)
+        # Nobody writes, so readable = its end. Closed before hyprctl ran, so no wait.
+        ended, _, _ = select.select([read_end], [], [], 0)
+        return p, bool(ended)
 
-    def test_reload_run_lets_go_before_hyprctl_answers(self):
-        p, early = self.start_with_pipe("--once")
+    def test_reload_run_lets_go_while_it_waits_on_hyprctl(self):
+        p, ended = self.start_with_pipe("--once")
+        self.assertTrue(ended, "the pipe stayed open while display-sync waited on hyprctl")
+        self.gate.touch()
         _, err = p.communicate(timeout=60)
         self.assertEqual(p.returncode, 0, err)
-        # A run that never waited on hyprctl proves nothing.
-        self.assertTrue(self.answered.exists())
         self.assertEqual(self.shown()["width"], 2560)
-        self.assertTrue(early, "the pipe stayed open while display-sync waited on hyprctl")
 
-    def test_watcher_lets_go_while_it_runs(self):
-        p, early = self.start_with_pipe()
-        try:
-            self.assertIsNone(p.poll(), "the watcher ended")
-            self.assertTrue(early, "the watcher kept the pipe open")
-        finally:
-            os.killpg(p.pid, signal.SIGTERM)
-            p.communicate(timeout=10)
+    def test_watcher_lets_go_while_it_waits_on_hyprctl(self):
+        p, ended = self.start_with_pipe()
+        self.assertTrue(ended, "the watcher kept the pipe open")
 
 
 class Guard(SyncCase):
