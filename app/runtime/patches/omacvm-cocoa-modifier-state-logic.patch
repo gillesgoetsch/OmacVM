@@ -37,8 +37,8 @@ new file mode 100644
 + * keys of another Mac's keyboard (Universal Control), and can lag it: with an
 + * external keyboard and mouse, a move a few milliseconds after a press lacks
 + * that key, and Shift+click lost its Shift (as omacom/try-omarchy#421). A key
-+ * let go while QEMU was not in front went up when the window lost the
-+ * keyboard (raiseAllKeys).
++ * let go while QEMU was not in front goes up when QEMU loses the keyboard
++ * (raiseAllKeys).
 + *
 + * SPDX-License-Identifier: GPL-2.0-or-later
 + */

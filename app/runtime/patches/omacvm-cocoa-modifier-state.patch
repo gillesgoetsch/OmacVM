@@ -23,8 +23,11 @@ wired or Bluetooth, a move within about 8 ms of a press lacks that key's flag,
 and releasing on it dropped Shift, Control or Option before the click
 (Shift+click, Shift+drag, Control+click); with Universal Control, moving the
 Mac's own mouse dropped the Shift held on the other Mac's keyboard. A key let
-go while QEMU was not in front goes up when the window loses the keyboard
-(raiseAllKeys), Command included.
+go while QEMU was not in front goes up when QEMU loses the keyboard
+(raiseAllKeys), Command included: when the main window resigns key, and when
+another app comes to the front while another display's window had the
+keyboard (before, that let go only of the pointer, and the next click put the
+modifiers right; a click no longer does).
 
 Upstream: upstreamable (upstream's ui/cocoa.m has the same toggle).
 Test: app/runtime/Tests/keys/test-modifier-state.sh (the rules, and with the
@@ -260,3 +263,11 @@ Applies after omacvm-cocoa-present-unseen.patch, before App Nap's.
              return true;
          case NSEventTypeKeyDown:
              /*
+@@ -11521,6 +11447,7 @@
+         if ([cocoaView isMouseGrabbed]) {
+             [cocoaView ungrabMouse];
+         }
++        [cocoaView raiseAllKeys];
+     }];
+     [[NSNotificationCenter defaultCenter]
+         addObserverForName:NSApplicationDidBecomeActiveNotification

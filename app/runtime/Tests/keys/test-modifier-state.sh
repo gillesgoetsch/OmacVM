@@ -7,7 +7,8 @@
 # and a random run against it, and QEMU's old rules and #412's, which must
 # fail them. With ui/cocoa.m as argument (the runtime build, after the wiring
 # patch): also that every input event goes through it, a pointer event as
-# one that changes nothing, and nothing flips a key any more.
+# one that changes nothing, nothing flips a key any more, and another app in
+# front lifts every key (also when another display's window had them).
 #   test-modifier-state.sh                       (CI)
 #   test-modifier-state.sh <patched ui/cocoa.m>  (the runtime build)
 set -euo pipefail
@@ -25,7 +26,8 @@ fail() { echo "test-modifier-state: $m: $*" >&2; exit 1; }
 body() { awk -v h="$1" '$0 == h {on=1} on {print} on && /^}$/ {exit}' "$m"; }
 sync=$(body '- (void) omacvmSyncModifiers:(NSEvent *)event')
 handle=$(body '- (bool) handleEventLocked:(NSEvent *)event')
-[[ -n $sync && -n $handle ]] || fail "omacvmSyncModifiers or handleEventLocked is missing"
+init=$(body 'static void omacvm_displays_init(void)')
+[[ -n $sync && -n $handle && -n $init ]] || fail "omacvmSyncModifiers, handleEventLocked or omacvm_displays_init is missing"
 grep -q '#include "ui/omacvm-modifiers.h"' "$m" || fail "ui/omacvm-modifiers.h is not used"
 # Nothing flips a key; no pair is released by hand outside the rules.
 ! grep -q 'toggleKey' "$m" || fail "a key is still flipped (toggleKey)"
@@ -55,6 +57,10 @@ awk '/qkbd_state_key_event\(kbd, keys\[p\]\[0\], false\);/{r=NR} /qkbd_state_key
      END{exit !(r && p && r < p)}' <<<"$sync" || fail "presses come before releases"
 grep -q 'if (now\[p\].left && !next\[p\].left) {' <<<"$sync" && grep -q 'if (!now\[p\].left && next\[p\].left) {' <<<"$sync" ||
   fail "a key is sent without a change"
+# Another app in front lifts every key: the main window's resign does it only when it was key,
+# and a pointer event no longer puts a modifier right afterwards.
+awk '/addObserverForName:NSApplicationDidResignActiveNotification/{o=1} o && /\[cocoaView raiseAllKeys\];/{k=1}
+     o && /^    \}\];/{exit} END{exit !k}' <<<"$init" || fail "another app in front does not lift the keys"
 # The flagsChanged event itself only ends there.
 awk '/omacvmSyncModifiers:event/{s=1} s && /case NSEventTypeFlagsChanged:/{f=NR} f && NR > f && !/^ *(\/\*.*\*\/)?$/ {print; exit}' <<<"$handle" | grep -q 'return true;' ||
   fail "flagsChanged does more than the flags"
