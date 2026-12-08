@@ -8,6 +8,20 @@
 
 set -euo pipefail
 
+# Hyprland starts this (the watcher at login, --once after every config
+# reload) with every descriptor it holds, among them the write end of any pipe
+# its Lua config opened with io.popen. While this holds one, that pipe's
+# reader never sees its end: a reload then waits for the reader while this
+# waits on hyprctl, and the desktop stays black. Keep only standard input,
+# output and error. The list also names the descriptor bash read /dev/fd
+# through, gone by then: closing it again does nothing.
+for fd in /dev/fd/*; do
+  fd=${fd##*/}
+  if [[ $fd =~ ^[0-9]+$ ]] && ((fd > 2)); then
+    exec {fd}>&-
+  fi
+done
+
 drm_root=${OMARCHY_DISPLAY_SYNC_DRM_ROOT:-/sys/class/drm}
 monitor_config=${OMARCHY_DISPLAY_SYNC_MONITOR_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr/monitors.lua}
 layout_file=${OMACVM_DISPLAYS_LAYOUT:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omacvm/displays.json}

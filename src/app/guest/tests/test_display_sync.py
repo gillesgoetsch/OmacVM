@@ -15,7 +15,9 @@ import math
 import os
 import pathlib
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -226,7 +228,7 @@ class SyncCase(unittest.TestCase):
         (c / "status").write_text("connected\n")
         (c / "edid").write_bytes(displayid_edid(width, height, size=size))
 
-    def run_sync(self, mode: str = "--once") -> subprocess.CompletedProcess:
+    def sync_env(self) -> dict:
         env = dict(os.environ)
         env.update({
             "PATH": f"{self.bin}:{env['PATH']}",
@@ -243,7 +245,10 @@ class SyncCase(unittest.TestCase):
         env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
         if self.sig:
             env["HYPRLAND_INSTANCE_SIGNATURE"] = self.sig
-        return subprocess.run([BASH, str(SYNC), mode], env=env, capture_output=True,
+        return env
+
+    def run_sync(self, mode: str = "--once") -> subprocess.CompletedProcess:
+        return subprocess.run([BASH, str(SYNC), mode], env=self.sync_env(), capture_output=True,
                               text=True, timeout=60)
 
     def evals(self) -> list[str]:
@@ -595,6 +600,61 @@ class KeptRule(SyncCase):
         self.run_sync()
         self.assertFalse((self.state / "Virtual-2.rule").exists())
         self.assertTrue((self.state / "Virtual-1.rule").exists())
+
+
+class InheritedPipe(SyncCase):
+    """Hyprland starts display-sync (the watcher at login, --once after every
+    config reload) with every descriptor it holds, among them the write end of
+    any pipe its Lua config opened with io.popen. A reload waits for that
+    pipe's reader, so display-sync lets go of it before it waits on hyprctl."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_window(2560, 1440)
+        real = self.bin / "hyprctl-real"
+        (self.bin / "hyprctl").rename(real)
+        self.answered = self.tmp / "hyprctl-answered"
+        slow = self.bin / "hyprctl"         # a Hyprland that takes 2 s to answer
+        slow.write_text(f'#!/bin/sh\nsleep 2\ntouch "{self.answered}"\nexec "{real}" "$@"\n')
+        slow.chmod(0o755)
+        udevadm = self.bin / "udevadm"      # the watcher's: no events, never ends
+        udevadm.write_text("#!/bin/sh\nexec sleep 60\n")
+        udevadm.chmod(0o755)
+
+    def start_with_pipe(self, *args: str) -> tuple[subprocess.Popen, bool]:
+        """display-sync with the write end of a pipe handed down, as Hyprland's
+        children get them; and whether the pipe's reader saw its end before
+        hyprctl first answered."""
+        read_end, write_end = os.pipe()
+        try:
+            p = subprocess.Popen([BASH, str(SYNC), *args], env=self.sync_env(), pass_fds=(write_end,),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, text=True, start_new_session=True)
+        finally:
+            os.close(write_end)
+        try:
+            ended, _, _ = select.select([read_end], [], [], 10)  # nobody writes: readable = its end
+            return p, bool(ended) and not self.answered.exists()
+        finally:
+            os.close(read_end)
+
+    def test_reload_run_lets_go_before_hyprctl_answers(self):
+        p, early = self.start_with_pipe("--once")
+        _, err = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 0, err)
+        # A run that never waited on hyprctl proves nothing.
+        self.assertTrue(self.answered.exists())
+        self.assertEqual(self.shown()["width"], 2560)
+        self.assertTrue(early, "the pipe stayed open while display-sync waited on hyprctl")
+
+    def test_watcher_lets_go_while_it_runs(self):
+        p, early = self.start_with_pipe()
+        try:
+            self.assertIsNone(p.poll(), "the watcher ended")
+            self.assertTrue(early, "the watcher kept the pipe open")
+        finally:
+            os.killpg(p.pid, signal.SIGTERM)
+            p.communicate(timeout=10)
 
 
 class Guard(SyncCase):
