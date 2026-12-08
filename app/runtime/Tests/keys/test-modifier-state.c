@@ -1,9 +1,12 @@
 /*
- * The guest's modifier keys follow each event's flags (#412,
+ * The guest's modifier keys follow each key event's flags (#412,
  * omacvm-cocoa-modifier-state-logic.patch). Runs the report's sequences, every
- * pair and side, events without key bits, and a seeded random run against a
- * model keyboard through ui/omacvm-modifiers.h, and through QEMU's old rules
- * (flip a key on each flagsChanged), which must fail the report's sequences.
+ * pair and side, events without key bits, clicks after a move whose flags lag
+ * the keyboard (omacom/try-omarchy#421), and a seeded random run against a
+ * model keyboard and mouse through ui/omacvm-modifiers.h; then QEMU's old
+ * rules (flip a key on each flagsChanged), which must fail the report's
+ * sequences, and #412's (a pointer event released too), which must fail the
+ * clicks.
  */
 #include <Carbon/Carbon.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
@@ -13,7 +16,11 @@
 
 #include "omacvm-modifiers.h"
 
-enum { FC, KD, KU, PTR };   /* flagsChanged, key down, key up, pointer/scroll */
+/*
+ * flagsChanged, key down, key up, pointer/scroll, a mouse button (code 1 down,
+ * 0 up), the VM taking (code 1) or losing (0) the keyboard.
+ */
+enum { FC, KD, KU, PTR, BTN, CAP };
 
 typedef struct {
     int type, code;
@@ -27,14 +34,15 @@ typedef struct {
     bool key_ok;        /* every key down saw the modifiers the event said */
 } Guest;
 
-static bool captured = true, left_cmd = true, old_rules;
+static bool captured = true, left_cmd = true, old_rules, pointer_releases;
 static int fails;
 
 static void out(Guest *g, int k, bool down)
 {
     static const char *names[] = { "LShift", "RShift", "LCtrl", "RCtrl", "LAlt", "RAlt", "LMeta", "RMeta" };
     size_t n = strlen(g->log);
-    snprintf(g->log + n, sizeof(g->log) - n, "%s%s%c", n ? " " : "", k < 0 ? "key" : names[k], down ? 'v' : '^');
+    snprintf(g->log + n, sizeof(g->log) - n, "%s%s%c", n ? " " : "",
+             k == -2 ? "click" : k < 0 ? "key" : names[k], down ? 'v' : '^');
 }
 
 static bool may(int p, int side)
@@ -69,12 +77,19 @@ static void old_step(Guest *g, const Ev *e)
     }
 }
 
-/* omacvmSyncModifiers in ui/cocoa.m: releases first, then presses. */
+/*
+ * omacvmSyncModifiers in ui/cocoa.m: key events only, releases first, then
+ * presses. With pointer_releases, #412's rules: a pointer event released as a
+ * key up does.
+ */
 static void new_step(Guest *g, const Ev *e)
 {
     OmacVMModKeys now[OMACVM_MOD_PAIRS], next[OMACVM_MOD_PAIRS];
-    OmacVMModEvent kind = e->type == KD || e->type == FC ? OMACVM_MOD_EV_KEY : OMACVM_MOD_EV_INPUT;
+    OmacVMModEvent kind = e->type == KD || e->type == FC ? OMACVM_MOD_EV_KEY : OMACVM_MOD_EV_KEY_UP;
 
+    if (e->type != KD && e->type != KU && e->type != FC && !pointer_releases) {
+        return;
+    }
     for (int p = 0; p < OMACVM_MOD_PAIRS; p++) {
         now[p] = (OmacVMModKeys){ g->mod[p * 2], g->mod[p * 2 + 1] };
         next[p] = omacvm_mod_next(p, now[p], kind, e->flags, e->type == FC ? e->code : -1,
@@ -95,6 +110,10 @@ static void new_step(Guest *g, const Ev *e)
 
 static void step(Guest *g, const Ev *e)
 {
+    if (e->type == CAP) {
+        captured = e->code;
+        return;
+    }
     (old_rules ? old_step : new_step)(g, e);
     if (e->type == KD) {
         for (int p = 0; p < OMACVM_MOD_PAIRS; p++) {
@@ -107,6 +126,8 @@ static void step(Guest *g, const Ev *e)
         out(g, -1, true);
     } else if (e->type == KU) {
         g->key = false;
+    } else if (e->type == BTN) {
+        out(g, -2, e->code);
     }
 }
 
@@ -127,6 +148,8 @@ static const char *run(const Ev *evs, int n, Guest *g)
 #define LS NX_DEVICELSHIFTKEYMASK
 #define RS NX_DEVICERSHIFTKEYMASK
 #define K2 kVK_ANSI_2
+#define ALL (SH | CT | AL | CM | LS | RS | NX_DEVICELCTLKEYMASK | NX_DEVICERCTLKEYMASK | NX_DEVICELALTKEYMASK | \
+             NX_DEVICERALTKEYMASK | NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK)
 
 static void expect(const char *name, const Ev *evs, int n, const char *want)
 {
@@ -173,13 +196,79 @@ static int report_cases(bool check_old)
 }
 
 /*
- * A model keyboard: random presses and releases of the 8 modifier keys and
- * one other key, each event with the flags and key bits macOS gives it; some
- * flagsChanged come twice, some pointer events carry no flags (another Mac's
- * keyboard). At every key down the guest must hold what the flags say, and
- * with no flag-less events in the run, change only when a key changes.
+ * A modifier, a move whose flags lag it (none, or this Mac's while another
+ * Mac's keyboard holds Shift), the click (omacom/try-omarchy#421). The guest
+ * must hold the modifier at the click; #412's rules let it go at the move.
+ * With prev, those rules: each sequence must come out wrong.
  */
-static int random_run(unsigned seed, int rounds, bool flagless, bool *quiet_ok)
+static int click_cases(bool prev, int *total)
+{
+    static const Ev shift[] = {
+        { FC, kVK_Shift, SH | LS }, { PTR, 0, 0 }, { BTN, 1, SH | LS }, { BTN, 0, SH | LS }, { FC, kVK_Shift, 0 },
+    };
+    static const Ev control[] = {
+        { FC, kVK_Control, CT | NX_DEVICELCTLKEYMASK }, { PTR, 0, 0 }, { BTN, 1, CT | NX_DEVICELCTLKEYMASK },
+        { BTN, 0, CT | NX_DEVICELCTLKEYMASK }, { FC, kVK_Control, 0 },
+    };
+    static const Ev option[] = {
+        { FC, kVK_RightOption, AL | NX_DEVICERALTKEYMASK }, { PTR, 0, 0 }, { BTN, 1, AL | NX_DEVICERALTKEYMASK },
+        { BTN, 0, AL | NX_DEVICERALTKEYMASK }, { FC, kVK_RightOption, 0 },
+    };
+    static const Ev command[] = {
+        { FC, kVK_Command, CM | NX_DEVICELCMDKEYMASK }, { PTR, 0, 0 }, { BTN, 1, CM | NX_DEVICELCMDKEYMASK },
+        { BTN, 0, CM | NX_DEVICELCMDKEYMASK }, { FC, kVK_Command, 0 },
+    };
+    static const Ev drag[] = {
+        { FC, kVK_Shift, SH | LS }, { BTN, 1, SH | LS }, { PTR, 0, 0 }, { PTR, 0, SH }, { PTR, 0, RS },
+        { BTN, 0, 0 }, { FC, kVK_Shift, 0 },
+    };
+    static const Ev other_mac[] = {
+        { FC, kVK_Shift, SH | LS }, { PTR, 0, 0 }, { BTN, 1, 0 }, { BTN, 0, 0 }, { KD, K2, SH | LS },
+        { KU, K2, SH | LS }, { FC, kVK_Shift, 0 },
+    };
+#define CASE(evs) evs, (int)(sizeof(evs) / sizeof(evs[0]))
+    static const struct {
+        const char *name, *want;
+        const Ev *evs;
+        int n;
+    } cases[] = {
+        { "Shift+click, a move without Shift before it", "LShiftv clickv click^ LShift^", CASE(shift) },
+        { "Control+click, a move without Control before it", "LCtrlv clickv click^ LCtrl^", CASE(control) },
+        { "Option+click (right Option), a move without it before it", "RAltv clickv click^ RAlt^", CASE(option) },
+        { "Command+click (the VM has the keyboard), a move without it before it", "LMetav clickv click^ LMeta^",
+          CASE(command) },
+        { "Shift+drag, its moves without Shift, with only the flag, with the other side",
+          "LShiftv clickv click^ LShift^", CASE(drag) },
+        { "Universal Control: Shift on the other Mac, this Mac's mouse", "LShiftv clickv click^ keyv LShift^",
+          CASE(other_mac) },
+    };
+#undef CASE
+    int wrong = 0;
+    *total = (int)(sizeof(cases) / sizeof(cases[0]));
+    for (int i = 0; i < *total; i++) {
+        Guest g;
+        if (!prev) {
+            expect(cases[i].name, cases[i].evs, cases[i].n, cases[i].want);
+            continue;
+        }
+        run(cases[i].evs, cases[i].n, &g);
+        bool lost = strcmp(g.log, cases[i].want) != 0;
+        printf("#412's rules, %s: %s%s\n", cases[i].name, g.log, lost ? " (let go at a move)" : "");
+        wrong += lost;
+    }
+    return wrong;
+}
+
+/*
+ * A model keyboard and mouse: random presses and releases of the 8 modifier
+ * keys and one other key, each key event with the flags and key bits macOS
+ * gives it, and pointer moves and clicks; some flagsChanged come twice. With
+ * lag, a pointer event's flags miss a random part of the held keys (a move
+ * just after a press, another Mac's keyboard). At every key down the guest
+ * must hold what the flags say, at every click exactly the keys held, and it
+ * changes only when a key changes.
+ */
+static int random_run(unsigned seed, int rounds, bool lag, bool *quiet_ok)
 {
     static const uint64_t bit[8] = { LS, RS, NX_DEVICELCTLKEYMASK, NX_DEVICERCTLKEYMASK,
                                      NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK,
@@ -198,26 +287,26 @@ static int random_run(unsigned seed, int rounds, bool flagless, bool *quiet_ok)
         g.key_ok = true;
         for (int i = 0; i < 40; i++) {
             uint64_t flags = 0;
-            int k = (int)(random() % 10);
+            int k = (int)(random() % 12);
             Ev e = { 0 };
             if (k < 8) {
                 held[k] = !held[k];
                 changes++;
                 e.type = FC;
                 e.code = code[k];
-            } else if (k == 8) {
-                e.type = KD;
-                e.code = K2;
             } else {
-                e.type = flagless ? PTR : KU;
-                e.code = K2;
+                e.type = k == 8 ? KD : k == 9 ? KU : k == 10 ? PTR : BTN;
+                e.code = e.type == BTN ? 1 : K2;
             }
             for (int j = 0; j < 8; j++) {
                 if (held[j]) {
                     flags |= pairflag[j / 2] | bit[j];
                 }
             }
-            e.flags = e.type == PTR ? 0 : flags;
+            e.flags = flags;
+            if (lag && (e.type == PTR || e.type == BTN)) {
+                e.flags &= (uint64_t)random();
+            }
             size_t before = strlen(g.log);
             step(&g, &e);
             if (e.type == FC && random() % 3 == 0) {
@@ -226,15 +315,18 @@ static int random_run(unsigned seed, int rounds, bool flagless, bool *quiet_ok)
             for (const char *c = g.log + before; *c; c++) {
                 guest_changes += *c == 'v' || *c == '^';
             }
-            if (e.type == KD) {
-                guest_changes--;    /* the key itself */
+            if (e.type == KD || e.type == BTN) {
+                guest_changes--;    /* the key or the click itself */
+            }
+            if (e.type == BTN && memcmp(g.mod, held, sizeof(held)) != 0) {
+                g.key_ok = false;
             }
             if (strlen(g.log) > 400) {
                 g.log[0] = 0;
             }
         }
         bad += !g.key_ok;
-        if (!flagless && guest_changes > changes) {
+        if (guest_changes > changes) {
             *quiet_ok = false;
         }
     }
@@ -243,6 +335,7 @@ static int random_run(unsigned seed, int rounds, bool flagless, bool *quiet_ok)
 
 int main(void)
 {
+    int n_clicks;
     /* The table matches macOS's own values. */
     static const struct { uint64_t flag, l, r; int lc, rc; } mac[] = {
         { NX_SHIFTMASK, NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK, kVK_Shift, kVK_RightShift },
@@ -264,10 +357,10 @@ int main(void)
     EXPECT("#412: flagsChanged twice (press and release)", "LShiftv keyv LShift^",
            { FC, kVK_Shift, SH | LS }, { FC, kVK_Shift, SH | LS }, { KD, K2, SH | LS }, { KU, K2, SH | LS },
            { FC, kVK_Shift, 0 }, { FC, kVK_Shift, 0 });
-    EXPECT("#412: an event without the flag right after", "LShiftv LShift^ LShiftv keyv LShift^",
+    EXPECT("#412: an event without the flag right after", "LShiftv keyv LShift^",
            { FC, kVK_Shift, SH | LS }, { PTR, 0, 0 }, { KD, K2, SH | LS }, { KU, K2, SH | LS },
            { FC, kVK_Shift, 0 });
-    EXPECT("#412: both, no key bits", "LShiftv LShift^ LShiftv keyv LShift^",
+    EXPECT("#412: both, no key bits", "LShiftv keyv LShift^",
            { FC, kVK_Shift, SH }, { FC, kVK_Shift, SH }, { PTR, 0, 0 }, { KD, K2, SH },
            { KU, K2, SH }, { FC, kVK_Shift, 0 });
     EXPECT("right Shift", "RShiftv keyv RShift^",
@@ -298,8 +391,16 @@ int main(void)
            { FC, kVK_Shift, SH | LS }, { KD, K2, SH | LS }, { KU, K2, SH | LS }, { FC, kVK_Shift, 0 });
     EXPECT("a pointer with Shift presses nothing", "keyv",
            { PTR, 0, SH | LS }, { KU, K2, SH | LS }, { KD, K2, 0 });
-    EXPECT("a pointer with the other side releases", "LShiftv LShift^",
-           { FC, kVK_Shift, SH | LS }, { PTR, 0, SH | RS });
+    EXPECT("a pointer or a click with every modifier presses nothing", "clickv click^",
+           { PTR, 0, ALL }, { BTN, 1, ALL }, { PTR, 0, ALL }, { BTN, 0, ALL });
+    EXPECT("a pointer with the other side changes nothing", "LShiftv keyv LShift^",
+           { FC, kVK_Shift, SH | LS }, { PTR, 0, SH | RS }, { KD, K2, SH | LS }, { FC, kVK_Shift, 0 });
+    EXPECT("a key up without the flag releases", "LShiftv LCtrlv LShift^ LCtrl^",
+           { FC, kVK_Shift, SH | LS }, { FC, kVK_Control, SH | LS | CT | NX_DEVICELCTLKEYMASK },
+           { KU, K2, CT | NX_DEVICELCTLKEYMASK }, { KU, K2, 0 });
+    EXPECT("a key up with every modifier presses nothing", "clickv",
+           { KU, K2, ALL }, { BTN, 1, ALL });
+    click_cases(false, &n_clicks);
     EXPECT("Shift held while QEMU came to the front", "LShiftv keyv LShift^",
            { KD, K2, SH | LS }, { KU, K2, SH | LS }, { FC, kVK_Shift, 0 });
     captured = false;
@@ -311,6 +412,10 @@ int main(void)
     captured = true;
     EXPECT("Command, keyboard taken while it is held: then released", "LMetav keyv LMeta^",
            { KD, kVK_ANSI_T, CM | NX_DEVICELCMDKEYMASK }, { FC, kVK_Command, 0 });
+    EXPECT("Command, keyboard lost while it is held: the pointer keeps it, its key lets go",
+           "LMetav clickv LMeta^ click^",
+           { FC, kVK_Command, CM | NX_DEVICELCMDKEYMASK }, { CAP, 0, 0 }, { PTR, 0, 0 }, { BTN, 1, 0 },
+           { FC, kVK_Command, 0 }, { BTN, 0, 0 }, { CAP, 1, 0 });
     left_cmd = false;
     EXPECT("left Command off (-display cocoa,left-command-key=off)", "RMetav RMeta^",
            { FC, kVK_Command, CM | NX_DEVICELCMDKEYMASK }, { FC, kVK_Command, 0 },
@@ -319,13 +424,15 @@ int main(void)
 
     bool quiet_ok;
     int bad = random_run(412, 20000, false, &quiet_ok);
-    printf("%s random, flagsChanged sometimes twice: %d of 20000 runs with a key down seeing the wrong modifiers; "
-           "%s\n", bad ? "FAIL" : "ok  ", bad, quiet_ok ? "no extra modifier changes" : "EXTRA modifier changes");
+    printf("%s random, flagsChanged sometimes twice: %d of 20000 runs with a key down or click seeing the wrong "
+           "modifiers; %s\n", bad || !quiet_ok ? "FAIL" : "ok  ", bad,
+           quiet_ok ? "no extra modifier changes" : "EXTRA modifier changes");
     fails += bad || !quiet_ok;
     bad = random_run(4120, 20000, true, &quiet_ok);
-    printf("%s random, also pointer events without flags: %d of 20000 runs with a key down seeing the wrong modifiers\n",
-           bad ? "FAIL" : "ok  ", bad);
-    fails += bad != 0;
+    printf("%s random, also pointer flags behind the keyboard: %d of 20000 runs with a key down or click seeing the "
+           "wrong modifiers; %s\n", bad || !quiet_ok ? "FAIL" : "ok  ", bad,
+           quiet_ok ? "no extra modifier changes" : "EXTRA modifier changes");
+    fails += bad || !quiet_ok;
 
     /* The old rules fail the report's sequences, so the checks above catch them. */
     old_rules = true;
@@ -343,6 +450,20 @@ int main(void)
     if (report_cases(false) != 0) {
         printf("FAIL the new rules type 2 in a report sequence\n");
         fails++;
+    }
+
+    /* #412's rules (a pointer event released too) lose the clicks' modifiers, so the checks above catch them. */
+    pointer_releases = true;
+    int prev_wrong = click_cases(true, &n_clicks);
+    int prev_random = random_run(4120, 20000, true, &quiet_ok);
+    pointer_releases = false;
+    if (prev_wrong != n_clicks || prev_random == 0) {
+        printf("FAIL #412's rules keep the clicks' modifiers (%d of %d wrong, %d random): the test misses "
+               "omacom/try-omarchy#421\n", prev_wrong, n_clicks, prev_random);
+        fails++;
+    } else {
+        printf("ok   #412's rules: a modifier let go at a move in %d of %d click sequences, %d of 20000 random runs "
+               "wrong\n", prev_wrong, n_clicks, prev_random);
     }
     printf("%s\n", fails ? "test-modifier-state: FAIL" : "test-modifier-state: ok");
     return fails != 0;
