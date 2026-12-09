@@ -40,6 +40,7 @@ vulkan:apply removes the VM's vulkan file (no Venus device from the next start) 
 x86-apps:x86/guest/install.sh off removes OmacVM's box64 package, its binfmt rule and OmacVM's hold on qemu-user's x86_64 rule on every apply; nothing of it talks to the Mac (src/tests/x86-apps.sh)
 mac-ime:ime/guest/install.sh off removes OmacVM's Fcitx5 module, its port rule, the GTK line and the Chromium flag on every apply; OmacVM.app adds the org.omacvm.ime port and its socket only for a VM whose record says mac-ime=on, and QEMU's window code reads keys as before without OMACVM_IME_SOCKET (src/ime/tests/run.sh, app/runtime/Tests/keys/test-ime.sh)
 drag-drop:drop/guest/install.sh off removes the drop helper, omacvm-drop, the share's mount and the port's rule on every apply; OmacVM.app adds the org.omacvm.drop port, the read-only drop share and QEMU's drop socket only for a VM whose record says drag-drop=on, and QEMU's windows take no drops without OMACVM_DROP_SOCKET (src/drop/tests/run.sh, app/runtime/Tests/drop/test-drop.sh, swift run drop-tests)
+security-key:fido/guest/install.sh off removes omacvm-fido, its service and the port's rule on every apply; OmacVM.app adds the org.omacvm.fido port and connects its socket only for a VM whose record says security-key=on, and takes a key from macOS only on a HELLO over that port (src/fido/tests/run.sh, swift run fido-tests)
 mission-control:missioncontrol/guest/install.sh off on every apply while OmacVM's marker is there: the windows shown, the plugin disabled (shell.json when the shell does not answer), OmacVM's copy removed and Hyprland's hooks gone with one config reload (both after the unlock when locked); a copy of the owner's own (omarchy plugin add) is never written or removed, only disabled when OmacVM switched it on; needs gestures (features_fix); nothing of it talks to the Mac (src/missioncontrol/tests/run.sh)
 fewer-animations:animations/guest/install.sh off on every apply removes OmacVM's omacvm_animations.lua and the line in hyprland.lua that requires it (Hyprland reloads on that write); Omarchy's own no-animations toggle is never touched; nothing of it runs or talks to the Mac (src/tests/fewer-animations.sh)
 touch-id:apply deletes the Mac's Touch ID key (the Bridge then says off, no dialog); install.sh runs touchid.sh off: PAM lines, polkit rule, drop-in and the VM's keys gone (src/tests/touchid-client.sh)
@@ -335,11 +336,11 @@ EOF
     # Touch ID: off unless named on, but every start has its port (3.0.4):
     # turning it on later needs no restart. The record says both.
     expect "app: Touch ID off unless named on; the port all the same" \
-      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off" \
+      "touchid=false record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID off, Touch ID port on, Mac input methods off, USB security key off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on touch-id=on"
     expect "app: touch-id=on: named in the record, the port as always" \
-      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off" \
+      "touchid=true record=Omanotch on, Gestures on, Bridge on, battery on, camera on, Touch ID on, Touch ID port on, Mac input methods off, USB security key off" \
       "$("$T/links" "$T/vm" x | sed 's/.* touchid=/touchid=/')"
     # mac-ime: its port only when named on (off by default; no port, no socket otherwise).
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on mac-ime=on"
@@ -347,6 +348,12 @@ EOF
       "$("$T/links" "$T/vm" x | grep -o 'Mac input methods [a-z]*')"
     app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on mac-ime=off"
     expect "app: mac-ime=off: no port" "Mac input methods off" "$("$T/links" "$T/vm" x | grep -o 'Mac input methods [a-z]*')"
+    # security-key: its port only when named on (off by default; no port, no connection otherwise).
+    app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on security-key=on"
+    expect "app: security-key=on: its port this start" "USB security key on" \
+      "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
+    app_features_write "$T/vm" "bridge=on gestures=on omanotch=on battery=on camera=on security-key=off"
+    expect "app: security-key=off: no port" "USB security key off" "$("$T/links" "$T/vm" x | grep -o 'USB security key [a-z]*')"
     # drag-drop: its port, share and QEMU's drop socket only when named on (off by default).
     mkdir -p "$T/dnd"
     printf '%s\n' 'import Foundation' 'print(MacLinks.load(folder: URL(fileURLWithPath: CommandLine.arguments[1])).dragDrop)' > "$T/dnd/main.swift"
@@ -385,6 +392,14 @@ expect "app: mac-ime off, no port: nothing" "" "$(app_links_stale "$V" "mac-ime=
 printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on, Mac input methods on" > "$V/logs/qemu.log"
 expect "app: mac-ime off, port still there this start" "the Mac's input methods" "$(app_links_stale "$V" "mac-ime=off" off)"
 expect "app: mac-ime on with its port: nothing" "" "$(app_links_stale "$V" "mac-ime=on" on)"
+printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on, Mac input methods off, USB security key off" > "$V/logs/qemu.log"
+expect "app: security-key on, no port this start" "the USB security key" "$(app_links_stale "$V" "security-key=on" on)"
+expect "app: security-key off, no port: nothing" "" "$(app_links_stale "$V" "security-key=off" on)$(app_links_stale "$V" "security-key=off" off)"
+printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on, Mac input methods off, USB security key on" > "$V/logs/qemu.log"
+expect "app: security-key off, port still there this start" "the USB security key" "$(app_links_stale "$V" "security-key=off" off)"
+expect "app: security-key on with its port: nothing" "" "$(app_links_stale "$V" "security-key=on" on)"
+expect "app: security-key and mac-ime both on, only the key's port: the Mac's input methods" "the Mac's input methods" \
+  "$(app_links_stale "$V" "mac-ime=on security-key=on" on)"
 # FullPanel (src/lib/notch.sh): that start has no Omanotch link on purpose.
 printf '%s\n' "OmacVM: Mac links: Omanotch off, Gestures on, Bridge on, battery on, camera on" \
   "OmacVM: notch area: fullpanel (Omanotch off for this start; notch 640.5-829.5, strip 37.0 of 1470x956 points)" > "$V/logs/qemu.log"
@@ -393,6 +408,7 @@ printf '%s\n' "OmacVM: Mac links: Omanotch off, Gestures on, Bridge on, battery 
 expect "app: native start without the link, omanotch on: stale" "Omanotch" "$(app_links_stale "$V" "omanotch=on" on)"
 printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on" > "$V/logs/qemu.log"
 expect "app: mac-ime off, an app from before it: nothing" "" "$(app_links_stale "$V" "mac-ime=off" off)"
+expect "app: security-key off, an app from before it: nothing" "" "$(app_links_stale "$V" "security-key=off" off)"
 printf '%s\n' "OmacVM: Mac links: Omanotch on, Gestures on, Bridge on, battery on, camera on" \
   "OmacVM: Mac links: Omanotch off, Gestures on, Bridge off, battery off, camera on" > "$V/logs/qemu.log"
 
@@ -456,6 +472,16 @@ expect "check, app: mac-ime off (a VM from before it: not in its env): ok" \
 expect "check, app: mac-ime turned on while it runs: fails, says restart" \
   "fail: on, but closed to the VM since its start: the Mac's input methods (shut the VM down and start it again)" \
   "$(check_app "omanotch=off bridge=off battery=off mac_ime=on")"
+expect "check, app: security-key turned on while it runs: fails, says restart" \
+  "fail: on, but closed to the VM since its start: the USB security key (shut the VM down and start it again)" \
+  "$(check_app "omanotch=off bridge=off battery=off security_key=on")"
+printf '%s\n' "OmacVM: Mac links: Omanotch off, Gestures on, Bridge off, battery off, camera on, Mac input methods off, USB security key on" > "$V/logs/qemu.log"
+expect "check, app: security-key on, its port this start: ok" \
+  "ok: Omanotch off, Gestures on, Bridge off, battery off, camera on, Mac input methods off, USB security key on" \
+  "$(check_app "omanotch=off bridge=off battery=off security_key=on")"
+expect "check, app: security-key turned off while it runs: fails, says restart" \
+  "fail: off for this VM, but the app still serves it: the USB security key (shut the VM down and start it again)" \
+  "$(check_app "omanotch=off bridge=off battery=off security_key=off")"
 # Touch ID: from 3.0.4 every start has its port ("Touch ID port on"), so
 # turning it on while the VM runs needs no restart; 3.0.2/3.0.3 added it only
 # with touch-id on at the start. It is never in the Mac links row (off is
@@ -509,6 +535,12 @@ grep -q 'env\["OMACVM_SLIRP_HOST_PORTS"\] = links.hostPorts' "$R/app/app/Sources
   grep -q 'env\[MacIME.socketVariable\] = c.imeSocket.path' "$R/app/app/Sources/OmacVM/Runner.swift" &&
   echo "ok   Runner.swift: the mac-ime port and socket only with it on" ||
   { echo "FAIL Runner.swift: the mac-ime port or socket is not behind links.macIME"; fail=1; }
+# security-key: the port and the Mac's side of it only with the record's security-key=on.
+[[ $(grep -c 'if links.securityKey {' "$R/app/app/Sources/OmacVM/Runner.swift") -eq 2 ]] &&
+  grep -q 'a += SecurityKey.arguments(socket: q(c.fidoSocket.path))' "$R/app/app/Sources/OmacVM/Runner.swift" &&
+  grep -q 'if links.securityKey { startSecurityKey() }' "$R/app/app/Sources/OmacVM/Runner.swift" &&
+  echo "ok   Runner.swift: the security key's port and bridge only with it on" ||
+  { echo "FAIL Runner.swift: the security key's port or bridge is not behind links.securityKey"; fail=1; }
 
 # off_lines under set -e: taking out the file's last lines is no failure
 # (grep then finds nothing; the control centre's "bridge off" stopped there).

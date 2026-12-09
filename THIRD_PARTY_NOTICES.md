@@ -20,6 +20,9 @@ each file taken from them:
   `NativeCameraBridge.swift`; OmacVM.app uses it too), the VM's
   `src/camera/guest/omacvm-camera` (from `omarchy-native-camera-bridge`) and
   its v4l2loopback and udev settings.
+  The Mac's USB security key in the VM: `app/app/Sources/OmacVMFIDO/` and the
+  VM's `src/fido/guest/omacvm-fido`, systemd unit, and udev rule (adapted from
+  pull requests #406 and #500, MIT).
   Its pull request #361 ("Full macOS notch support", themartiano) showed that
   AppKit's full-screen menu bar reservation decides whether a window covers
   the strip beside the notch; OmacVM.app's FullPanel answers that question

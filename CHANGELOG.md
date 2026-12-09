@@ -3,6 +3,14 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **USB security key** (experimental, off by default): passkeys and two-factor sign-ins in the VM
+  with a YubiKey, SoloKey or Titan plugged into the Mac. The key stays with macOS until an app in the
+  VM uses it and goes back right after. **Sharing & Devices > USB security key**, or
+  `omacvm enable security-key`, then restart the VM once
+  ([docs/security-key.md](docs/security-key.md)). It needs the app update and Update VM.
+
 ## 3.7.0
 
 Omarchy 4.6 support, picking the VM's camera, and fixes. The guest parts come with Update VM.

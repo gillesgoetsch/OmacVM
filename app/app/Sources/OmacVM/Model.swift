@@ -259,6 +259,8 @@ struct VMConfig: Equatable {
     var dropPortSocket: URL { Paths.runDir.appendingPathComponent("\(id).dropp") }
     /// The drop share's root: staging for the VM, read-only to it (OmacVMDrop.DropStage).
     var dropFolder: URL { folder.appendingPathComponent("drop") }
+    /// A USB security key (security-key on): the org.omacvm.fido port's chardev (QEMU listens).
+    var fidoSocket: URL { Paths.runDir.appendingPathComponent("\(id).fido") }
     var touchIDPanelSocket: URL { Paths.runDir.appendingPathComponent("\(id).tid") }
     var mediaSocket: URL { Paths.runDir.appendingPathComponent("\(id).media") }
 
