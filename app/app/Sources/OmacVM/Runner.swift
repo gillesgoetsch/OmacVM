@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import OmacVMFeatures
+import OmacVMFIDO
 import OmacVMAudio
 import OmacVMAuth
 import OmacVMDrop
@@ -218,6 +219,12 @@ final class Runner {
         // QEMU's window code serves it (OMACVM_IME_SOCKET below).
         if links.macIME {
             a += MacIME.arguments(socket: q(c.imeSocket.path))
+        }
+        // A USB security key (security-key, experimental; docs/security-key.md):
+        // only for a VM whose record says on; this app serves the port once
+        // QEMU runs (startSecurityKey).
+        if links.securityKey {
+            a += SecurityKey.arguments(socket: q(c.fidoSocket.path))
         }
         // The fast network: an empty PCIe slot for the user network's NIC
         // should vmnet fail while the VM runs (useUserNetwork). Last,
@@ -460,6 +467,8 @@ final class Runner {
         let gpuComputePending = GPUCompute.switchState.prepareStart(folder: c.folder)
         // Drag and drop switched in the window while it was stopped: the same way.
         let dropPending = DragDrop.switchState.prepareStart(folder: c.folder)
+        // The USB security key switched in the window while it was stopped: the same way.
+        let securityKeyPending = SecurityKey.switchState.prepareStart(folder: c.folder)
         // Prefer VP9 on YouTube switched in the window while it was stopped: the same way.
         let vp9Pending = YouTubeVP9.switchState.prepareStart(folder: c.folder)
         // Mission Control switched in the window while it was stopped: the same way.
@@ -785,6 +794,7 @@ final class Runner {
                 self?.gpuMemory?.stop()
                 self?.clipboard?.stop()
                 self?.battery?.stop()
+                self?.securityKey?.stop()
                 self?.control?.stop()
                 self?.featuresRoute?.stop()
                 self?.audioLatency?.stop()
@@ -832,6 +842,7 @@ final class Runner {
         // A feature that is off: nothing of the Mac on its port.
         if links.battery { startBattery() }
         if links.camera { startCamera() }
+        if links.securityKey { startSecurityKey() }
         startControl()
         startMedia()
         // The sound's delay on the Mac, so the VM's videos keep the picture in step.
@@ -873,6 +884,12 @@ final class Runner {
             }
             if let on = dropPending {
                 FeatureStart.run(config: c, switch: DragDrop.switchState, what: "Drag and drop", on: on, agentPath: agentPath,
+                                 until: agentDeadline, running: { kill(pid, 0) == 0 }) { [weak self] line in
+                    Task { @MainActor in self?.appendLog(line) }
+                }
+            }
+            if let on = securityKeyPending {
+                FeatureStart.run(config: c, switch: SecurityKey.switchState, what: "USB security key", on: on, agentPath: agentPath,
                                  until: agentDeadline, running: { kill(pid, 0) == 0 }) { [weak self] line in
                     Task { @MainActor in self?.appendLog(line) }
                 }
@@ -1287,6 +1304,45 @@ final class Runner {
         }
     }
 
+    // MARK: A USB security key on the Mac (security-key on only; OmacVMFIDO), reconnected while QEMU runs.
+
+    private var securityKey: NativeFIDOBridge?
+
+    /// The port's bridge on a thread of its own, whose run loop also gets the
+    /// key's reports; QEMU's socket outlives the VM's relay, so one
+    /// connection serves every session. A key the VM holds goes back to
+    /// macOS when the bridge ends (QEMU gone, stop(), a broken frame).
+    /// Each HELLO reads the VM's record again: switched off while the VM runs
+    /// (or no record), the VM gets no key.
+    private func startSecurityKey() {
+        let path = config.fidoSocket.path
+        let record = config.folder.appendingPathComponent("features")
+        Thread.detachNewThread { [weak self] in
+            let open: FIDOHostCore.Open = { received, removed in
+                guard SecurityKey.isOn(features: try? String(contentsOf: record, encoding: .utf8)) else {
+                    throw FIDOError("switched off for this VM")
+                }
+                return try HostFIDODevices.openFirst(received: received, removed: removed)
+            }
+            while true {
+                let running = DispatchQueue.main.sync { self?.isRunning ?? false }
+                guard running else { return }
+                if let fd = try? NativeBridgeSocket.connectSecure(path: path, label: "security key port"),
+                   let bridge = try? NativeFIDOBridge(descriptor: fd, open: open, log: { line in
+                       Task { @MainActor in self?.appendLog("OmacVM: USB security key: \(line)") }
+                   }) {
+                    DispatchQueue.main.sync { self?.securityKey = bridge }
+                    do {
+                        try bridge.run()
+                    } catch {
+                        Task { @MainActor in self?.appendLog("OmacVM: USB security key: the port broke off: \(error)") }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+    }
+
     // MARK: The control centre's port (NativeControlBridge.swift), reconnected while QEMU runs.
 
     private var control: NativeControlBridge?
@@ -1462,6 +1518,7 @@ final class Runner {
     private func willSleep() {
         hostAsleep = true
         media?.sleep()
+        securityKey?.hostWillSleep()
         try? sleep.prepareForHostSleep(vmIsRunning: isRunning, isStopping: false)
     }
 

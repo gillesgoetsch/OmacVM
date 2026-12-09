@@ -14,7 +14,7 @@ let package = Package(
         .library(name: "OmacVMDockTile", type: .dynamic, targets: ["OmacVMDockTile"]),
     ],
     targets: [
-        .executableTarget(name: "OmacVM", dependencies: ["OmacVMUpdate", "OmacVMNet", "OmacVMUSB", "OmacVMFolder", "OmacVMFeatures", "OmacVMAuth", "OmacVMBuildProgress", "OmacVMWindow", "OmacVMDesktop", "OmacVMAudio", "OmacVMIcon", "OmacVMMedia", "OmacVMDrop", "OmacVMSound"]),
+        .executableTarget(name: "OmacVM", dependencies: ["OmacVMUpdate", "OmacVMNet", "OmacVMUSB", "OmacVMFolder", "OmacVMFeatures", "OmacVMAuth", "OmacVMBuildProgress", "OmacVMWindow", "OmacVMDesktop", "OmacVMAudio", "OmacVMIcon", "OmacVMMedia", "OmacVMDrop", "OmacVMSound", "OmacVMFIDO"]),
         // The self-update's checks, apart from the UI so they can be tested
         // without Xcode: `swift run update-tests`.
         .target(name: "OmacVMUpdate"),
@@ -84,6 +84,13 @@ let package = Package(
         // lists, without Control Center: `swift run sound-tests`.
         .target(name: "OmacVMSound"),
         .executableTarget(name: "sound-tests", dependencies: ["OmacVMSound"]),
+        // A USB security key on the Mac for the VM (feature security-key,
+        // org.omacvm.fido, from try-omarchy): which keys, the wire, the host's
+        // rules and the bridge on a socket, without a key or a VM:
+        // `swift run fido-tests`. Swift 6's checks: the bridge runs on its
+        // own thread while the app stops it or tells it the Mac sleeps.
+        .target(name: "OmacVMFIDO", swiftSettings: [.swiftLanguageMode(.v6)]),
+        .executableTarget(name: "fido-tests", dependencies: ["OmacVMFIDO"]),
     ],
     swiftLanguageModes: [.v5]
 )

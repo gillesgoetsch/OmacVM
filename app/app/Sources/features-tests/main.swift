@@ -479,5 +479,32 @@ expect(BS.Child.allCases.filter(\.isVMFeature) == [.fewerAnimations, .youtubeVP9
 expect(BS.info.hasPrefix("Experimental.") && BS.info.contains("never turns those needs on") && BS.info.contains("next start of the VM"),
        "battery saver (i): experimental, needs never turned on, what counts when")
 
+// A USB security key (security-key): off unless the record says on; its port
+// after drag and drop's; switched while the VM is stopped as Mac input.
+expect(!SecurityKey.isOn(features: nil) && !SecurityKey.isOn(features: "bridge=on security-key=off") &&
+       !SecurityKey.isOn(features: "xsecurity-key=on") && SecurityKey.isOn(features: "bridge=on security-key=on\n"),
+       "security-key: on only with the record's security-key=on")
+expect(notch["security-key"] == nil && noNotch["security-key"] == nil, "a new VM starts without security-key (off by default)")
+expect(SecurityKey.arguments(socket: "/tmp/x.fido") ==
+       ["-chardev", "socket,id=fido0,path=/tmp/x.fido,server=on,wait=off",
+        "-device", "virtserialport,bus=vser0.0,nr=11,chardev=fido0,name=org.omacvm.fido"],
+       "security-key: port nr 11 on vser0, after drag and drop's 10")
+expect(![MacIME.portNumber, 9, 10].contains(SecurityKey.portNumber), "security-key: its own port number")
+if let text = try? String(contentsOf: tsv, encoding: .utf8),
+   let row = text.split(separator: "\n").first(where: { $0.hasPrefix("security-key\t") }) {
+    let f = row.split(separator: "\t", omittingEmptySubsequences: false)
+    expect(f.count >= 5 && f[1] == "off" && f[2] == "vm" && f[3] == "experimental,app-only" && f[4] == "-",
+           "security-key in src/features.tsv: off, vm, experimental, app-only, needs nothing")
+} else {
+    expect(false, "security-key in src/features.tsv")
+}
+expect(SecurityKey.row(record: "security-key=off", pending: "on\n", running: false, busy: false, cli: false) ==
+       MacIME.Row(on: true, enabled: true, note: nil), "security-key row stopped: the pending choice, switchable without omacvm")
+expect(SecurityKey.row(record: "security-key=on", pending: "on\n", running: true, busy: false, cli: true).note != nil &&
+       !SecurityKey.row(record: nil, pending: nil, running: true, busy: false, cli: false).enabled &&
+       !SecurityKey.row(record: nil, pending: nil, running: false, busy: true, cli: true).enabled,
+       "security-key row running: through omacvm, a note while it is set up; busy: not switchable")
+expect(SecurityKey.info.hasPrefix("Experimental.") && SecurityKey.info.contains("restart"), "security-key (i): experimental, needs a restart")
+
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

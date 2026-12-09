@@ -1,0 +1,4 @@
+# The security key's port belongs to root (its helper drops to nobody after
+# opening it). It also starts the helper whenever it appears, as the port
+# comes with the VM start after the feature is switched on.
+SUBSYSTEM=="virtio-ports", ATTR{name}=="org.omacvm.fido", OWNER="root", GROUP="root", MODE="0600", TAG+="systemd", ENV{SYSTEMD_WANTS}+="omacvm-fido.service"

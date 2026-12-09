@@ -252,6 +252,8 @@ struct SettingsSections: View {
             Card {
                 MacFolderRow(state: state)
                 DragDropRow(state: state)
+                PendingFeatureRow(state: state, title: "USB security key", badge: "experimental",
+                                  switchState: SecurityKey.switchState, info: SecurityKey.info, rules: SecurityKey.row)
                 USBRow(state: state)
                 if !VMRecord.isOff("camera", folder: state.config.folder) {
                     CameraRow(tick: state.tick)

@@ -13,6 +13,7 @@ we found along the way. To set OmacVM up, start with the
 | [architecture/graphics.md](architecture/graphics.md) | OmacVM.app's graphics and display stack: the chain, threads, fences, memory, settings, security, tests; what is shipped, built or planned |
 | [adr/](adr/) | Decision records for the graphics stack (IOSurface present, async fences, Venus, MoltenVK/KosmicKrisp, VideoToolbox, a window per display) |
 | [usb.md](usb.md) | USB devices in OmacVM.app: which ones a VM can have, which stay with the Mac and why |
+| [security-key.md](security-key.md) | A USB security key on the Mac in the VM: passkeys and two-factor sign-ins |
 | [prebuilt.md](prebuilt.md) | Prebuilt VMs: using one, downloading one by hand, how they are made and checked, licences |
 | [benchmarks/README.md](benchmarks/README.md) | How we benchmark OmacVM.app against the Mac, step by step, and the results so far |
 | [troubleshooting.md](troubleshooting.md) | Common problems and what to do, then the non-obvious problems we hit, each as symptom, cause, fix and where in the code |

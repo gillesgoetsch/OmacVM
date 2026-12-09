@@ -74,10 +74,17 @@ def drop_port() -> str:
     return os.environ.get("OMACVM_DROP_PORT", "/dev/virtio-ports/org.omacvm.drop")
 
 
+def fido_port() -> str:
+    """OmacVM.app's port for a USB security key (security-key; the app adds
+    it at a start with the feature on)."""
+    return os.environ.get("OMACVM_FIDO_PORT", "/dev/virtio-ports/org.omacvm.fido")
+
+
 def next_start(vm_type: str, on: dict[str, bool]) -> set[str]:
     """The features that are on but in use only from the VM's next start:
-    Touch ID, the Mac's input methods or drag and drop on an OmacVM.app VM without its port
-    (turned on while the VM ran; the app adds the port when it starts the VM)."""
+    Touch ID, the Mac's input methods, drag and drop or the USB security key on an
+    OmacVM.app VM without its port (turned on while the VM ran; the app adds the
+    port when it starts the VM)."""
     out = set()
     if vm_type == "app" and on.get("touch-id") and not os.path.lexists(auth_port()):
         out.add("touch-id")
@@ -85,6 +92,8 @@ def next_start(vm_type: str, on: dict[str, bool]) -> set[str]:
         out.add("mac-ime")
     if vm_type == "app" and on.get("drag-drop") and not os.path.lexists(drop_port()):
         out.add("drag-drop")
+    if vm_type == "app" and on.get("security-key") and not os.path.lexists(fido_port()):
+        out.add("security-key")
     return out
 
 
