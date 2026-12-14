@@ -350,11 +350,17 @@ class FIDOSetup(unittest.TestCase):
 
     def test_the_unit_needs_its_port_and_the_rule_starts_it(self):
         service = (HELPER.parent / "omacvm-fido.service").read_text().splitlines()
-        for line in ("ConditionPathExists=" + bridge.PORT, "ExecStartPre=/usr/bin/modprobe uhid",
+        for line in ("ConditionPathExists=" + bridge.PORT, "ExecStartPre=+/usr/bin/modprobe uhid",
                      "ExecStart=/usr/local/lib/omacvm/omacvm-fido", "Restart=on-failure", "RestartSec=1",
                      "StartLimitIntervalSec=0", "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectHome=yes",
-                     "ProtectSystem=strict", "RestrictAddressFamilies=AF_UNIX"):
+                     "ProtectSystem=strict", "RestrictAddressFamilies=AF_UNIX",
+                     # The sandbox: only the switch to nobody, only its two devices, no network.
+                     "CapabilityBoundingSet=CAP_SETUID CAP_SETGID", "DevicePolicy=closed", "DeviceAllow=/dev/uhid rw",
+                     "DeviceAllow=char-virtio-portsdev rw", "PrivateNetwork=yes", "ProtectKernelModules=yes",
+                     "SystemCallFilter=@system-service"):
             self.assertIn(line, service)
+        # No User=: it opens root's two devices first, then drops itself.
+        self.assertFalse([l for l in service if l.startswith("User=")])
         self.assertEqual(bridge.PORT, "/dev/virtio-ports/org.omacvm.fido")
         rules = (HELPER.parent / "70-omacvm-fido.rules").read_text()
         self.assertIn('ATTR{name}=="org.omacvm.fido", OWNER="root", GROUP="root", MODE="0600", '
