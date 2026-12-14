@@ -787,6 +787,11 @@ grep -q 'args.bind = (1 << 1) | (1 << 18);' "$source_dir/hw/display/virtio-gpu-v
 # sync thread (no 1 ms polling); blobs on 16 KiB host pages, so Venus memory
 # maps into the guest; frames shown when the guest flushes, as IOSurfaces.
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-cocoa-gl-async-fence.patch"
+# A Venus (ring) fence answers only its own context's commands, never the
+# global OpenGL fences (screen recordings came back empty or broken).
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-async-fence-rings.patch"
+"$native_dir/Tests/virgl/test-async-fence-rings.sh" "$source_dir/hw/display/virtio-gpu-virgl.c" || \
+  die "hw/display/virtio-gpu-virgl.c: a ring fence still answers global fences (test-async-fence-rings.sh)"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-virtio-gpu-blob-alignment.patch"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-cocoa-gl-present-on-flush.patch"
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-cocoa-gl-present-iosurface.patch"
