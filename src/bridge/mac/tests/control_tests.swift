@@ -961,7 +961,9 @@ func err(_ r: Result<ControlRoute, PolicyError>) -> PolicyError? { if case .fail
     let stale = VMEntry(name: "In", type: "app", state: "running", ip: "127.0.0.1:52000", omacvm: "3.0.0", setup: false, dir: "/Users/max/VMs/In")
     expect(mergeVMLists(all: [otherVM, stale], app: [inside, ext]) == [otherVM, inside, ext], "app VMs from the app's run, the others from the Bridge's")
     expect(mergeVMLists(all: [otherVM, inside], app: nil) == [otherVM, inside], "the app's run failed: the Bridge's list as it is")
-    expect(mergeVMLists(all: nil, app: [ext]) == nil, "the Bridge's run failed: none (asked again)")
+    expect(mergeVMLists(all: nil, app: [ext]) == [ext], "the Bridge's run failed: the app's VMs still answer (#884)")
+    expect(mergeVMLists(all: nil, app: [otherVM, ext]) == [ext], "... only its app VMs")
+    expect(mergeVMLists(all: nil, app: nil) == nil, "both runs failed: none (asked again)")
     expect(mergeVMLists(all: [otherVM], app: []) == [otherVM], "the app has no VM")
     expect(mergeVMLists(all: [otherVM], app: [otherVM, ext]) == [otherVM, ext], "the app's run lists only app VMs")
 

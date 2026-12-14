@@ -11,7 +11,7 @@ ID=org.omacvm.bridge; NAME="OmacVM Bridge"
 [[ ${OMACVM_HELPER_TEST:-0} == 1 ]] && { ID=org.omacvm.test.bridge; NAME="OmacVM Test Bridge"; }
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 ../../icon/make-icns.sh "$APP/Contents/Resources/OmacVM.icns"
-swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o "$APP/Contents/MacOS/omacvm-bridge" main.swift wifi.swift audio.swift server.swift events.swift keys.swift keylight.swift display.swift wallpaper.swift bluetooth.swift control.swift control_policy.swift retired.swift touchid.swift touchid_policy.swift \
+swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -o "$APP/Contents/MacOS/omacvm-bridge" main.swift wifi.swift audio.swift server.swift events.swift keys.swift keylight.swift display.swift wallpaper.swift bluetooth.swift cli_run.swift control.swift control_policy.swift retired.swift touchid.swift touchid_policy.swift \
   touchid_theme.swift touchid_panel_model.swift \
   external-model.swift external-brightness.swift keys-model.swift wifi-model.swift vm-keys.swift hid-keys.swift \
   notifications-model.swift notifications.swift logo-model.swift logo.swift \
