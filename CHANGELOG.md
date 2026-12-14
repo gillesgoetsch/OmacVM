@@ -20,8 +20,8 @@ in more words.
   late answer to the first.
 - **Graphics, Touch ID and the control centre no longer say "needs the Mac"** when VMware Fusion
   lists a VM in your Documents folder (#884, reported by @gabriel-wilkes): OmacVM no longer reads
-  other apps' VM files. `omacvm vms` lists only the retired VMs OmacVM recorded itself; one named
-  with `--vm` is still recognized.
+  other apps' VM files. `omacvm vms` lists only the retired VMs OmacVM recorded itself; one it set up,
+  named with `--vm`, is still recognized.
 
 ## 3.7.0
 
