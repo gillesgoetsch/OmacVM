@@ -642,6 +642,10 @@ jobs:
         run: |
           app/runtime/Tests/display/test-pointer-hover.sh
           app/runtime/Tests/display/test-pointer-hover.sh --self-test
+      - name: A mouse's Back and Forward buttons press Back and Forward, not the middle button, and go up with the others (the rules; the checks catch code without it)
+        run: |
+          app/runtime/Tests/display/test-mouse-buttons.sh
+          app/runtime/Tests/display/test-mouse-buttons.sh --self-test
       - name: Touch on a touch display, taps, scrolling, hold-drag and right click (#843; the rules, the checks catch code without it)
         run: |
           app/runtime/Tests/touch/test-touch.sh

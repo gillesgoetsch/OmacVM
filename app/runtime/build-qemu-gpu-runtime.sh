@@ -1337,6 +1337,19 @@ patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-present-skipp
 # OmacVM: direct present: the guest's scanout IOSurface (virgl-scanout-iosurface.patch) as the
 # layer's contents, without the present's draw.
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-present-direct.patch"
+# OmacVM: a mouse's Back and Forward buttons press Back and Forward in the
+# guest (BTN_SIDE, BTN_EXTRA), not the middle button, and go up with the
+# others when QEMU lets go of the pointer (omacom/try-omarchy#497). Its rules'
+# test, a check that the wiring checks fail on the code before, the wiring.
+# Before no-app-nap.
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-mouse-buttons-logic.patch"
+"$native_dir/Tests/display/test-mouse-buttons.sh" || \
+  die "a mouse's other buttons fail their rules' test (test-mouse-buttons.sh)"
+"$native_dir/Tests/display/test-mouse-buttons.sh" --self-test "$source_dir/ui/cocoa.m" || \
+  die "ui/cocoa.m: a mouse-button wiring check passes without the patch (test-mouse-buttons.sh)"
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-mouse-buttons.patch"
+"$native_dir/Tests/display/test-mouse-buttons.sh" "$source_dir/ui/cocoa.m" "$source_dir/hw/input/virtio-input-hid.c" || \
+  die "ui/cocoa.m: Back and Forward are not wired as tested (test-mouse-buttons.sh)"
 # OmacVM: no App Nap while the VM runs: with its window out of sight (screen
 # locked, another Space) macOS slowed the whole VM to a few percent, and on
 # macOS 27 clamped it to Utility QoS despite the activity.
