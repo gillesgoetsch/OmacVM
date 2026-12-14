@@ -239,6 +239,31 @@ holds the VM's fences until the media engine is done with it (above). The
 start of a recording can still drop 20-40 ms of sound once (the encoder's
 session is made and the first picture copied on the main loop).
 
+### Beside Vulkan apps (3.8.1)
+
+Up to 3.7.0 a recording broke while an app that draws with Vulkan was open
+(Venus: Zed, a game, Ghostty on the Mac's GPU, mpv set to Vulkan): the
+guest numbers its fences across all apps, and QEMU answered every older
+OpenGL fence as soon as a Vulkan fence was done, also the encoder's, whose
+frames were then read before their coded data was in. From 3.8.1 a Vulkan
+fence answers only its own app's commands
+(`qemu-virtio-gpu-async-fence-rings.patch`). Mac mini M4, Omarchy 4.6.1,
+hidden test VM (2026-12-14):
+
+| | 3.7.0 | 3.8.1 |
+|---|---|---|
+| FFmpeg `h264_vaapi` 3344x2160 beside vkcube, Omarchy 4.6.1: empty frames | 167 of 200 | 0 of 300 (twice; HDR on: 0 of 300) |
+| The same on Omarchy 4.5 | 262 of 300 | 0 of 300 |
+| The same without a Vulkan app | 0 | 0 |
+| Omarchy's recording beside vkcube, 15 s, 4.6.1 (frames in the file, 60 a second expected) | 826-877 of about 930 | 912-921 of about 920 (HDR on: 920, 920) |
+| The same on 4.5 | 727, 833 | 920, 936 |
+
+The recording ran full screen with desktop sound on a 3456x2234 display
+(scaled to 3342x2160 by Omarchy's command). Before the fix, other runs
+beside mpv on Vulkan also gave files that do not play ("Invalid NAL unit
+size") and gpu-screen-recorder aborting inside FFmpeg; on a slower media
+engine than the M4's more frames are read too early.
+
 ## Tests
 
 - Build time: `app/runtime/Tests/virgl/test-video-encode.c`, H.264 and HEVC
@@ -254,7 +279,12 @@ session is made and the first picture copied on the main loop).
   feedback. It runs three times: polled fences, QEMU's fences from the sync
   thread (`OMACVM_TEST_THREAD_SYNC=1`) and the low-latency constant QP
   session (`OMACVM_VIDEO_ENCODE_BASE_QP=1`).
+- Build time: `app/runtime/Tests/virgl/test-async-fence-rings.sh`: which
+  fenced commands a fence report answers (QEMU's loop, cut from the patched
+  source; fails on the loop before the patch).
 - In a VM:
+  - `tests/video/encode-beside-vulkan.sh [--size WxH] [--frames N]`: FFmpeg
+    `h264_vaapi` alone and beside vkcube; every frame must come back.
   - `tests/video/ffmpeg-encode.sh [ENCODER...]`: FFmpeg, frames per second,
     the VM's and the Mac's CPU, bitrate, PSNR.
   - `tests/video/webrtc-encode.sh --source camera|screen|call [--hd] [--fake]

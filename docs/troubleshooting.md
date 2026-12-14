@@ -2134,3 +2134,30 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
 - **Not the cause:** the YouTube page itself (a paused video costs about
   as much as an idle VM), comments, recommendations, the network or the
   sound.
+
+## 67. app: screen recording loses frames or crashes beside Vulkan apps (3.7.0 and older)
+
+- **Symptom:** Omarchy's screen recording (the Capture menu, or
+  `omarchy-capture-screenrecording`) loses frames, the recorder can end on
+  its own, and the video may not play ("Invalid NAL unit size" in FFmpeg). It happens while an app that draws with Vulkan is
+  open (Zed, a game, Ghostty with *Ghostty on the Mac's GPU*, mpv set to
+  Vulkan); without one the same recording is fine. Other apps that encode
+  through VA-API (FFmpeg `h264_vaapi`, OBS, Chrome in a call) lose frames
+  the same way.
+- **Cause:** a bug in QEMU's fence handling. The guest numbers its fences
+  across all apps; when a Vulkan app's fence was done, QEMU also answered
+  every older OpenGL fence, also those the Mac had not finished. The Mac's
+  video encoder holds a frame's fence until its coded data is in the
+  guest, so the recorder read most frames before they were there, as empty
+  frames. Measured on a Mac mini M4 with Omarchy 4.6.1 (FFmpeg `h264_vaapi`
+  at 3344x2160 beside vkcube): 167 of 200 frames empty, none without vkcube.
+  gpu-screen-recorder lost 6-20 % of its frames (Omarchy 4.6.1 and 4.5), and
+  in some runs wrote H.264 that does not play or aborted inside FFmpeg. A
+  Mac with a slower media engine than the M4's misses more frames.
+- **Fix (3.8.1):** a Vulkan app's fence answers only that app's own
+  commands (`qemu-virtio-gpu-async-fence-rings.patch`). Needs the app
+  update; nothing changes in the VM.
+- **Check:** `tests/video/encode-beside-vulkan.sh` (FFmpeg alone and beside
+  vkcube; every frame must come back).
+- **Where:** `app/runtime/patches/qemu-virtio-gpu-async-fence-rings.patch`,
+  `app/runtime/Tests/virgl/test-async-fence-rings.sh`.

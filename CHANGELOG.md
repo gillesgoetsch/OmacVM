@@ -3,6 +3,15 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.8.1
+
+Screen recording fix. Needs the app update; nothing changes in the VM.
+
+- **Screen recordings next to Vulkan apps** (#897): while an app that draws with Vulkan was open
+  (a game, mpv, Zed, Ghostty on the Mac's GPU), Omarchy's screen recording lost frames, left a
+  video that does not play or crashed the recorder. Now fixed. FFmpeg, OBS and video calls that
+  encode on the Mac lost frames the same way and are fixed too.
+
 ## 3.8.0
 
 Mouse side buttons, held keys with an external mouse, Bridge fixes, an opt-in notch strip for full-screen apps,
