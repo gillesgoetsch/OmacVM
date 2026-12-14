@@ -36,7 +36,7 @@ done
 # A retired VM (src/lib/retired.sh): exit 3 with what to do.
 retired_check() {
   local t
-  t=$(retired_list | awk -F'\t' -v n="$VM" -v t="$TYPE" '$1 == n && (t == "app" || $2 == t) { print $2; exit }')
+  t=$(retired_list "$VM" | awk -F'\t' -v n="$VM" -v t="$TYPE" '$1 == n && (t == "app" || $2 == t) { print $2; exit }')
   [[ -n $t ]] && retired_stop "$VM" "$t"
   return 0
 }

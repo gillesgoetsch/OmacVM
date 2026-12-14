@@ -1,6 +1,7 @@
 # Finding and reaching VMs from the Mac (sourced after mac.sh; bash 3.2).
-#   vms_list                 one line per VM: NAME<TAB>app<TAB>running|stopped, then
-#                            NAME<TAB>parallels|utm|fusion<TAB>retired (retired.sh)
+#   vms_list [NAME]          one line per VM: NAME<TAB>app<TAB>running|stopped, then
+#                            NAME<TAB>parallels|utm|fusion<TAB>retired (retired.sh;
+#                            NAME: also a retired VM of that name OmacVM set up)
 #   vm_find_ip NAME TYPE [s] the VM's address (waits up to s seconds)
 #   vm_probe IP              what the VM says about itself, as KEY=value lines:
 #                            OMACVM_USER, OMACVM_VERSION (empty: no OmacVM yet),
@@ -10,9 +11,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/app.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/retired.sh"
 
-vms_list() {
+vms_list() {   # [NAME]
   app_list || :   # its status says nothing here; under set -e it must not end the list
-  retired_list
+  retired_list "$@"
 }
 
 # vm_pin NAME TYPE: gssh checks that VM's remembered SSH host key from now on
@@ -88,7 +89,7 @@ ssh_setup_command() {
 resolve_vm() {
   local running list apps state named=0
   [[ -n ${VM:-} ]] && named=1
-  list=$(vms_list)
+  list=$(vms_list "${VM:-Omarchy}")
   apps=$(awk -F'\t' '$2 == "app"' <<<"$list")
   if [[ -z ${VM:-} ]]; then
     if cut -f1 <<<"$apps" | grep -qxF Omarchy; then VM=Omarchy
@@ -142,7 +143,7 @@ resolve_vm() {
 # vm_type NAME -> app, or parallels | utm | fusion for a retired VM. An
 # OmacVM.app VM wins over a retired VM of the same name (that is never "a name
 # in two apps"). A name in one app twice: the running one first.
-vm_type() { vms_list | vm_type_in "$1"; }
+vm_type() { vms_list "$1" | vm_type_in "$1"; }
 vm_type_in() {   # NAME, vms_list's lines on stdin
   awk -F'\t' -v n="$1" '
     $1 == n { if ($2 == "app" && $3 == "running") run = $2
