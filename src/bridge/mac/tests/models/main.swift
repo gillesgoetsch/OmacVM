@@ -631,5 +631,29 @@ let stack = NCElement(subrole: "AXNotificationCenterStack", actions: ["AXPress"]
 check(MacNotifications.closable([stack], close: "Close").map(\.element.name) == ["stacked banner", "stacked alert"],
       "notifications: inside another AXNotificationCenter group (a stack): each banner and alert closes")
 
+// ---- EventStreams ----
+// No feed tick at all. A new first listener must also restart the heartbeat.
+let pingSeconds = 0.1
+func log(_ line: String) { print(line) }
+
+let streams = EventStreams()
+let dropped = DispatchSemaphore(value: 0)
+streams.onExternalOSD = { if !$0 { dropped.signal() } }
+for _ in 1...2 {
+  var fds: [Int32] = [-1, -1]
+  precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+  var one: Int32 = 1
+  precondition(setsockopt(fds[0], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0)
+  var timeout = timeval(tv_sec: 5, tv_usec: 0)
+  precondition(setsockopt(fds[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0)
+  streams.add(fds[0], peer: "test", externalOSD: true, first: Data("retry: 3000\n\n".utf8))
+  let expected = Array("retry: 3000\n\n: ping\n\n: ping\n\n".utf8)
+  var bytes = [UInt8](repeating: 0, count: expected.count)
+  let n = recv(fds[1], &bytes, bytes.count, MSG_WAITALL)
+  check(n == expected.count && bytes == expected, "events: initial snapshot then two pings without a feed refresh")
+  close(fds[1])
+  check(dropped.wait(timeout: .now() + 5) == .success && streams.count == 0, "events: last listener gone")
+}
+
 if failed > 0 { print("\(failed) failed"); exit(1) }
 print("models: all ok")

@@ -63,18 +63,6 @@ func relayAuthorized(_ header: String?) -> Bool {
 }
 
 // ---- sockets ----
-func writeAll(_ fd: Int32, _ data: Data) -> Bool {
-  data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) -> Bool in
-    var off = 0
-    while off < buf.count {
-      let n = send(fd, buf.baseAddress! + off, buf.count - off, 0)
-      if n <= 0 { return false }
-      off += n
-    }
-    return true
-  }
-}
-
 func setTimeout(_ fd: Int32, _ opt: Int32, _ seconds: Int) {
   var tv = timeval(tv_sec: seconds, tv_usec: 0)
   setsockopt(fd, SOL_SOCKET, opt, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -134,25 +122,8 @@ final class Feed {
 final class Hub {
   private let q = DispatchQueue(label: "omacvm-bridge.hub")
   private let feeds: [Feed]
-  private var clients: [Int32: String] = [:]
-  private var external = Set<Int32>()   // clients that asked for external OSD events
-  // One read source per client: a client never sends after its request, so
-  // readable means it closed (or reset). Without this a closed client stays
-  // counted until the next write fails, and writes are rare now.
-  private var watchers: [Int32: DispatchSourceRead] = [:]
-
-  private func drop(_ fd: Int32) {
-    guard let peer = clients.removeValue(forKey: fd) else { return }
-    external.remove(fd)
-    if let w = watchers.removeValue(forKey: fd) { w.cancel() } else { close(fd) }   // the cancel handler closes it
-    log("events: \(peer) disconnected (\(clients.count) left)")
-  }
-  private var lastSend = Date()
+  let streams = EventStreams()
   private var timer: DispatchSourceTimer?
-  /// Called (on the hub's queue) when the first client asks for external OSD
-  /// events, and when the last one is gone.
-  var onExternalOSD: ((Bool) -> Void)?
-
   init(_ feeds: [Feed]) { self.feeds = feeds }
 
   func start() {
@@ -161,9 +132,8 @@ final class Hub {
     t.setEventHandler { [self] in
       // Nobody listening: nothing to re-read (a new client and every request
       // read the current state anyway).
-      guard !clients.isEmpty else { return }
+      guard hasClients else { return }
       for f in feeds { refresh(f, "tick") }
-      if Date().timeIntervalSince(lastSend) >= pingSeconds { write(": ping\n\n") }
     }
     t.resume()
     timer = t
@@ -183,10 +153,9 @@ final class Hub {
 
   func current(_ event: String) -> [String: Any] { q.sync { let f = feed(event); refresh(f, "request"); return stamped(f) } }
 
-  var hasClients: Bool { q.sync { !clients.isEmpty } }
-  var clientCount: Int { q.sync { clients.count } }
+  var hasClients: Bool { streams.count != 0 }
 
-  func send(_ event: String, _ obj: Any) { q.async { if !self.clients.isEmpty { self.broadcast(event, obj) } } }
+  func send(_ event: String, _ obj: Any) { q.async { if self.hasClients { self.broadcast(event, obj) } } }
 
   private func refresh(_ f: Feed, _ why: String) {
     let s = f.read(), cmp = jsonData(s)
@@ -205,39 +174,15 @@ final class Hub {
     var s = f.state; s["seq"] = f.seq; s["updated_at"] = isoFormat.string(from: Date()); return s
   }
 
-  private func broadcast(_ event: String, _ obj: Any) { write("event: \(event)\ndata: \(jsonString(obj))\n\n") }
-
-  private func write(_ msg: String) {
-    lastSend = Date()
-    let data = Data(msg.utf8)
-    let hadExternal = !external.isEmpty
-    for (fd, _) in clients where !writeAll(fd, data) { drop(fd) }
-    if hadExternal && external.isEmpty { onExternalOSD?(false) }
-  }
+  private func broadcast(_ event: String, _ obj: Any) { streams.write("event: \(event)\ndata: \(jsonString(obj))\n\n") }
 
   func addClient(_ fd: Int32, peer: String, externalOSD: Bool = false) {
     q.async { [self] in
-      if clients.count >= maxClients { respond(fd, 503, ["error": "too many event clients"]); return }
+      if streams.count >= maxClients { respond(fd, 503, ["error": "too many event clients"]); return }
       var first = "retry: 3000\n\n"
       for f in feeds { refresh(f, "events"); first += "event: \(f.event)\ndata: \(jsonString(stamped(f)))\n\n" }
       let head = httpHead(200, "text/event-stream", length: nil, extra: "X-Accel-Buffering: no\r\n")
-      guard writeAll(fd, head + Data(first.utf8)) else { close(fd); return }
-      clients[fd] = peer
-      let w = DispatchSource.makeReadSource(fileDescriptor: fd, queue: q)
-      w.setEventHandler { [self] in
-        var b = [UInt8](repeating: 0, count: 256)
-        let n = recv(fd, &b, b.count, MSG_DONTWAIT)
-        if n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-          let hadExternal = !external.isEmpty
-          drop(fd)
-          if hadExternal && external.isEmpty { onExternalOSD?(false) }
-        }
-      }
-      w.setCancelHandler { close(fd) }
-      watchers[fd] = w
-      w.resume()
-      if externalOSD { external.insert(fd); if external.count == 1 { onExternalOSD?(true) } }
-      log("events: \(peer) connected (\(clients.count) client\(clients.count == 1 ? "" : "s"))")
+      streams.add(fd, peer: peer, externalOSD: externalOSD, first: head + Data(first.utf8))
     }
   }
 }
