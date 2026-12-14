@@ -252,9 +252,17 @@ hidden test VM (2026-12-14):
 
 | | 3.7.0 | 3.8.1 |
 |---|---|---|
-| FFmpeg `h264_vaapi`, 3344x2160, beside vkcube: empty frames | 167 of 200 | |
-| The same without a Vulkan app | 0 of 200 | |
-| Omarchy's recording (full screen 3456x2234 scaled to 3342x2160, desktop sound) beside mpv on Vulkan | | |
+| FFmpeg `h264_vaapi` 3344x2160 beside vkcube, Omarchy 4.6.1: empty frames | 167 of 200 | 0 of 300 (twice; HDR on: 0 of 300) |
+| The same on Omarchy 4.5 | 262 of 300 | 0 of 300 |
+| The same without a Vulkan app | 0 | 0 |
+| Omarchy's recording beside vkcube, 15 s, 4.6.1 (frames in the file, 60 a second expected) | 826-877 of about 930 | 912-921 of about 920 (HDR on: 920, 920) |
+| The same on 4.5 | 727, 833 | 920, 936 |
+
+The recording ran full screen with desktop sound on a 3456x2234 display
+(scaled to 3342x2160 by Omarchy's command). Before the fix, other runs
+beside mpv on Vulkan also gave files that do not play ("Invalid NAL unit
+size") and gpu-screen-recorder aborting inside FFmpeg; on a slower media
+engine than the M4's more frames are read too early.
 
 ## Tests
 
