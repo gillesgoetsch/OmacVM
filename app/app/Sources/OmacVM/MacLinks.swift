@@ -28,6 +28,11 @@ struct MacLinks: Equatable {
     /// share and QEMU's drop socket (Runner, OmacVMDrop). Not in `record`:
     /// its own qemu.log line says it ("drag and drop: ...").
     var dragDrop = false
+    /// A USB security key (security-key): off unless the file says
+    /// security-key=on. Only then does this start get the org.omacvm.fido port
+    /// and the app's side of it (Runner, OmacVMFIDO); turned on while the VM
+    /// runs, it waits for the next start.
+    var securityKey = false
 
     init() {}
 
@@ -46,6 +51,7 @@ struct MacLinks: Equatable {
         touchID = on["touch-id"] ?? false
         macIME = on["mac-ime"] ?? false
         dragDrop = on["drag-drop"] ?? false
+        securityKey = on["security-key"] ?? false
     }
 
     static func load(folder: URL) -> MacLinks {
@@ -73,10 +79,11 @@ struct MacLinks: Equatable {
     /// "Touch ID port on": this start has the port whatever the setting, so
     /// turning Touch ID on needs no restart (src/lib/app.sh app_links_stale;
     /// an older omacvm still reads "Touch ID on|off" as the port). "Mac input
-    /// methods on": this start has the org.omacvm.ime port.
+    /// methods on": this start has the org.omacvm.ime port; "USB security key
+    /// on" the org.omacvm.fido port.
     var record: String {
         [("Omanotch", omanotch), ("Gestures", gestures), ("Bridge", bridge), ("battery", battery), ("camera", camera),
-         ("Touch ID", touchID), ("Touch ID port", true), ("Mac input methods", macIME)]
+         ("Touch ID", touchID), ("Touch ID port", true), ("Mac input methods", macIME), ("USB security key", securityKey)]
             .map { "\($0.0) \($0.1 ? "on" : "off")" }.joined(separator: ", ")
     }
 }

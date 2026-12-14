@@ -9,7 +9,7 @@
 # Features: the list in ../features.tsv (bridge, wallpaper, gestures, scroll-momentum,
 # omanotch, mac-clock, camera, no-idle-lock, autologin, thp-kernel, battery, logo-light, external-brightness,
 # control-centre, fast-network, chromium-video, youtube-vp9, gpu-compute, vulkan, x86-apps, touch-id, mac-ime,
-# drag-drop, mission-control, fewer-animations) with its defaults; a feature
+# drag-drop, security-key, mission-control, fewer-animations) with its defaults; a feature
 # needing another one is off without it. Choices are kept in /etc/omacvm/env,
 # so a later run without --feature keeps them.
 # --vm-type: app (OmacVM.app), the only one; anything else stops (exit 2):
@@ -516,6 +516,16 @@ if want drag-drop; then
     "$R/drop/guest/install.sh" "$U" on || not_set_up drag-drop "drag and drop"
   else
     "$R/drop/guest/install.sh" "$U" off || not_set_up drag-drop "drag and drop (off)"
+  fi
+fi
+# A USB security key on the Mac (OmacVM.app): the relay omacvm-fido, its
+# system service and the port's rule, which starts it once the port is there.
+if want security-key; then
+  if [[ ${F[security-key]} == on ]]; then
+    log "the USB security key (experimental)"
+    "$R/fido/guest/install.sh" on || not_set_up security-key "USB security key"
+  else
+    "$R/fido/guest/install.sh" off || not_set_up security-key "USB security key (off)"
   fi
 fi
 # Mission Control (Omarchy 4.5): the Mac Mission Control plugin, OmacVM's

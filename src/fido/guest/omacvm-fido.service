@@ -1,0 +1,21 @@
+[Unit]
+Description=OmacVM.app: a USB security key on the Mac as the VM's own
+# The port comes with a VM start that has the feature on; systemd checks again
+# on every start, and the port's udev rule starts the unit when it shows up.
+ConditionPathExists=/dev/virtio-ports/org.omacvm.fido
+# It exits when the Mac lets the key go or its side goes away.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=/usr/bin/modprobe uhid
+ExecStart=/usr/local/lib/omacvm/omacvm-fido
+Restart=on-failure
+RestartSec=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -171,6 +171,9 @@ jobs:
       - name: OmacVM.app drag and drop (names, QEMU's frames, the port's lines, staging, arguments, a whole drop)
         working-directory: app/app
         run: swift run drop-tests
+      - name: OmacVM.app USB security key (which keys, the wire, what a key is left with, the host's rules, a socket, random event orders)
+        working-directory: app/app
+        run: swift run fido-tests
 
       - name: Install dialog defaults (previous copy, Run Without Installing)
         run: src/tests/install-defaults.sh
@@ -1041,7 +1044,7 @@ jobs:
         run: sudo src/tests/home-links.sh
 
       - name: The guest's udev rules parse (udevadm verify)
-        run: udevadm verify --resolve-names=never src/vdec/guest/70-omacvm-vdec.rules src/ime/guest/70-omacvm-ime.rules src/drop/guest/70-omacvm-drop.rules
+        run: udevadm verify --resolve-names=never src/vdec/guest/70-omacvm-vdec.rules src/ime/guest/70-omacvm-ime.rules src/drop/guest/70-omacvm-drop.rules src/fido/guest/70-omacvm-fido.rules
 
       - name: Drag and drop, VM side (omacvm-drop's lines and places, its VM step; the drop helper builds with -Werror)
         run: |
@@ -1049,6 +1052,9 @@ jobs:
           sudo apt-get install -yq --no-install-recommends libwayland-dev libwayland-bin pkg-config
           src/drop/tests/run.sh
           src/drop/tests/build-helper.sh
+
+      - name: USB security key, VM side (the relay's frames, UHID and states, random event orders, its VM step)
+        run: src/fido/tests/run.sh
 
       - name: Mission Control, VM side (the plugin copy byte for byte as pinned; on, off, the owner's own copy, lock, a hung shell, a gesture of the user's own; made-up shell and Hyprland)
         run: src/missioncontrol/tests/run.sh
