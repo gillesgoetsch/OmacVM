@@ -339,11 +339,13 @@ OmacVM.app (launcher, macOS's Now Playing): ◀───▶ omacvm-media (user) 
   `omacvm-cocoa-keys-last.patch`), Gestures' and the Bridge's media-key tap at the
   end of the chain (kCGTailAppendEventTap) instead of the head, so the sharing app
   sees the keys first (docs/troubleshooting.md, 34). The guest's modifier keys
-  follow each event's flags, left or right from the NX_DEVICE* bits, never
+  follow each key event's flags, left or right from the NX_DEVICE* bits, never
   flipped (`omacvm-cocoa-modifier-state*.patch`, ui/omacvm-modifiers.h, #412:
   with Universal Control Shift went up the moment it went down); only
-  a key going down or a modifier changing presses one, a pointer event only
-  releases (`app/runtime/Tests/keys/test-modifier-state.sh`). Caps Lock: one
+  a key going down or a modifier changing presses one, a key going up only
+  releases, a pointer event changes none (its flags can lag the keyboard,
+  omacom/try-omarchy#421; `app/runtime/Tests/keys/test-modifier-state.sh`).
+  Caps Lock: one
   press when the Mac's flag and the guest's lock differ; a change of the
   guest's Caps Lock LED (virtio-input EV_LED, QEMU's LED notifier with the LED
   mask) is the answer to a press of ours or the guest's own lock, so a lock
