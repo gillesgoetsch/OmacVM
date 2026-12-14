@@ -2135,12 +2135,11 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   as much as an idle VM), comments, recommendations, the network or the
   sound.
 
-## 67. app: screen recording is slow, crashes or leaves no video (3.7.0 and older)
+## 67. app: screen recording loses frames or crashes beside Vulkan apps (3.7.0 and older)
 
 - **Symptom:** Omarchy's screen recording (the Capture menu, or
-  `omarchy-capture-screenrecording`) makes the VM slow, the recorder often
-  ends on its own, and the video is missing or does not play ("Invalid NAL
-  unit size" in FFmpeg). It happens while an app that draws with Vulkan is
+  `omarchy-capture-screenrecording`) loses frames, the recorder can end on
+  its own, and the video may not play ("Invalid NAL unit size" in FFmpeg). It happens while an app that draws with Vulkan is
   open (Zed, a game, Ghostty with *Ghostty on the Mac's GPU*, mpv set to
   Vulkan); without one the same recording is fine. Other apps that encode
   through VA-API (FFmpeg `h264_vaapi`, OBS, Chrome in a call) lose frames

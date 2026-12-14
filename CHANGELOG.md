@@ -7,10 +7,10 @@ in more words.
 
 - **Screen recording works again next to Vulkan apps**: while an app that draws with Vulkan was
   open (Zed, a game, Ghostty on the Mac's GPU, mpv set to Vulkan), Omarchy's screen recording lost
-  frames, could stop on its own and leave a video that does not play. Whenever a
-  Vulkan app finished a frame, OmacVM told the VM that older graphics work was done before the Mac
-  had finished it, so the recorder read most frames before they were encoded. FFmpeg, OBS and
-  video calls that encode on the Mac lost frames the same way. Needs the app update.
+  frames, could stop on its own and leave a video that does not play. Whenever a Vulkan app
+  finished a frame, OmacVM told the VM that older graphics work was done before the Mac had
+  finished it, so the recorder read frames before they were encoded. FFmpeg, OBS and video calls
+  that encode on the Mac lost frames the same way (FFmpeg most of them). Needs the app update.
 
 ## 3.7.0
 
