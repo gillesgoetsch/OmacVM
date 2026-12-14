@@ -144,7 +144,7 @@ final class OSDEvents {
     t.schedule(deadline: .now(), repeating: 0.5, leeway: .milliseconds(100))
     t.setEventHandler { [self] in pollBrightness() }
     timer = t   // created suspended
-    hub.onExternalOSD = { on in self.poll(on) }
+    hub.streams.onExternalOSD = { on in self.poll(on) }
     q.async { self.volume = audio.outputSnap() }
   }
 
@@ -723,7 +723,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     info("Location Services: " + (location.authorized ? "granted" : "not granted…"), #selector(openLocation))
     info("Bluetooth: " + (bluetooth.permission == "granted" ? "granted" : "not granted…"), #selector(openBluetooth))
     for s in servers { info(s.status) }
-    info("VM event clients: \(hub.clientCount)")
+    info("VM event clients: \(hub.streams.count)")
     menu.addItem(.separator())
     info("Open Log", #selector(openLog))
     info("Quit OmacVM Bridge", #selector(quit))
