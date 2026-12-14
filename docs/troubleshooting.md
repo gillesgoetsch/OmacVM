@@ -2153,9 +2153,8 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   frames. Measured on a Mac mini M4 with Omarchy 4.6.1 (FFmpeg `h264_vaapi`
   at 3344x2160 beside vkcube): 167 of 200 frames empty, none without vkcube.
   gpu-screen-recorder lost 6-20 % of its frames (Omarchy 4.6.1 and 4.5), and
-  in some runs wrote H.264 that does not play, aborted inside FFmpeg, or
-  captured only one or two frames a second while the desktop slowed down.
-  A Mac with a slower media engine than the M4's misses more frames.
+  in some runs wrote H.264 that does not play or aborted inside FFmpeg. A
+  Mac with a slower media engine than the M4's misses more frames.
 - **Fix (3.8.1):** a Vulkan app's fence answers only that app's own
   commands (`qemu-virtio-gpu-async-fence-rings.patch`). Needs the app
   update; nothing changes in the VM.
