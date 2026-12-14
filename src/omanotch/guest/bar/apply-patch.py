@@ -41,7 +41,8 @@ What the patch adds:
     whole strip while a workspace with a smaller top gap shows, such as
     Omarchy's drop-down console; a gap set with hyprctl eval alone is seen
     at the next shell start or config reload; black over full-screen
-    windows). Hidden
+    windows, or parked over them with the app's Full-screen apps use the
+    notch strip, #890). Hidden
     (Super+Shift+Space), it still reserves the strip but is see-through, so
     Omarchy's wallpaper shows there up to the top edge. Only while the app
     says that output covers the whole display in full screen
@@ -118,7 +119,7 @@ import os
 import sys
 
 MARK = "omarchy-notch-bar"
-VERSION = 45
+VERSION = 46
 VERSION_LINE = f"// omarchy-notch-bar patch v{VERSION}"
 
 
@@ -160,6 +161,8 @@ COMMON = [
     "    id: notchGapRulesProc\n",                                             # 1.
     "    id: notchFlushBarFile\n",                                             # 1. ... flush-bar
     "  readonly property bool notchFlush: notchFlushBar && requestedTransparent && position === \"top\"\n",  # 1.
+    "  function notchAppsUpdate() {\n",                                       # 1. full-screen apps in the strip (#890)
+    "    readonly property bool notchApps: notchRole === \"fullpanel\" && root.notchFullscreen && root.notchAppsOn\n",  # 3.
 ]
 # Parking by the window's own size, up to 4.5 (4.6: its surface's edge).
 PARK = [
@@ -1646,6 +1649,14 @@ def main():
   // the VM runs, in /run/omacvm/notch-skip ("1" or "0"), which then wins.
   property bool notchSkipOn: false
   property bool notchSkipBoot: false
+  // Full-screen apps use the notch strip (OmacVM.app's setting for a VM, off
+  // by default, #890): in Full screen including notch, FullPanel's bar parks
+  // while a window is in full screen, so the window reaches the top edge
+  // (the camera housing covers the middle of its top row) instead of the
+  // strip going black. Told as Skip the notch is: host.env
+  // OMACVM_NOTCHAPPS=1 at the start, /run/omacvm/notch-apps while it runs.
+  property bool notchAppsOn: false
+  property bool notchAppsBoot: false
   // Where the items of the left and right lists go on a bar in the notch
   // strip. In: the bar's width, Omarchy's margin at the screen edges (pad),
   // each list's items left to right, each a width or [width now, width at
@@ -2137,8 +2148,23 @@ def main():
     var on = t === "1" ? true : t === "0" ? false : notchSkipBoot
     if (on !== notchSkipOn) notchSkipOn = on
   }
+  // Full-screen apps use the notch strip: the same two sources.
+  FileView {
+    id: notchAppsFile
+    path: "/run/omacvm/notch-apps"
+    blockLoading: true
+    blockAllReads: true
+    printErrors: false
+  }
+  function notchAppsUpdate() {
+    notchAppsFile.reload()
+    var t = String(notchAppsFile.text()).trim()
+    var on = t === "1" ? true : t === "0" ? false : notchAppsBoot
+    if (on !== notchAppsOn) notchAppsOn = on
+  }
   function notchBoot() {
     notchSkipBoot = /^OMACVM_NOTCHSKIP=1$/m.test(String(notchHostEnvFile.text()))
+    notchAppsBoot = /^OMACVM_NOTCHAPPS=1$/m.test(String(notchHostEnvFile.text()))
     notchPanel = notchPanelParse(notchHostEnvFile.text())
     if (notchPanel.length) {
       notchPanelUpdate()
@@ -2190,6 +2216,7 @@ def main():
       }
       root.notchWatchdog()
       root.notchSkipUpdate()
+      root.notchAppsUpdate()
     }
   }
 
@@ -2257,14 +2284,18 @@ def main():
     visible: VISIBLE && !notchRemap.remapping
     // omarchy-notch-bar: role of this copy ("notch", "parked" or "").
     readonly property string notchRole: root.notchRoleFor(screen)
+    // FullPanel's bar over a full-screen window with Full-screen apps use the
+    // notch strip on (root.notchAppsOn): parked, as when hidden, so the
+    // window shows up to the top edge; back when it leaves full screen.
+    readonly property bool notchApps: notchRole === "fullpanel" && root.notchFullscreen && root.notchAppsOn
     // Over fullscreen the NOTCH copy stays mapped, even with the bar off, to
-    // paint the strip black. FullPanel's bar too.
-    readonly property bool notchBlack: (notchRole === "notch" || notchRole === "fullpanel") && root.notchFullscreen
+    // paint the strip black. FullPanel's bar too, unless notchApps.
+    readonly property bool notchBlack: (notchRole === "notch" || notchRole === "fullpanel") && root.notchFullscreen && !notchApps
     // FullPanel's bar while the bar is hidden: it stays in the strip, so the
     // windows never go under the notch, but shows nothing, so the wallpaper
     // (Omarchy's background, over the whole output) shows up to the top edge.
     readonly property bool notchClear: notchRole === "fullpanel" && root.barHidden && !root.notchFullscreen
-    readonly property bool parked: (root.barHidden && !notchBlack && !notchClear) || notchRole === "parked"
+    readonly property bool parked: (root.barHidden && !notchBlack && !notchClear) || notchRole === "parked" || notchApps
     Binding { target: barWindow; property: "color"; value: "transparent"; when: barWindow.notchClear }
     readonly property bool notchLayout: notchRole !== ""
     // Skip the notch on this bar (its horizontal bar sets it): see

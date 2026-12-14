@@ -97,7 +97,7 @@ for your user).
 | SDR sticks (RTL-SDR, HackRF, Airspy), logic analysers (Saleae, fx2lafw) | yes | No macOS driver |
 | Phones in fastboot or ADB-only mode, boards in DFU mode | yes | No macOS driver. A board that switches to DFU mode often gets another product id there: OmacVM asks about it again in that mode (check "Always" for both) |
 | USB Wi-Fi sticks with no Mac driver | yes | No macOS driver (Linux needs one) |
-| Security keys (YubiKey, SoloKey, Titan) | no | macOS's HID driver has them |
+| Security keys (YubiKey, SoloKey, Titan) | no | macOS's HID driver has them; **USB security key** passes them to the VM another way ([security-key.md](security-key.md)) |
 | Keyboards, mice, game controllers | no | macOS's HID driver has them |
 | USB sticks and disks | no | macOS's storage driver has them (and mounts them) |
 | Serial adapters (FTDI, CP210x, CH340, PL2303, Arduino, ESP32) | no | macOS has its own drivers for them |
@@ -122,7 +122,8 @@ Until then, other ways work for some of these:
   the Mac.
 - **Serial adapters:** use the port on the Mac (`screen /dev/cu.usbserial-*`),
   or a network bridge such as `ser2net` on the Mac.
-- **Security keys:** use them in a browser on the Mac for now.
+- **Security keys:** switch on **USB security key** ([security-key.md](security-key.md)):
+  the VM uses the key while macOS keeps its driver.
 
 ### Safety
 

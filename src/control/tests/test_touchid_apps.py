@@ -209,6 +209,17 @@ def test_drag_drop_from_the_next_start_without_its_port(tmp_path, monkeypatch):
     assert L.next_start("app", {"drag-drop": True, "mac-ime": True}) == {"mac-ime"}
 
 
+def test_security_key_from_the_next_start_without_its_port(tmp_path, monkeypatch):
+    # security-key: the app adds org.omacvm.fido only at a start with the feature on.
+    monkeypatch.setenv("OMACVM_DROP_PORT", str(tmp_path / "org.omacvm.drop"))
+    monkeypatch.setenv("OMACVM_FIDO_PORT", str(tmp_path / "org.omacvm.fido"))
+    assert L.next_start("app", {"security-key": True}) == {"security-key"}
+    assert L.next_start("app", {"security-key": False}) == set()
+    assert L.next_start("other", {"security-key": True}) == set()
+    (tmp_path / "org.omacvm.fido").symlink_to("../vport7p11")
+    assert L.next_start("app", {"security-key": True, "drag-drop": True}) == {"drag-drop"}
+
+
 def test_about_lists_the_apps(features):
     t = S.feature_about(next(x for x in features if x.name == "touch-id"))
     assert "1Password: Settings › Security › Unlock using system authentication" in t

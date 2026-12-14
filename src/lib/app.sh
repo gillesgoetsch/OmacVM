@@ -234,6 +234,12 @@ app_links_stale() {
      [[ $3 == off && " $2 " != *" mac-ime=on "* && ", $l, " == *", Mac input methods on, "* ]]; then
     out+="${out:+, }the Mac's input methods"
   fi
+  # The USB security key's port (security-key, off unless named), the same way
+  # ("USB security key on").
+  if [[ $3 == on && " $2 " == *" security-key=on "* && ", $l, " != *", USB security key on, "* ]] ||
+     [[ $3 == off && " $2 " != *" security-key=on "* && ", $l, " == *", USB security key on, "* ]]; then
+    out+="${out:+, }the USB security key"
+  fi
   echo "$out"
 }
 

@@ -990,11 +990,12 @@ FEATURE=omanotch   # the Mac links row below, as before
 # OmacVM.app: what of the Mac this start of the VM may use (the app reads
 # the VM's features at start and says so in qemu.log). A feature that is off
 # must get nothing; one switched on while the VM runs waits for its next start.
-# The features app_links_stale reads, as the VM has them now (mac-ime off unless named).
+# The features app_links_stale reads, as the VM has them now (mac-ime and
+# security-key off unless named).
 links_features() {
   local k
   for k in omanotch gestures bridge battery camera; do printf '%s=%s ' "$k" "$(feat "$k" on)"; done
-  printf 'mac-ime=%s' "$(feat mac_ime off)"
+  printf 'mac-ime=%s security-key=%s' "$(feat mac_ime off)" "$(feat security_key off)"
 }
 if [[ $TYPE == app ]] && d=$(app_dir "$VM" 2>/dev/null); then
   l=$(sed -n 's/^OmacVM: Mac links: //p' "$d/logs/qemu.log" 2>/dev/null | tail -1)

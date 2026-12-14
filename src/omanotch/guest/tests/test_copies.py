@@ -437,16 +437,16 @@ class Copies(unittest.TestCase):
         return old
 
     def test_a_45_copy_from_an_older_bar_patch_with_your_edit_becomes_the_current_one(self):
-        # 3.4.2's patch (v41), #765's (v42) or #849's (v44) made a 4.5 VM's
-        # copy, which has an edit of the owner's; this patch (v45: Omarchy
-        # 4.6, #877; v44: a drag from the strip, #849; v43: the NOTCH bar's
+        # 3.4.2's patch (v41), #765's (v42), #849's (v44) or 3.7.0's (v45)
+        # made a 4.5 VM's copy, which has an edit of the owner's; this patch
+        # (v46: full-screen apps in the strip, #890; v45: Omarchy 4.6, #877; v44: a drag from the strip, #849; v43: the NOTCH bar's
         # workspaces from the copy, #760; v42's indicators' peek, #763 #764)
         # merges in, the edit stays, the widget stays patched, and patching
         # again changes nothing.
         real = (self.lib / "bar/apply-patch.py").read_text()
         cur = int(re.search(r"^VERSION = (\d+)$", real, re.M).group(1))
-        self.assertEqual(cur, 45)
-        for version in (41, 42, 44):
+        self.assertEqual(cur, 46)
+        for version in (41, 42, 44, 45):
             with self.subTest(version=version):
                 (self.lib / "bar/apply-patch.py").write_text(self.older_patcher(real, version))
                 self.reset(UP45)

@@ -59,6 +59,7 @@ enum SettingsDump {
             "graphics": Graphics.read(folder: f).rawValue,
             "notchMode": mode.rawValue,
             "notchSkip": NotchSkip.read(folder: f),
+            "notchApps": NotchApps.read(folder: f),
             // As a Mac with a notch shows it (a Mac without one shows Full screen for both).
             "startIn": StartIn.current(fullScreen: Settings.startFullScreen, mode: mode, hasNotch: true).rawValue,
             "macFolder": MacFolder.path(c) ?? "",
@@ -68,6 +69,8 @@ enum SettingsDump {
             "macIME": MacIME.pending(pending) ?? MacIME.isOn(features: record),
             "dragDrop": DragDrop.switchState.pending(
                 try? String(contentsOf: f.appendingPathComponent(DragDrop.switchState.pendingFile), encoding: .utf8)) ?? DragDrop.isOn(features: record),
+            "securityKey": SecurityKey.switchState.pending(
+                try? String(contentsOf: f.appendingPathComponent(SecurityKey.switchState.pendingFile), encoding: .utf8)) ?? SecurityKey.isOn(features: record),
             "youtubeVP9": YouTubeVP9.switchState.pending(
                 try? String(contentsOf: f.appendingPathComponent(YouTubeVP9.switchState.pendingFile), encoding: .utf8)) ?? YouTubeVP9.isOn(features: record),
             "missionControl": MissionControl.switchState.pending(
