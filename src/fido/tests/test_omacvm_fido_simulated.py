@@ -358,5 +358,57 @@ class FIDOSimulatedStates(unittest.TestCase):
         mac.drain(relay, self)
 
 
+
+class FIDORandomBytes(unittest.TestCase):
+    """Random bytes into every parser the Mac's side or the kernel feeds:
+    nothing but the parsers' own errors, only whole frames, nothing grows."""
+
+    def test_frame_reader_takes_any_bytes(self):
+        generator = random.Random(SEED ^ 0xF022)
+        frames = refused = 0
+        for round_ in range(3000):
+            reader = bridge.FrameReader()
+            header = bytes([0x7E]) + b"TOFD\x02" + bytes([generator.randint(1, 6), 0, generator.choice((0, 16, 64))])
+            stream = bytearray()
+            while len(stream) < generator.randint(1, 600):
+                pick = generator.randrange(6)
+                stream += header if pick == 0 else bytes([generator.choice((0x7D, 0x7E, 0x7F))]) if pick == 1 \
+                    else generator.randbytes(generator.randint(1, 40))
+            offset = 0
+            try:
+                while offset < len(stream):
+                    size = min(len(stream) - offset, generator.randint(1, 8 if round_ % 2 else 4096))
+                    for kind, payload in reader.feed(bytes(stream[offset:offset + size])):
+                        frames += 1
+                        self.assertIn(kind, range(1, 7))
+                        self.assertEqual(len(payload), 16 if kind in (bridge.HELLO, bridge.READY)
+                                         else 64 if kind == bridge.REPORT else 0)
+                    offset += size
+                    self.assertLessEqual(len(reader.buffer), 8 + 64)
+            except ValueError:
+                refused += 1
+        self.assertGreater(refused, 1000)
+
+    def test_uhid_events_of_any_shape(self):
+        generator = random.Random(SEED ^ 0x0E0E)
+        relay = bridge.Relay(clock=lambda: 0.0, nonce=lambda: NONCE)
+        refused = 0
+        for _ in range(20000):
+            kind = generator.choice((bridge.UHID_OUTPUT, bridge.UHID_OPEN, bridge.UHID_CLOSE, bridge.UHID_GET_REPORT,
+                                     bridge.UHID_SET_REPORT, bridge.UHID_START, generator.randrange(1 << 32)))
+            event = struct.pack("<I", kind) + generator.randbytes(generator.choice((0, 3, 4, 100, 4096, 4099, 4376)))
+            try:
+                relay.uhid(event)
+            except (ValueError, OSError):
+                refused += 1
+            # What it queues stays bounded: one frame per output, pending within its limit.
+            self.assertLessEqual(len(relay.pending), bridge.QUEUE_LIMIT)
+            for kind_, payload in relay.events:
+                self.assertIn(kind_, (bridge.UHID_GET_REPORT_REPLY, bridge.UHID_SET_REPORT_REPLY))
+            relay.events.clear()
+            relay.outgoing.clear()
+        self.assertGreater(refused, 1000)
+
+
 if __name__ == "__main__":
     unittest.main()
