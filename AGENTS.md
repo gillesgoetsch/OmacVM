@@ -143,6 +143,8 @@ or choose their password: hand those over, never work around them.
   row has run).
   Skip the notch (off by default, either full screen): `omacvm notch --vm NAME --skip on|off`,
   at once in a running VM; `--json` says `skip` and `skip_ready` (the VM's bar can do it).
+  Full-screen apps use the notch strip (off by default, Full screen including notch only, #890):
+  `--apps on|off`, at once in a running VM; `--json` says `apps` and `apps_ready`.
 - **OmacVM cannot get into the VM**: `omacvm apply --vm NAME`. Exit 3 with a
   command in the message = the person runs that command once in the VM's
   terminal (it adds OmacVM's SSH key), then apply again. An OmacVM.app VM
@@ -529,6 +531,7 @@ new note or (i) gets a `layoutProbe` and a picture there.
 | Start in: Window / Full screen | `startFullScreen` (bool) | `true` | app |
 | Start in: Full screen including notch | `notch-mode`: `fullpanel` (`omacvm fullscreen`) | native (no file) | VM |
 | Skip the notch (with a notch; its (i) has a picture) | `notch-skip`: `on` (`omacvm notch --skip on\|off`, the control centre); the VM gets it at each start (SMBIOS `omacvm.notchskip=1`) and while it runs (guest agent: `/run/omacvm/notch-skip`) | off (no file) | VM |
+| Full-screen apps use the notch strip (with a notch; under Skip the notch; #890) | `notch-apps`: `on` (`omacvm notch --apps on\|off`; no control centre row); only Full screen including notch: Omanotch's bar patch (v46, `notchApps`) parks FullPanel's bar while a window on that display is in full screen, so the window reaches the top edge, instead of the black strip; the VM gets it at each start (SMBIOS `omacvm.notchapps=1` -> host.env `OMACVM_NOTCHAPPS=1`) and while it runs (guest agent: `/run/omacvm/notch-apps`, `Runner.watchNotchSwitch`); `notch-apps-ready` from apply; qemu.log `OmacVM: full-screen apps use the notch strip: on` | off (no file) | VM |
 | (no row) The guest's scale, for Full screen including notch's next start | `fullpanel-scale`: 1/120 steps, written by QEMU from the VM's display agent (#355) | none (the panel's own size) | VM |
 | (no row) The built-in display's notch, for Full screen including notch with the lid closed | `builtinNotch`: "<mac> LxRxHxWxD", <mac> = 16 hex digits of a SHA-256 of the Mac's IOPlatformUUID; written by the app whenever it measures a notch (launch, display change, VM start), used only with no built-in display online and only on that Mac (#716, ADR 0044) | none | app |
 | Keep the Dock and hot corners away | `keepDockAway` (bool) | `true` | app |

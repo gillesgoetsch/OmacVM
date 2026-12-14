@@ -3,6 +3,18 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.8.0 (unreleased)
+
+- **Full-screen apps can use the notch strip** (#890, asked for by @epicoun): with Full screen
+  including notch, a new switch under Skip the notch lets an app in full screen reach the top edge
+  of the display; the notch covers the middle of its top row. Off by default: the strip stays black,
+  as macOS does. `omacvm notch --vm NAME --apps on` too. Needs the app update and Update VM.
+- **No Suspend or Hibernate in the VM** (#885, by @rubas): a suspended VM had nothing to wake it
+  and looked frozen. Omarchy 4.5 and newer no longer show them in the menu; the Mac's sleep still
+  pauses the VM. Comes with Update VM.
+- **No black desktop after a config reload on Omarchy 4.6** (#886, by @rubas): the display sync
+  no longer holds pipes Omarchy's config opened. Comes with Update VM.
+
 ## 3.7.0
 
 Omarchy 4.6 support, picking the VM's camera, and fixes. The guest parts come with Update VM.

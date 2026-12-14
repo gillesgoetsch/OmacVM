@@ -199,6 +199,7 @@ struct SettingsSections: View {
                 StartInRow(state: state, previewNotch: preview?.notch, previewMenuBar: preview?.menuBar)
                 if preview?.notch ?? Mac.hasNotch {
                     NotchSkipRow(state: state, previewInfo: preview?.notchSkipInfo ?? false)
+                    NotchAppsRow(state: state)
                 }
                 KeepDockAwayRow(tick: state.tick)
                 if preview?.hdr ?? Mac.hasHDRDisplay {

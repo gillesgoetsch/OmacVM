@@ -136,6 +136,10 @@ final class Runner {
         if notchSkip {
             a += ["-smbios", "type=11,value=\(NotchSkip.smbios)"]
         }
+        // Full-screen apps use the notch strip (NotchApps, #890): FullPanel's bar.
+        if notchApps {
+            a += ["-smbios", "type=11,value=\(NotchApps.smbios)"]
+        }
         // HDR and 10-bit colour (Settings.hdrStart): the guest loads its 10-bit
         // virtio-gpu driver and runs Virtual-1 at 10 bits (omacvm-app-host).
         // Not omacvm.hdr: an older guest takes that as PQ output.
@@ -486,6 +490,7 @@ final class Runner {
                                         contentsOf: c.folder.appendingPathComponent("features"), encoding: .utf8)))
         if notchStart.fullPanel { links.omanotch = false }
         notchSkip = NotchSkip.read(folder: c.folder)
+        notchApps = NotchApps.read(folder: c.folder)
         // HDR and 10-bit colour: one answer for the guest, QEMU and qemu.log.
         hdr = Settings.hdrStart()
         // Extra brightness: QEMU follows the switch itself; this is the start's answer.
@@ -711,6 +716,7 @@ final class Runner {
         if let h = helpersNote { log.write(Data("OmacVM: Mac helpers: \(h)\n".utf8)) }
         log.write(Data("\(NotchArea.logPrefix)\(notchStart.record)\n".utf8))
         if notchSkip { log.write(Data("OmacVM: skip the notch: on\n".utf8)) }
+        if notchApps { log.write(Data("OmacVM: full-screen apps use the notch strip: on\n".utf8)) }
         log.write(Data("OmacVM: Mac proxy: \(proxy.record(fastNetwork: network.vmnet))\n".utf8))
         log.write(Data("OmacVM: Mac folder: \(macFolder)\n".utf8))
         log.write(Data("OmacVM: drag and drop: \(dropRecord)\n".utf8))
@@ -910,18 +916,25 @@ final class Runner {
         }
         // Grow or Compact asked for in the window (VMDisk), once the guest answers.
         VMDisk.runJobs(config: c, agentPath: agentPath, running: { kill(pid, 0) == 0 })
-        Runner.watchNotchSkip(folder: c.folder, atStart: notchSkip, agentPath: agentPath, running: { kill(pid, 0) == 0 }) { [weak self] line in
+        Runner.watchNotchSwitch(NotchSkip.self, name: "skip the notch", folder: c.folder, atStart: notchSkip, agentPath: agentPath,
+                                running: { kill(pid, 0) == 0 }) { [weak self] line in
+            Task { @MainActor in self?.appendLog(line) }
+        }
+        Runner.watchNotchSwitch(NotchApps.self, name: "full-screen apps use the notch strip", folder: c.folder, atStart: notchApps,
+                                agentPath: agentPath, running: { kill(pid, 0) == 0 }) { [weak self] line in
             Task { @MainActor in self?.appendLog(line) }
         }
     }
 
-    /// Skip the notch switched while the VM runs (the window, `omacvm notch
-    /// --skip`, the control centre: all write the folder's file): the VM's bar
-    /// gets it at once (NotchSkipLive). The file is read when the folder's
-    /// entries change (a kqueue watch: the file comes, goes or is replaced),
-    /// and every 10 s in case a change slipped by; it was read every 2 s.
-    nonisolated static func watchNotchSkip(folder: URL, atStart: Bool, agentPath: String, running: @escaping @Sendable () -> Bool,
-                                           log: @escaping @Sendable (String) -> Void) {
+    /// A switch of the VM's bar (NotchBarSwitch: Skip the notch, Full-screen
+    /// apps use the notch strip) switched while the VM runs (the window,
+    /// `omacvm notch`, the control centre: all write the folder's file): the
+    /// VM's bar gets it at once (NotchSkipLive). The file is read when the
+    /// folder's entries change (a kqueue watch: the file comes, goes or is
+    /// replaced), and every 10 s in case a change slipped by.
+    nonisolated static func watchNotchSwitch<S: NotchBarSwitch>(_: S.Type, name: String, folder: URL, atStart: Bool, agentPath: String,
+                                                               running: @escaping @Sendable () -> Bool,
+                                                               log: @escaping @Sendable (String) -> Void) {
         Thread.detachNewThread {
             var live = NotchSkipLive(atStart: atStart)
             let changed = DispatchSemaphore(value: 0)
@@ -934,11 +947,11 @@ final class Runner {
             defer { watch?.cancel() }
             while running() {
                 _ = changed.wait(timeout: .now() + 10)
-                let on = NotchSkip.read(folder: folder)
+                let on = S.read(folder: folder)
                 guard live.due(on, at: Date()), running() else { continue }
-                let cmd = NotchSkip.guestCommand(on)
+                let cmd = S.guestCommand(on)
                 if GuestAgent.start(socketPath: agentPath, cmd.path, cmd.args) == .started {
-                    if on != live.told ?? atStart { log("OmacVM: skip the notch: \(on ? "on" : "off") (switched while the VM runs)") }
+                    if on != live.told ?? atStart { log("OmacVM: \(name): \(on ? "on" : "off") (switched while the VM runs)") }
                     live.sent(on, at: Date())
                 }
             }
@@ -951,6 +964,8 @@ final class Runner {
     private(set) var notchStart = NotchStart(fullPanel: false, record: "native")
     /// Skip the notch at this start (NotchSkip), set in start().
     private(set) var notchSkip = false
+    /// Full-screen apps use the notch strip at this start (NotchApps), set in start().
+    private(set) var notchApps = false
     /// HDR and 10-bit colour at this start (Settings.hdrStart), set in start().
     private(set) var hdr: (on: Bool, why: String) = (false, "switch off")
     /// Draw only what changed at this start (Settings.presentTilesStart), set in start().

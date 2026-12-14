@@ -39,37 +39,49 @@ notch_guest_ready() {   # DIR
   [[ " $(printf '%s' "$f" | tr '\n\t' '  ') " != *" omanotch=off "* ]]
 }
 
-# Skip the notch (NotchSkip in NotchArea.swift; off by default): on the bar in
-# the notch strip, items that do not fit on their side of the camera housing
-# continue on its other side. A VM folder's `notch-skip` file: "on"; none (or
-# anything else) is off. `notch-skip-ready` (omacvm apply): the VM's Omanotch
-# bar can do it. The app gives it to the VM at each start and, while the VM
-# runs, as soon as the file changes.
+# Switches of the VM's Omanotch bar (NotchBarSwitch in NotchArea.swift), each
+# off by default: a VM folder's file, "on"; none (or anything else) is off.
+# Its ready file (omacvm apply): the VM's Omanotch bar can do it. The app
+# gives it to the VM at each start and, while the VM runs, as soon as the file
+# changes.
+# Skip the notch: on the bar in the notch strip, items that do not fit on
+# their side of the camera housing continue on its other side.
 NOTCH_SKIP_FILE=notch-skip
 NOTCH_SKIP_READY_FILE=notch-skip-ready
+# Full-screen apps use the notch strip (#890): in Full screen including
+# notch, the VM's bar leaves the strip while a window is in full screen.
+NOTCH_APPS_FILE=notch-apps
+NOTCH_APPS_READY_FILE=notch-apps-ready
 
-notch_skip() {   # DIR -> on|off
+notch_switch() {   # DIR FILE -> on|off
   local c
-  c=$(tr -d "[:space:]" 2>/dev/null < "$1/$NOTCH_SKIP_FILE") || c=""
+  c=$(tr -d "[:space:]" 2>/dev/null < "$1/$2") || c=""
   [[ $c == on ]] && echo on || echo off
 }
 
-notch_skip_set() {   # DIR on|off: on writes the file, off removes it
-  case $2 in
-    on) printf 'on\n' > "$1/$NOTCH_SKIP_FILE.new" && mv -f "$1/$NOTCH_SKIP_FILE.new" "$1/$NOTCH_SKIP_FILE" ;;
-    off) rm -f "$1/$NOTCH_SKIP_FILE" ;;
+notch_switch_set() {   # DIR FILE on|off: on writes the file, off removes it
+  case $3 in
+    on) printf 'on\n' > "$1/$2.new" && mv -f "$1/$2.new" "$1/$2" ;;
+    off) rm -f "$1/$2" ;;
     *) return 2 ;;
   esac
 }
 
-# The VM's bar can do it: apply wrote notch-skip-ready, and Omanotch (whose
-# bar it is) is not off in the VM's features (NotchSkip.guestReady).
-notch_skip_ready() {   # DIR
-  [[ -e $1/$NOTCH_SKIP_READY_FILE ]] || return 1
+# The VM's bar can do it: apply wrote the ready file, and Omanotch (whose bar
+# it is) is not off in the VM's features (NotchBarSwitch.guestReady).
+notch_switch_ready() {   # DIR READY_FILE
+  [[ -e $1/$2 ]] || return 1
   local f
   f=$(cat "$1/features" 2>/dev/null) || f=""
   [[ " $(printf '%s' "$f" | tr '\n\t' '  ') " != *" omanotch=off "* ]]
 }
+
+notch_skip() { notch_switch "$1" "$NOTCH_SKIP_FILE"; }                 # DIR -> on|off
+notch_skip_set() { notch_switch_set "$1" "$NOTCH_SKIP_FILE" "$2"; }     # DIR on|off
+notch_skip_ready() { notch_switch_ready "$1" "$NOTCH_SKIP_READY_FILE"; } # DIR
+notch_apps() { notch_switch "$1" "$NOTCH_APPS_FILE"; }
+notch_apps_set() { notch_switch_set "$1" "$NOTCH_APPS_FILE" "$2"; }
+notch_apps_ready() { notch_switch_ready "$1" "$NOTCH_APPS_READY_FILE"; }
 
 # The app's "Start in" not Window (app-wide; Settings.startFullScreen, default on).
 notch_app_full_screen() {

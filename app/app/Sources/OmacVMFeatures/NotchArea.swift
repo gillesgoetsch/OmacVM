@@ -297,31 +297,34 @@ public enum NotchArea {
     }
 }
 
-/// Skip the notch (off by default): on the bar beside the notch, items that
-/// do not fit on their side continue on its other side (Omanotch's bar
-/// patch, `notchSkipPlace`), in either full screen. The VM folder's
-/// `notch-skip` file ("on"; none is off), the same as `omacvm notch --skip`
-/// and the control centre's row. The VM gets it at each start (SMBIOS
-/// omacvm.notchskip=1 -> host.env OMACVM_NOTCHSKIP=1) and, while it runs, as
-/// soon as the file changes (NotchSkipLive: /run/omacvm/notch-skip through
+/// A switch of the VM's Omanotch bar, per VM and off by default, that the app
+/// passes on (Skip the notch, Full-screen apps use the notch strip). The VM
+/// folder's file ("on"; none is off), also written by `omacvm notch`. The VM
+/// gets it at each start (an SMBIOS string -> host.env) and, while it runs,
+/// as soon as the file changes (NotchSkipLive: a file in /run/omacvm through
 /// the guest agent), which the bar reads every 3 s.
-public enum NotchSkip {
-    public static let fileName = "notch-skip"
+public protocol NotchBarSwitch {
+    /// The VM folder's file.
+    static var fileName: String { get }
     /// Written by `omacvm apply` when the VM's Omanotch bar can do it.
-    public static let readyFileName = "notch-skip-ready"
+    static var readyFileName: String { get }
     /// For QEMU's -smbios type=11 (only when on).
-    public static let smbios = "omacvm.notchskip=1"
+    static var smbios: String { get }
+    /// What the bar reads while the VM runs ("1" or "0").
+    static var runFile: String { get }
+}
 
-    public static func on(_ text: String?) -> Bool {
+public extension NotchBarSwitch {
+    static func on(_ text: String?) -> Bool {
         text?.trimmingCharacters(in: .whitespacesAndNewlines) == "on"
     }
 
-    public static func read(folder: URL) -> Bool {
+    static func read(folder: URL) -> Bool {
         on(try? String(contentsOf: folder.appendingPathComponent(fileName), encoding: .utf8))
     }
 
     /// On writes the file, off removes it.
-    public static func write(_ on: Bool, folder: URL) throws {
+    static func write(_ on: Bool, folder: URL) throws {
         let url = folder.appendingPathComponent(fileName)
         if on {
             try "on\n".write(to: url, atomically: true, encoding: .utf8)
@@ -331,21 +334,51 @@ public enum NotchSkip {
     }
 
     /// The VM's bar can do it: apply's marker, and Omanotch not off.
-    public static func guestReady(folder: URL, features: String?) -> Bool {
+    static func guestReady(folder: URL, features: String?) -> Bool {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent(readyFileName).path) &&
             !(features ?? "").split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).contains("omanotch=off")
     }
 
     /// What tells a running VM (root, through the guest agent): a fixed
     /// command, written in one step so the bar never reads half a file.
-    public static func guestCommand(_ on: Bool) -> (path: String, args: [String]) {
-        let f = "/run/omacvm/notch-skip"
+    static func guestCommand(_ on: Bool) -> (path: String, args: [String]) {
+        let f = runFile
         return ("/bin/sh", ["-c", "mkdir -p /run/omacvm && printf \(on ? 1 : 0) > \(f).new && mv -f \(f).new \(f)"])
     }
+}
+
+/// Skip the notch (off by default): on the bar beside the notch, items that
+/// do not fit on their side continue on its other side (Omanotch's bar
+/// patch, `notchSkipPlace`), in either full screen. The VM folder's
+/// `notch-skip` file, the same as `omacvm notch --skip` and the control
+/// centre's row. SMBIOS omacvm.notchskip=1 -> host.env OMACVM_NOTCHSKIP=1;
+/// while it runs /run/omacvm/notch-skip.
+public enum NotchSkip: NotchBarSwitch {
+    public static let fileName = "notch-skip"
+    public static let readyFileName = "notch-skip-ready"
+    public static let smbios = "omacvm.notchskip=1"
+    public static let runFile = "/run/omacvm/notch-skip"
 
     /// The VM window's line under the row when it is on but the VM's bar
     /// cannot do it yet.
     public static let notReady = "Needs Omanotch on in the VM and an update first (Update VM)."
+}
+
+/// Full-screen apps use the notch strip (off by default, #890): in Full
+/// screen including notch, the VM's bar leaves the strip while a window is
+/// in full screen, so the window reaches the top edge and the camera housing
+/// covers the middle of its top row. Off, the strip stays black over it, as
+/// macOS does. Only Full screen including notch: in the other full screen
+/// the strip is Omanotch's, not the VM's display. The VM folder's
+/// `notch-apps` file (`omacvm notch --apps`); SMBIOS omacvm.notchapps=1 ->
+/// host.env OMACVM_NOTCHAPPS=1; while it runs /run/omacvm/notch-apps.
+public enum NotchApps: NotchBarSwitch {
+    public static let fileName = "notch-apps"
+    public static let readyFileName = "notch-apps-ready"
+    public static let smbios = "omacvm.notchapps=1"
+    public static let runFile = "/run/omacvm/notch-apps"
+
+    public static let notReady = NotchSkip.notReady
 }
 
 /// While a VM runs: when to tell it the setting again. It got the file's

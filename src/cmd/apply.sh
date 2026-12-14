@@ -829,6 +829,12 @@ if [[ $TYPE == app ]] && (( NAMED )) && d=$(app_dir "$VM"); then
   else
     rm -f "$d/notch-skip-ready"
   fi
+  # Full-screen apps use the notch strip (#890): the bar reads the app's word.
+  if on omanotch && gssh "$IP" "grep -qs notchAppsUpdate $S/omanotch/guest/bar/apply-patch.py" < /dev/null 2>/dev/null; then
+    : > "$d/notch-apps-ready"
+  else
+    rm -f "$d/notch-apps-ready"
+  fi
 fi
 
 # Touch ID turned on by this run: whether it works now, and an app that needs

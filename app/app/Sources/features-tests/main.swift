@@ -252,6 +252,27 @@ let cmdOn = NotchSkip.guestCommand(true), cmdOff = NotchSkip.guestCommand(false)
 expect(cmdOn.path == "/bin/sh" && cmdOn.args.count == 2 && cmdOn.args[1].contains("printf 1 > /run/omacvm/notch-skip.new") &&
        cmdOff.args[1].contains("printf 0 > ") && cmdOn.args[1].hasSuffix("mv -f /run/omacvm/notch-skip.new /run/omacvm/notch-skip"),
        "skip: the running VM gets 1 or 0 in /run/omacvm/notch-skip, in one step")
+// Full-screen apps use the notch strip (NotchApps, #890): its own file, off
+// by default, the same paths as Skip the notch.
+let appsDir = FileManager.default.temporaryDirectory.appendingPathComponent("notch-apps-\(getpid())")
+try? FileManager.default.createDirectory(at: appsDir, withIntermediateDirectories: true)
+expect(!NotchApps.read(folder: appsDir), "apps: no file: off (the default)")
+try? NotchApps.write(true, folder: appsDir)
+expect(NotchApps.read(folder: appsDir) && !NotchSkip.read(folder: appsDir) &&
+       (try? String(contentsOf: appsDir.appendingPathComponent("notch-apps"), encoding: .utf8)) == "on\n",
+       "apps: on writes notch-apps (not notch-skip), as omacvm notch --apps does")
+expect(!NotchApps.guestReady(folder: appsDir, features: nil), "apps: not ready without apply's marker")
+FileManager.default.createFile(atPath: appsDir.appendingPathComponent(NotchApps.readyFileName).path, contents: Data())
+expect(NotchApps.guestReady(folder: appsDir, features: "omanotch=on") && !NotchApps.guestReady(folder: appsDir, features: "omanotch=off"),
+       "apps: ready with its marker and Omanotch on")
+try? NotchApps.write(false, folder: appsDir)
+expect(!NotchApps.read(folder: appsDir), "apps: off removes the file")
+try? FileManager.default.removeItem(at: appsDir)
+expect(NotchApps.smbios == "omacvm.notchapps=1", "apps: SMBIOS omacvm.notchapps=1 (omacvm-app-host: OMACVM_NOTCHAPPS=1)")
+let appsOn = NotchApps.guestCommand(true)
+expect(appsOn.args.count == 2 && appsOn.args[1].contains("printf 1 > /run/omacvm/notch-apps.new") &&
+       appsOn.args[1].hasSuffix("mv -f /run/omacvm/notch-apps.new /run/omacvm/notch-apps"),
+       "apps: the running VM gets 1 or 0 in /run/omacvm/notch-apps, in one step")
 let t0 = Date(timeIntervalSince1970: 1_000_000)
 var live = NotchSkipLive(atStart: false)
 expect(!live.due(false, at: t0), "skip live: unchanged since the start: nothing to tell")

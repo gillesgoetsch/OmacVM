@@ -149,6 +149,7 @@ enum RenderVMWindow {
         window("window-18-notch-skip-not-ready", state, skip)
         try? NotchSkip.write(false, folder: folder)
         sheet("popover-1-notch-skip") { NotchSkipInfo() }
+        sheet("popover-1b-notch-apps") { InfoText(text: NotchAppsRow.info) }
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(NotchArea.readyFileName))
         try? NotchArea.write(.native, folder: folder)
         try? VMDisk.setJobs([], config)
