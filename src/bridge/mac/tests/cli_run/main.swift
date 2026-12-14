@@ -1,6 +1,6 @@
 // The Bridge's CLI runs (cli_run.swift) against stand-in programs: the answer
 // is stdout alone, judged with the exit code; stderr is apart (#884: macOS
-// kept a run from a VMware Fusion .vmx in ~/Documents, sed's error went into
+// kept a run from another app's file in ~/Documents, sed's error went into
 // the JSON and the Bridge dropped every VM). Run by tests/run.sh.
 import Foundation
 
@@ -30,7 +30,7 @@ func vms(_ r: CLIRun?) -> Int? {
 }
 
 // #884: the JSON on stdout, sed's warning on stderr, exit 0.
-let warn = "sed: /Users/x/Documents/Virtual Machines.localized/U.vmwarevm/U.vmx: Operation not permitted"
+let warn = "sed: /Users/x/Documents/Old VM/settings.conf: Operation not permitted"
 var r = runProgram([program("warns", "echo '\(warn)' >&2\necho '\(json)'")], env: env, timeout: 10)
 expect(r?.rc == 0 && vms(r) == 1, "a warning on stderr: exit 0 and the list from stdout")
 expect(r?.errLine == warn, "... stderr apart, its first line for the log")
