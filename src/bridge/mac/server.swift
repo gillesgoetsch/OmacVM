@@ -585,11 +585,14 @@ final class Server {
 
   private func checkLocked(rebind: Bool) {
     let owner = interfaceOwningAddress()
-    if source != nil, rebind || owner != boundInterface {
+    if let source {
+      guard !source.isCancelled, rebind || owner != boundInterface else { return }
       log("listener: re-binding (\(listenAddr) on \(boundInterface ?? "-") -> \(owner ?? "gone"))")
-      source?.cancel(); source = nil; boundInterface = nil
+      // The old socket still owns the port until the cancel handler runs.
+      source.cancel()
+      boundInterface = nil
+      return
     }
-    guard source == nil else { return }
     guard let owner else {
       // A retired route's network is usually never up: nothing to say.
       if !waitingLogged && !retired { log("listener: waiting for \(listenAddr) to appear (VM network not up yet)") }
@@ -631,7 +634,11 @@ final class Server {
         DispatchQueue.global(qos: .utility).async { onConnection(c, who); gate.leave(key, known: known) }
       }
     }
-    src.setCancelHandler { close(fd) }
+    src.setCancelHandler { [weak self] in
+      close(fd)
+      self?.source = nil
+      self?.checkLocked(rebind: false)
+    }
     src.resume()
     source = src; boundInterface = owner; waitingLogged = false
     log("listener: http://\(listenAddr):\(listenPort) on \(owner)\(retired ? " (a retired route's network: the move text only)" : "")")
