@@ -252,6 +252,27 @@ let cmdOn = NotchSkip.guestCommand(true), cmdOff = NotchSkip.guestCommand(false)
 expect(cmdOn.path == "/bin/sh" && cmdOn.args.count == 2 && cmdOn.args[1].contains("printf 1 > /run/omacvm/notch-skip.new") &&
        cmdOff.args[1].contains("printf 0 > ") && cmdOn.args[1].hasSuffix("mv -f /run/omacvm/notch-skip.new /run/omacvm/notch-skip"),
        "skip: the running VM gets 1 or 0 in /run/omacvm/notch-skip, in one step")
+// Full-screen apps use the notch strip (NotchApps, #890): its own file, off
+// by default, the same paths as Skip the notch.
+let appsDir = FileManager.default.temporaryDirectory.appendingPathComponent("notch-apps-\(getpid())")
+try? FileManager.default.createDirectory(at: appsDir, withIntermediateDirectories: true)
+expect(!NotchApps.read(folder: appsDir), "apps: no file: off (the default)")
+try? NotchApps.write(true, folder: appsDir)
+expect(NotchApps.read(folder: appsDir) && !NotchSkip.read(folder: appsDir) &&
+       (try? String(contentsOf: appsDir.appendingPathComponent("notch-apps"), encoding: .utf8)) == "on\n",
+       "apps: on writes notch-apps (not notch-skip), as omacvm notch --apps does")
+expect(!NotchApps.guestReady(folder: appsDir, features: nil), "apps: not ready without apply's marker")
+FileManager.default.createFile(atPath: appsDir.appendingPathComponent(NotchApps.readyFileName).path, contents: Data())
+expect(NotchApps.guestReady(folder: appsDir, features: "omanotch=on") && !NotchApps.guestReady(folder: appsDir, features: "omanotch=off"),
+       "apps: ready with its marker and Omanotch on")
+try? NotchApps.write(false, folder: appsDir)
+expect(!NotchApps.read(folder: appsDir), "apps: off removes the file")
+try? FileManager.default.removeItem(at: appsDir)
+expect(NotchApps.smbios == "omacvm.notchapps=1", "apps: SMBIOS omacvm.notchapps=1 (omacvm-app-host: OMACVM_NOTCHAPPS=1)")
+let appsOn = NotchApps.guestCommand(true)
+expect(appsOn.args.count == 2 && appsOn.args[1].contains("printf 1 > /run/omacvm/notch-apps.new") &&
+       appsOn.args[1].hasSuffix("mv -f /run/omacvm/notch-apps.new /run/omacvm/notch-apps"),
+       "apps: the running VM gets 1 or 0 in /run/omacvm/notch-apps, in one step")
 let t0 = Date(timeIntervalSince1970: 1_000_000)
 var live = NotchSkipLive(atStart: false)
 expect(!live.due(false, at: t0), "skip live: unchanged since the start: nothing to tell")
@@ -478,6 +499,33 @@ expect(BS.subtitle(allOn) == BS.allOnText && BS.accessibilityHint(allOn) == "8 o
 expect(BS.Child.allCases.filter(\.isVMFeature) == [.fewerAnimations, .youtubeVP9], "battery saver: the VM's own two switches")
 expect(BS.info.hasPrefix("Experimental.") && BS.info.contains("never turns those needs on") && BS.info.contains("next start of the VM"),
        "battery saver (i): experimental, needs never turned on, what counts when")
+
+// A USB security key (security-key): off unless the record says on; its port
+// after drag and drop's; switched while the VM is stopped as Mac input.
+expect(!SecurityKey.isOn(features: nil) && !SecurityKey.isOn(features: "bridge=on security-key=off") &&
+       !SecurityKey.isOn(features: "xsecurity-key=on") && SecurityKey.isOn(features: "bridge=on security-key=on\n"),
+       "security-key: on only with the record's security-key=on")
+expect(notch["security-key"] == nil && noNotch["security-key"] == nil, "a new VM starts without security-key (off by default)")
+expect(SecurityKey.arguments(socket: "/tmp/x.fido") ==
+       ["-chardev", "socket,id=fido0,path=/tmp/x.fido,server=on,wait=off",
+        "-device", "virtserialport,bus=vser0.0,nr=11,chardev=fido0,name=org.omacvm.fido"],
+       "security-key: port nr 11 on vser0, after drag and drop's 10")
+expect(![MacIME.portNumber, 9, 10].contains(SecurityKey.portNumber), "security-key: its own port number")
+if let text = try? String(contentsOf: tsv, encoding: .utf8),
+   let row = text.split(separator: "\n").first(where: { $0.hasPrefix("security-key\t") }) {
+    let f = row.split(separator: "\t", omittingEmptySubsequences: false)
+    expect(f.count >= 5 && f[1] == "off" && f[2] == "vm" && f[3] == "experimental,app-only" && f[4] == "-",
+           "security-key in src/features.tsv: off, vm, experimental, app-only, needs nothing")
+} else {
+    expect(false, "security-key in src/features.tsv")
+}
+expect(SecurityKey.row(record: "security-key=off", pending: "on\n", running: false, busy: false, cli: false) ==
+       MacIME.Row(on: true, enabled: true, note: nil), "security-key row stopped: the pending choice, switchable without omacvm")
+expect(SecurityKey.row(record: "security-key=on", pending: "on\n", running: true, busy: false, cli: true).note != nil &&
+       !SecurityKey.row(record: nil, pending: nil, running: true, busy: false, cli: false).enabled &&
+       !SecurityKey.row(record: nil, pending: nil, running: false, busy: true, cli: true).enabled,
+       "security-key row running: through omacvm, a note while it is set up; busy: not switchable")
+expect(SecurityKey.info.hasPrefix("Experimental.") && SecurityKey.info.contains("restart"), "security-key (i): experimental, needs a restart")
 
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

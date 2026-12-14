@@ -1,15 +1,17 @@
 #!/bin/bash
 # OmacVM 3.4.0 retired Parallels, UTM and VMware Fusion (src/lib/retired.sh).
-# A VM OmacVM set up there before is listed as retired and refused (exit 2 for
-# build, exit 3 with one text, or its JSON, for the rest), and never touched:
-# no SSH, no start, no prlctl/utmctl/vmrun call but a listing, nothing read
-# in UTM's container. update --vm for one brings only the Mac's helpers up
+# A VM OmacVM set up there before is refused (exit 2 for build, exit 3 with one
+# text, or its JSON, for the rest) and never touched: no SSH, no start, no
+# prlctl/utmctl/vmrun call, nothing read of those apps' files (#884: VMware
+# Fusion's library named a .vmx macOS would not let omacvm read, and its error
+# broke the Bridge's VM list). Only OmacVM's own records count: its pins (a
+# VM named with --vm) and the UTM names it saw (also listed by omacvm vms). update --vm for one brings only the Mac's helpers up
 # (so they stop serving it) and says so; update skips them when it updates
 # everything; uninstall still removes the old clipboard helper.
 # A copy of this checkout with a stand-in Mac step, its own HOME, stand-ins for
-# prlctl (it lists), ssh, open, osascript, utmctl and vmrun (they must not run),
-# a Fusion library file and the UTM names OmacVM saw. No VM, nothing of this
-# Mac's setup touched.
+# prlctl, ssh, open, osascript, utmctl and vmrun (they must not run), a Fusion
+# library file whose VM settings nobody may read, and the UTM names OmacVM
+# saw. No VM, nothing of this Mac's setup touched.
 #   src/tests/retired-routes.sh
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -29,31 +31,29 @@ H=$T/home; S="$H/Library/Application Support/omacvm"
 mkdir -p "$S/known_hosts" "$T/bin" "$H/Library/Containers/com.utmapp.UTM/Data"
 pin() { : > "$S/known_hosts/$1-$(printf %s "$2" | tr -c 'A-Za-z0-9._-' _)-$(printf %s "$2" | cksum | cut -d' ' -f1)"; }
 
-# Parallels: "Old P" built by OmacVM (its description), "Pinned P" set up by
-# it (a pin), "Windows" neither.
-mkdir -p "$T/pvm/Old P.pvm" "$T/pvm/Pinned P.pvm" "$T/pvm/Windows.pvm"
-echo '<Description>Omarchy (omarchy-mac) on Arch Linux ARM, built by OmacVM</Description>' > "$T/pvm/Old P.pvm/config.pvs"
+# Parallels: "Old P" and "Pinned P" set up by OmacVM (a pin); "Built P" only
+# built by it (its description, never read now), "Windows" neither.
+mkdir -p "$T/pvm/Built P.pvm" "$T/pvm/Windows.pvm"
+echo '<Description>Omarchy (omarchy-mac) on Arch Linux ARM, built by OmacVM</Description>' > "$T/pvm/Built P.pvm/config.pvs"
 echo '<Description>Windows 11</Description>' > "$T/pvm/Windows.pvm/config.pvs"
-pin parallels "Pinned P"
-cat > "$T/bin/prlctl" <<EOF
-#!/bin/bash
-echo "prlctl \$*" >> "$T/calls"
-case "\$*" in
-  "list -a -o name") printf 'NAME\nOld P\nPinned P   \nWindows\n' ;;
-  "list -a -i "*) echo "Home: $T/pvm/\${4}.pvm/" ;;
-  *) echo "FORBIDDEN prlctl \$*" >> "$T/calls"; exit 1 ;;
-esac
-EOF
-# VMware Fusion: its library file; "Old F" marked by OmacVM, "Other F" not.
-mkdir -p "$H/Library/Application Support/VMware Fusion" "$T/vmx"
-printf 'displayName = "Old F"\nannotation = "built by OmacVM"\n' > "$T/vmx/f.vmx"
-printf 'displayName = "Other F"\n' > "$T/vmx/o.vmx"
-printf 'vmlist1.config = "%s"\nvmlist2.config = "%s"\n' "$T/vmx/f.vmx" "$T/vmx/o.vmx" > "$H/Library/Application Support/VMware Fusion/vmInventory"
+pin parallels "Old P"; pin parallels "Pinned P"
+# VMware Fusion: its library names "Old F" (a pin) and "Other F" (marked by
+# OmacVM, no pin) in ~/Documents, which macOS keeps from programs without
+# access (#884): the .vmx files closed to everyone, so a read leaves its error
+# (3.7.0's sed did, and the Bridge got no VM list).
+D="$H/Documents/Virtual Machines.localized"
+mkdir -p "$H/Library/Application Support/VMware Fusion" "$D/Old F.vmwarevm" "$D/Other F.vmwarevm"
+printf 'displayName = "Old F"\n' > "$D/Old F.vmwarevm/Old F.vmx"
+printf 'displayName = "Other F"\nannotation = "built by OmacVM"\n' > "$D/Other F.vmwarevm/Other F.vmx"
+printf 'vmlist1.config = "%s"\nvmlist2.config = "%s"\n' "$D/Old F.vmwarevm/Old F.vmx" "$D/Other F.vmwarevm/Other F.vmx" \
+  > "$H/Library/Application Support/VMware Fusion/vmInventory"
+chmod 000 "$D/Old F.vmwarevm/Old F.vmx" "$D/Other F.vmwarevm/Other F.vmx"
+pin fusion "Old F"
 # UTM: the names OmacVM saw; "Old U" has a pin, "Not ours" none.
 printf 'Old U\nNot ours\n' > "$S/utm-vms"; pin utm "Old U"
 # UTM's container must never be read: closed to everyone.
 echo secret > "$H/Library/Containers/com.utmapp.UTM/Data/x"; chmod 000 "$H/Library/Containers/com.utmapp.UTM/Data" "$H/Library/Containers/com.utmapp.UTM"
-for c in ssh ssh-keyscan open osascript utmctl vmrun; do
+for c in prlctl ssh ssh-keyscan open osascript utmctl vmrun; do
   printf '#!/bin/bash\necho "FORBIDDEN %s $*" >> "%s/calls"\nexit 1\n' "$c" "$T" > "$T/bin/$c"
 done
 # launchctl: update asks which helpers are loaded (none here).
@@ -69,15 +69,19 @@ try: d = json.loads(sys.argv[1])
 except Exception: print("no JSON: " + sys.argv[1][:200]); sys.exit()
 print(" ".join(str(d.get(k)) for k in sys.argv[2:]))' "$@"; }
 
-# Listing
-om vms --json; out=$OUT
+# Listing: OmacVM's own record only (the UTM names it saw), and nothing on
+# stderr (the Bridge reads only stdout, but 3.7.0's mixed them, #884).
+out=$(cd "$T" && HOME=$H PATH="$T/bin:$PATH" OMACVM_APP_COPY=1 OMACVM_APP_ID=org.omacvm.app.test.retired-fixture \
+  OMACVM_TEST_IDENTITY="" "$CO/omacvm" vms --json 2>"$T/vms.err" < /dev/null); RC=$?
 expect "vms --json: exit 0" 0 "$RC"
-expect "vms --json: the retired VMs, and only OmacVM's" "Old F/fusion Old P/parallels Old U/utm Pinned P/parallels" \
+expect "vms --json: nothing on stderr (no other app's files read)" "" "$(cat "$T/vms.err")"
+expect "vms --json: the retired VMs OmacVM recorded by name" "Old U/utm" \
   "$(python3 -c 'import json, sys; print(" ".join(sorted("%s/%s" % (v["name"], v["type"]) for v in json.loads(sys.argv[1])["vms"] if v.get("retired"))))' "$out" 2>&1)"
 expect "vms --json: state retired, note" "retired retired in 3.4.0" \
-  "$(python3 -c 'import json, sys; v = [v for v in json.loads(sys.argv[1])["vms"] if v["name"] == "Old P"][0]; print(v["state"], v["note"])' "$out" 2>&1)"
+  "$(python3 -c 'import json, sys; v = [v for v in json.loads(sys.argv[1])["vms"] if v["name"] == "Old U"][0]; print(v["state"], v["note"])' "$out" 2>&1)"
 om vms; out=$OUT
 expect "vms: one line each, retired" yes "$(has "retired in OmacVM 3.4.0" "$(grep "Old U" <<<"$out")")"
+expect "vms: nothing read of Fusion's library" "" "$(grep -iE 'not permitted|permission denied|vmx' <<<"$out")"
 
 # build
 om build --plan --json --vm-type parallels; out=$OUT
@@ -104,7 +108,12 @@ for c in features check resources graphics; do
   expect "$c --json: route-retired" "route-retired utm Old U 3.4.0" "$(jv "$out" error route vm retired_in)"
 done
 om features --vm "Old F" --vm-type fusion --json; out=$OUT; expect "features --vm-type fusion --json: exit 3, JSON" "3 route-retired" "$RC $(jv "$out" error)"
+om check --vm "Old F" --json; out=$OUT
+expect "check --vm on a pinned Fusion VM with an unreadable .vmx: exit 3, JSON" "3 route-retired fusion" "$RC $(jv "$out" error route)"
+expect "... nothing read of it" "" "$(grep -iE 'not permitted|permission denied' <<<"$out")"
 om apply --vm Windows; expect "a Parallels VM OmacVM did not set up: not ours (exit 2)" 2 "$RC"
+om apply --vm "Built P"; expect "a Parallels VM OmacVM built but never set up here: unknown, its settings not read (exit 2)" 2 "$RC"
+om apply --vm "Other F"; expect "a Fusion VM with OmacVM's mark but no pin: unknown, its .vmx not read (exit 2)" 2 "$RC"
 om apply --vm "Not ours"; expect "a UTM name without a pin: not ours (exit 2)" 2 "$RC"
 
 # update --vm for one (a control centre job of an old VM, run by its 3.3
@@ -133,15 +142,16 @@ printf '#!/bin/bash\necho "MAC STEP $*" >> "%s/calls"\n' "$T" > "$CO/src/mac/ins
 om update --no-pull; out=$OUT
 expect "update: exit 0" 0 "$RC"
 expect "update: the Mac step ran" 1 "$(grep -c "MAC STEP" "$T/calls")"
-expect "update: each retired VM named" 4 "$(grep -c "retired in OmacVM 3.4.0, not updated" <<<"$out")"
+expect "update: each retired VM OmacVM recorded by name" 1 "$(grep -c "retired in OmacVM 3.4.0, not updated" <<<"$out")"
 expect "update: what that means, and the move" yes "$(has "OmacVM no longer updates, repairs or switches anything in them" "$out")"
 expect "update: which helpers stop serving them" yes "$(has "helpers from 3.4.0 no longer serve them: no Bridge bar items" "$out")"
 expect "update: ... and Touch ID and the control centre" yes "$(has "Touch ID asks for the password, the control centre shows how to move" "$out")"
 
 # Nothing was reached, started or read.
 expect "no SSH, no start, no app scripting" "" "$(grep FORBIDDEN "$T/calls" | sort -u)"
-expect "prlctl: listings only" "" "$(grep '^prlctl ' "$T/calls" | grep -v '^prlctl list -a -o name$' | grep -v '^prlctl list -a -i ')"
 expect "retired.sh never names UTM's container" 0 "$(grep -c 'Containers' "$R/src/lib/retired.sh")"
+expect "retired.sh reads no other app's VM library or settings" 0 \
+  "$(grep -v '^ *#' "$R/src/lib/retired.sh" | grep -cE 'prl|vmInventory|\.vmx|\.pvs|Virtual Machines|VMware Fusion/')"
 
 # uninstall: the clipboard helper of 3.3 and older goes (its lines of
 # uninstall.sh; the whole run would reset this Mac's permissions).

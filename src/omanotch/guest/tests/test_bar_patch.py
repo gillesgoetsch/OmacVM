@@ -178,7 +178,7 @@ class Patch(unittest.TestCase):
         self.text = patched()
 
     def test_version(self):
-        self.assertEqual(V, 45)
+        self.assertEqual(V, 46)
         self.assertIn(VERSION_LINE, self.text)
 
     def test_state_files_read_fresh_after_reload(self):
@@ -309,6 +309,7 @@ const root = {
   notchHostEnvFile: fv("hostenv"), notchLayoutFile: fv("layout"),
   notchPanel: [], notchPanelOn: false, notchPanelScreen: "Virtual-1",
   notchSkipOn: false, notchSkipBoot: false, notchSkipFile: fv("skip"),
+  notchAppsOn: false, notchAppsBoot: false, notchAppsFile: fv("apps"),
   Quickshell: { screens: %(screens)s },
 };
 const Date_ = { now: () => now };
@@ -327,11 +328,13 @@ root.notchPanelState = function (layoutText, g) { with (scope) { %(panelstate)s 
 root.notchPanelBox = function (g, logicalWidth) { with (scope) { %(panelbox)s } };
 root.notchPanelUpdate = function () { with (scope) { %(panelupdate)s } };
 root.notchSkipUpdate = function () { with (scope) { %(skipupdate)s } };
+root.notchAppsUpdate = function () { with (scope) { %(appsupdate)s } };
 function bootPark(name) { with (scope) { %(bootpark)s } }
 function tick() { with (scope) { %(tick)s } }
 const seen = [];
 const panels = [];
 const skips = [];
+const apps = [];
 for (const step of %(steps)s) {
   if (step.files) Object.assign(files, step.files);
   if (step.at !== undefined) now = step.at;
@@ -344,9 +347,10 @@ for (const step of %(steps)s) {
   seen.push({ parked: root.notchParked, screen: root.notchParkedScreen });
   panels.push({ on: root.notchPanelOn, screen: root.notchPanelScreen });
   skips.push(root.notchSkipOn);
+  apps.push(root.notchAppsOn);
 }
 console.log(JSON.stringify({ seen, root: { notchLeft: root.notchLeft, notchRight: root.notchRight,
-  notchHeight: root.notchHeight, notchBarHeight: root.notchBarHeight }, panel: root.notchPanel, panels, skips, written }));
+  notchHeight: root.notchHeight, notchBarHeight: root.notchBarHeight }, panel: root.notchPanel, panels, skips, apps, written }));
 '''
 
 
@@ -368,7 +372,7 @@ class Behaviour(unittest.TestCase):
             "follow": function(text, "notchFollowParkFile"), "boot": function(text, "notchBoot"), "tick": tick,
             "bootparkon": function(text, "notchBootParkOn"), "watchdog": function(text, "notchWatchdog"),
             "bootpark": function(text, "bootPark"), "armexpiry": function(text, "notchArmExpiry"),
-            "skipupdate": function(text, "notchSkipUpdate"),
+            "skipupdate": function(text, "notchSkipUpdate"), "appsupdate": function(text, "notchAppsUpdate"),
         }
         out = subprocess.run(["node", "-e", js], check=True, capture_output=True, text=True)
         return json.loads(out.stdout)
@@ -392,6 +396,19 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(r["skips"], [True, False, True, False, True, True])
         r = self.run_js({"hostenv": "", "skip": "1\n"}, self.ticks(2))
         self.assertEqual(r["skips"], [True, True])
+
+    def test_fullscreen_apps_from_the_app(self):
+        # #890: as Skip the notch, host.env at the start, then the run file.
+        for env, want in (("OMACVM_NOTCHAPPS=1\n", True), (AIR_ENV + "\nOMACVM_NOTCHAPPS=1\n", True), (AIR_ENV + "\n", False),
+                          ("", False), ("OMACVM_NOTCHAPPS=0\n", False), ("OMACVM_NOTCHSKIP=1\n", False)):
+            r = self.run_js({"hostenv": env}, self.ticks(1))
+            self.assertEqual(r["apps"], [want], env)
+        r = self.run_js({"hostenv": "OMACVM_NOTCHAPPS=1\n"}, self.ticks(1) + [
+            {"tick": True, "at": self.START + 3000, "files": {"apps": "0\n"}},
+            {"tick": True, "at": self.START + 6000, "files": {"apps": "1"}},
+            {"tick": True, "at": self.START + 9000, "files": {"apps": "junk"}}])
+        self.assertEqual(r["apps"], [True, False, True, True])
+        self.assertEqual(r["skips"], [False] * 4)
 
     def test_strip_last_session_starts_parked(self):
         # Last session ended with the strip showing; notchcast has written
@@ -1589,10 +1606,11 @@ class FullPanelLayout(unittest.TestCase):
         m = re.search(r"readonly property bool %s: (.*(?:\n {10,}\S.*)*)" % name, self.text)
         return " ".join(m.group(1).split()) if m else "false"
 
-    def state(self, role, hidden, fullscreen):
-        """black, clear, parked of a bar copy, from the patch's own expressions."""
-        env = {"notchRole": role, "barHidden": hidden, "notchFullscreen": fullscreen}
-        for name in ("notchBlack", "notchClear", "parked"):
+    def state(self, role, hidden, fullscreen, apps=False):
+        """black, clear, parked of a bar copy, from the patch's own expressions
+        (apps: Full-screen apps use the notch strip, #890)."""
+        env = {"notchRole": role, "barHidden": hidden, "notchFullscreen": fullscreen, "notchAppsOn": apps}
+        for name in ("notchApps", "notchBlack", "notchClear", "parked"):
             js = self.prop(name).replace("===", "==").replace("&&", " and ").replace("||", " or ")
             js = re.sub(r"!(?!=)", " not ", js).replace("root.", "").replace("barWindow.", "")
             js = re.sub(r"\bfalse\b", "False", re.sub(r"\btrue\b", "True", js))
@@ -1622,6 +1640,21 @@ class FullPanelLayout(unittest.TestCase):
         self.assertEqual(self.state("", True, False), (False, False, True))              # Omarchy's own hiding
         self.assertEqual(self.state("", False, False), (False, False, False))
         self.assertEqual(self.state("parked", False, False), (False, False, True))
+
+    def test_fullscreen_apps_use_the_strip(self):
+        # #890, the app's setting on: FullPanel's bar parks over a full-screen
+        # window (no black strip, nothing reserved), and is back when it leaves
+        # full screen; hidden or shown alike. Off: black, as before.
+        self.assertEqual(self.state("fullpanel", False, True, apps=True), (False, False, True))
+        self.assertEqual(self.state("fullpanel", True, True, apps=True), (False, False, True))
+        self.assertEqual(self.state("fullpanel", False, False, apps=True), (False, False, False))
+        self.assertEqual(self.state("fullpanel", True, False, apps=True), (False, True, False))
+        self.assertEqual(self.state("fullpanel", False, True, apps=False), (True, False, False))
+        # Only FullPanel: the NOTCH output's strip is no part of the window's display.
+        self.assertEqual(self.state("notch", False, True, apps=True), (True, False, False))
+        self.assertEqual(self.state("", False, True, apps=True), (False, False, False))
+        # Parked by its own margin and zone, as a hidden bar is.
+        self.assertIn("exclusionMode: barWindow.parked ? ExclusionMode.Ignore", self.text)
 
     def test_above_fullscreen_windows(self):
         self.assertIn('barWindow.notchRole === "notch" || barWindow.notchRole === "fullpanel" ? WlrLayer.Overlay', self.text)

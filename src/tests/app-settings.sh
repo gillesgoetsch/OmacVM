@@ -107,6 +107,7 @@ for i in 0 1; do
   expect "fresh $n: fast network off" false "$(val vms.$i.fastNetwork)"
   expect "fresh $n: Mac input off" false "$(val vms.$i.macIME)"
   expect "fresh $n: drag and drop off" false "$(val vms.$i.dragDrop)"
+  expect "fresh $n: USB security key off" false "$(val vms.$i.securityKey)"
   expect "fresh $n: Mission Control off" false "$(val vms.$i.missionControl)"
   expect "fresh $n: Prefer VP9 on YouTube off" false "$(val vms.$i.youtubeVP9)"
   expect "fresh $n: Fewer animations off" false "$(val vms.$i.fewerAnimations)"

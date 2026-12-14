@@ -14,6 +14,7 @@ t() {  # want version
 }
 [[ ${OMARCHY_KNOWN##* } == 4.6 ]] && echo "ok   the newest known is 4.6" || { echo "FAIL newest known: $OMARCHY_KNOWN"; fails=$((fails + 1)); }
 t "" 4.6.0-1
+t "" 4.6.1-1   # 4.6.1 (2026-12-10): a patch release, no warning
 t "" 4.6.3-2
 t "" 4.5.0-3
 t "" 4.0.1

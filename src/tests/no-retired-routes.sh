@@ -61,7 +61,7 @@ src/memory/guest/90-omacvm-zram.conf	Parallels, UTM and Fusion keep every page	i
 .github/workflows/check.yml	- name: Retired Parallels, UTM and VMware Fusion VMs are listed and refused, never touched	says it is retired
 AGENTS.md	- OmacVM is OmacVM.app only. Parallels, UTM and VMware Fusion were retired in	says it is retired
 AGENTS.md	- **A Parallels, UTM or VMware Fusion VM** (retired in 3.4.0): `omacvm vms`	says it is retired
-AGENTS.md	| `src/lib/retired.sh` | The retired Parallels, UTM and VMware Fusion VMs (3.4.0): `retired_list`	says it is retired
+AGENTS.md	| `src/lib/retired.sh` | The retired Parallels, UTM and VMware Fusion VMs (3.4.0): `retired_list [NAME...]`	says it is retired
 AGENTS.md	--full-name --hostname` (`--vm-type parallels|utm|fusion`: exit 2, retired), `--feature NAME=on|off`	says it is retired
 AGENTS.md	Omanotch (uninstall also removes the retired Parallels clipboard helper `clip-in` of 3.3 and	says it is retired
 CONTRIBUTING.md	OmacVM is OmacVM.app only. Parallels, UTM and VMware Fusion were retired in	says it is retired
@@ -81,13 +81,13 @@ src/cmd/check.sh	# The retired routes'"'"' addresses (Parallels'"'"' and the oth
 src/cmd/report.sh	# A retired Parallels, UTM or VMware Fusion VM (src/lib/retired.sh): exit 3,	says it is retired
 src/cmd/update.sh	# A retired Parallels, UTM or VMware Fusion VM (src/lib/retired.sh) is never	says it is retired
 src/cmd/update.sh	$RETIRED_IN no longer serve them: no Bridge bar items (Wi-Fi, Bluetooth, audio), media keys, wallpaper or time zone, no gestures or scroll momentum, no Omanotch, no camera and battery (UTM,	says it is retired
-src/cmd/vms.sh	# retired Parallels, UTM and VMware Fusion VMs OmacVM set up here before 3.4.0	says it is retired
+src/cmd/vms.sh	# retired UTM VMs OmacVM set up here before 3.4.0, from its own records	says it is retired
 src/cmd/vms.sh	# type parallels|utm|fusion, state "retired", "retired": true, note "retired in 3.4.0".	says it is retired
 src/gestures/mac/omacvm-gestures.c	// Parallels, UTM and VMware Fusion are retired (3.4.0): nothing listens on	says it is retired
 src/gestures/mac/test-identity.c	const char *retiredApps[] = { "UTM", "prl_client_app", "VMware Fusion" }; int retiredOurs = 0;	says it is retired
 src/guest/install.sh	# 3.4.0 retired Parallels, UTM and VMware Fusion.	says it is retired
 src/guest/install.sh	echo "guest/install.sh: OmacVM 3.4.0 retired Parallels, UTM and VMware Fusion: --vm-type app	says it is retired
-src/lib/vm.sh	#                            NAME<TAB>parallels|utm|fusion<TAB>retired (retired.sh)	says it is retired
+src/lib/vm.sh	#                            NAME<TAB>parallels|utm|fusion<TAB>retired (retired.sh;	says it is retired
 src/lib/vm.sh	# cannot tell which VM ("soft": returns 1). A retired Parallels, UTM or	says it is retired
 src/lib/vm.sh	# VMware Fusion VM: exit 3 with the text of retired.sh, nothing done to it.	says it is retired
 src/lib/vm.sh	# vm_type NAME -> app, or parallels | utm | fusion for a retired VM. An	says it is retired

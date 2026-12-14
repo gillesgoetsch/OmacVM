@@ -1,9 +1,9 @@
 # Parallels, UTM and VMware Fusion VMs that OmacVM set up on this Mac before
 # 3.4.0 (sourced by vm.sh; bash 3.2). OmacVM 3.4.0 retired those routes: it
-# lists such a VM and says so, and never changes, starts or reaches it (no SSH,
-# no prlctl, utmctl or vmrun call but a listing, no read of UTM's container).
-# Never added back without the owner's explicit consent (AGENTS.md).
-#   retired_list              NAME<TAB>parallels|utm|fusion<TAB>retired, one per VM
+# names such a VM and says so, and never changes, starts or reaches it (no SSH,
+# no prlctl, utmctl or vmrun call, no read of those apps' files: only OmacVM's
+# own records). Never added back without the owner's explicit consent (AGENTS.md).
+#   retired_list [NAME...]    NAME<TAB>parallels|utm|fusion<TAB>retired, one per VM
 #   route_retired TYPE        true for parallels, utm and fusion
 #   retired_message NAME TYPE [MORE]  the one text for such a VM (MORE: one
 #                             sentence after "it keeps running as it is.")
@@ -47,39 +47,30 @@ retired_pinned() {
   [[ -f "$OMA_PINS/$1-$(printf %s "$2" | tr -c 'A-Za-z0-9._-' _)-$(printf %s "$2" | cksum | cut -d' ' -f1)" ]]
 }
 
+# retired_list [NAME...]: from OmacVM's own records only, never another app's
+# VM library, settings or command (#884: VMware Fusion's library named a VM in
+# ~/Documents; macOS refused the Bridge's run that read it, and its message
+# broke the Bridge's VM list). The UTM VMs OmacVM saw (its own list) with a
+# pin; for each NAME asked about, a Parallels or Fusion VM of that name that
+# OmacVM set up here (its pin). Parallels and Fusion VMs are not listed by
+# name otherwise: OmacVM never kept their names.
 retired_list() {
   # The test identity has only its own app's VMs.
   [[ ${OMACVM_TEST_IDENTITY:-} == 1 ]] && return 0
-  local prl=${PRLCTL:-/usr/local/bin/prlctl} n h x
-  # A subshell without set -e and pipefail: a VM app that is not there (a
-  # failed glob, no file) is an empty list, not the end of the caller.
+  local n t
+  # A subshell without set -e and pipefail: no record is an empty list, not
+  # the end of the caller.
   ( set +e +o pipefail
   {
-    # Parallels: its own list (names only); a VM OmacVM set up (its pin) or built (its description).
-    if [[ -x $prl ]]; then
-      "$prl" list -a -o name 2>/dev/null | sed 1d | sed 's/[[:space:]]*$//' | while IFS= read -r n; do
-        [[ -n $n ]] || continue
-        if ! retired_pinned parallels "$n"; then
-          h=$("$prl" list -a -i "$n" 2>/dev/null | sed -n 's/^Home: \(.*\)$/\1/p' | head -1)
-          grep -q "built by OmacVM" "${h%/}/config.pvs" 2>/dev/null || continue
-        fi
-        printf '%s\tparallels\tretired\n' "$n"
-      done
-    fi
-    # VMware Fusion: its library file and the folder omacvm build used; a pin or OmacVM's mark in the .vmx.
-    {
-      sed -n 's/^vmlist[0-9]*\.config = "\(.*\.vmx\)"$/\1/p' "$HOME/Library/Application Support/VMware Fusion/vmInventory" 2>/dev/null
-      for x in "$HOME/Virtual Machines.localized"/*.vmwarevm/*.vmx; do [[ -f $x ]] && echo "$x"; done
-    } | awk '!seen[$0]++' | while IFS= read -r x; do
-      [[ -f $x ]] || continue
-      n=$(sed -n 's/^displayName = "\(.*\)"$/\1/p' "$x" | head -1); n=${n:-$(basename "$x" .vmx)}
-      retired_pinned fusion "$n" || grep -q "built by OmacVM" "$x" 2>/dev/null || continue
-      printf '%s\tfusion\tretired\n' "$n"
-    done
-    # UTM: the names OmacVM saw (its own file; UTM's data is never read), with a pin.
     while IFS= read -r n; do
       [[ -n $n ]] && retired_pinned utm "$n" && printf '%s\tutm\tretired\n' "$n"
     done < <(cat "$OMA_SUPPORT/utm-vms" 2>/dev/null)
+    for n in "$@"; do
+      [[ -n $n ]] || continue
+      for t in parallels fusion; do
+        retired_pinned "$t" "$n" && printf '%s\t%s\tretired\n' "$n" "$t"
+      done
+    done
   } | awk -F'\t' '!seen[$1 FS $2]++' )
   return 0
 }

@@ -284,9 +284,10 @@ func appRunnerPath(cli: String, info: [String: Any]?, testIdentity: Bool, testAp
 /// One VM list from the Bridge's own run (`all`, every VM; an app VM on an
 /// external drive is missing there) and the app's run (`app`, `omacvm vms
 /// --json --app-only`; nil when there is none or it failed): the app's VMs
-/// from the app's run, the others from the Bridge's. nil: the Bridge's run failed.
+/// from the app's run, the others from the Bridge's. The Bridge's run failed:
+/// the app's list alone (its VMs still answered, #884). nil: both failed.
 func mergeVMLists(all: [VMEntry]?, app: [VMEntry]?) -> [VMEntry]? {
-  guard let all else { return nil }
+  guard let all else { return app.map { $0.filter { $0.type == "app" } } }
   guard let app else { return all }
   return all.filter { $0.type != "app" } + app.filter { $0.type == "app" }
 }

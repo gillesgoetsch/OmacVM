@@ -3,6 +3,43 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.8.0
+
+Mouse side buttons, held keys with an external mouse, Bridge fixes, an opt-in notch strip for full-screen apps,
+an experimental USB security key, and Omarchy 4.6.1. The guest parts come with Update VM.
+
+- **Mouse Back and Forward buttons** (#887, by @rubas): a mouse's side buttons now go back and
+  forward in the VM's browser and file manager instead of pasting like a middle click, in the main
+  window and on other displays.
+- **Shift-click and Control-click with an external mouse** (#888, by @rubas): a held Shift,
+  Control, Option or Command now stays held when the mouse moves right after the key. Held keys are
+  let go when you switch apps, lock the screen or the displays sleep.
+- **Bar and volume display stay connected** (#891, by @rubas): the Bridge's event stream no longer
+  drops while the Mac is slow to read Bluetooth.
+- **The Bridge answers right after the Mac wakes** (#892, by @rubas), instead of up to five
+  seconds later.
+- **Night Shift slider** (#893, by @rubas): a quick second move is no longer undone by the Mac's
+  late answer to the first.
+- **Graphics, Touch ID and the control centre no longer say "needs the Mac"** when VMware Fusion
+  lists a VM in your Documents folder (#884, reported by @gabriel-wilkes): OmacVM no longer reads
+  other apps' VM files. `omacvm vms` lists only the retired VMs OmacVM recorded itself; one it set up,
+  named with `--vm`, is still recognized.
+- **Full-screen apps can use the notch strip** (#890, asked for by @epicoun): with Full screen
+  including notch, a new switch under Skip the notch lets an app in full screen reach the top edge
+  of the display; the notch covers the middle of its top row. Off by default: the strip stays black,
+  as macOS does. `omacvm notch --vm NAME --apps on` too.
+- **No Suspend or Hibernate in the VM** (#885, by @rubas): a suspended VM had nothing to wake it
+  and looked frozen. Omarchy 4.5 and newer no longer show them in the menu; the Mac's sleep still
+  pauses the VM.
+- **No black desktop after a config reload on Omarchy 4.6** (#886, by @rubas): the display sync
+  no longer holds pipes Omarchy's config opened.
+- **USB security key** (experimental, off by default; #889, by @rubas): passkeys and two-factor
+  sign-ins in the VM with a YubiKey, SoloKey or Titan plugged into the Mac. The key stays with macOS
+  until an app in the VM uses it and goes back right after. **Sharing & Devices > USB security key**,
+  or `omacvm enable security-key`, then restart the VM once
+  ([docs/security-key.md](docs/security-key.md)).
+- **Omarchy 4.6.1** works as 4.6.0 did; `omacvm check` does not warn about it.
+
 ## 3.7.0
 
 Omarchy 4.6 support, picking the VM's camera, and fixes. The guest parts come with Update VM.

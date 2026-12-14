@@ -901,6 +901,8 @@ app)
     skip "fast network" "not this start: QEMU's user network (omacvm check on the Mac says why)"
   else skip "fast network" "off (experimental: omacvm enable fast-network)"; fi
   check "power key" "Quit on the Mac shuts down" test -f /etc/systemd/logind.conf.d/90-omacvm-app-power.conf
+  if [[ -f /etc/systemd/sleep.conf.d/omarchy-sleep-disabled.conf ]]; then ok "suspend" "off, the Mac's sleep pauses the VM"
+  else bad "suspend" "not disabled: omacvm apply"; fi
   # Idle power: virtio-gpu's vblank timer stops 100 ms after a frame (DRM's default: 5 s).
   vb=$(cat /sys/module/drm/parameters/vblankoffdelay 2>/dev/null)
   if [[ $vb == 100 ]]; then ok "display vblank" "stops 100 ms after a frame"
@@ -1273,6 +1275,24 @@ app)
   elif [[ ${dnd%% *} == ok || ${dnd%% *} == needed ]]; then
     bad "drag and drop" "off, but its helper or service is still installed: omacvm apply"
   else skip "drag and drop" "off (experimental: omacvm enable drag-drop)"; fi
+  # A USB security key on the Mac (security-key, docs/security-key.md): the
+  # relay installed, the port (from the VM's start), its service, and the HID
+  # device it makes once the Mac's side is there.
+  FEATURE=security-key
+  fido=$(/usr/local/share/omacvm/fido/guest/install.sh --status 2>/dev/null || true)
+  if [[ ${OMACVM_FEATURE_security_key:-off} == on ]]; then
+    fstate=$(systemctl is-active omacvm-fido.service 2>/dev/null || true)
+    if [[ ${fido%% *} != ok ]]; then bad "USB security key" "${fido#* }"
+    elif [[ ! -e /dev/virtio-ports/org.omacvm.fido ]]; then
+      skip "USB security key" "on from the VM's next start: shut it down, then start it again (OmacVM.app adds its port at the start)" human
+    elif [[ $fstate == activating ]]; then warn "USB security key" "its relay is starting again (journalctl -u omacvm-fido)"
+    elif [[ $fstate != active ]]; then bad "USB security key" "its relay does not run (journalctl -u omacvm-fido)"
+    elif ! grep -qsx 'HID_NAME=Mac FIDO key' /sys/class/hidraw/hidraw*/device/uevent; then
+      warn "USB security key" "the relay waits for the Mac's side (it comes with the VM's window in OmacVM.app)"
+    else ok "USB security key" "the relay runs and the VM has its \"Mac FIDO key\"; a key on the Mac is taken when an app asks"; fi
+  elif [[ ${fido%% *} == ok || ${fido%% *} == needed ]]; then
+    bad "USB security key" "off, but its relay is still installed: omacvm apply"
+  else skip "USB security key" "off (experimental: omacvm enable security-key)"; fi
   FEATURE="" ;;
 esac
 

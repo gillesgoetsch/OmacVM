@@ -50,7 +50,7 @@ case $RES in ""|low|balanced|high|best) ;; *) usage "--resources low, balanced, 
 # The one OmacVM.app VM of that name. Twice in one VMs folder is refused:
 # changing the wrong VM is worse than asking. A retired VM (no OmacVM.app VM
 # of that name): exit 3 with what to do.
-list=$(vms_list)
+list=$(vms_list "$VM")
 hits=$(awk -F'\t' -v n="$VM" '$1 == n && $2 == "app" { print $2 "\t" $3 }' <<<"$list")
 if [[ -n $TYPE && $TYPE != app ]]; then
   awk -F'\t' -v n="$VM" -v t="$TYPE" '$1 == n && $2 == t { f = 1 } END { exit !f }' <<<"$list" && retired_stop "$VM" "$TYPE"

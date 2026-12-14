@@ -83,10 +83,10 @@ let retiredListenAddrs = (env["OMACVM_BRIDGE_RETIRED_ADDRS"]
   ?? retiredAddrsOnThisMac().joined(separator: ",")).split(separator: ",").map(String.init).filter { !listenAddrs.contains($0) }
 let listenPort = UInt16(env["OMACVM_BRIDGE_PORT"] ?? "") ?? (testIdentity ? 47931 : 47831)
 let tickSeconds = 5.0        // RSSI refresh + listener check
-let pingSeconds = 15.0       // SSE keepalive when nothing changed
+let pingSeconds = 15.0       // SSE keepalive, independent of feed changes
 let minorSeconds = 30.0      // Wi-Fi signal jitter alone: sent at most this often
 let recentScanSeconds = 10.0 // GET /scan reuses an active scan this young; scan-cache push throttle
-let maxClients = 64     // dead connections are only noticed on the next write
+let maxClients = 64
 
 let logFormat: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; return f }()
 let isoFormat = ISO8601DateFormatter()

@@ -8,8 +8,9 @@ each file taken from them:
   scripts and patches (`app/runtime`), `QMPConnection.swift`,
   `VMHostSleepController.swift`, `NativeBridgeSocket.swift` and
   `NativeClipboardBridge.swift` (`app/app/Sources/OmacVM`), and the VM's
-  `omacvm-clipboard` and `omacvm-display-sync` (`src/app/guest`). Its release
-  is also downloaded at build time as the temporary live system.
+  `omacvm-clipboard`, `omacvm-display-sync` and `omarchy-sleep-disabled.conf`
+  (`src/app/guest`). Its release is also downloaded at build time as the
+  temporary live system.
   The Mac's battery in the VM: the kernel module
   `src/battery/guest/module/omacvm-battery.c` (GPL-2.0-only, as its original
   file says), its `Makefile` and `dkms.conf`, the agent
@@ -20,6 +21,9 @@ each file taken from them:
   `NativeCameraBridge.swift`; OmacVM.app uses it too), the VM's
   `src/camera/guest/omacvm-camera` (from `omarchy-native-camera-bridge`) and
   its v4l2loopback and udev settings.
+  The Mac's USB security key in the VM: `app/app/Sources/OmacVMFIDO/` and the
+  VM's `src/fido/guest/omacvm-fido`, systemd unit, and udev rule (adapted from
+  pull requests #406 and #500, MIT).
   Its pull request #361 ("Full macOS notch support", themartiano) showed that
   AppKit's full-screen menu bar reservation decides whether a window covers
   the strip beside the notch; OmacVM.app's FullPanel answers that question

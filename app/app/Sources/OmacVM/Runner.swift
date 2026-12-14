@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import OmacVMFeatures
+import OmacVMFIDO
 import OmacVMAudio
 import OmacVMAuth
 import OmacVMDrop
@@ -136,6 +137,10 @@ final class Runner {
         if notchSkip {
             a += ["-smbios", "type=11,value=\(NotchSkip.smbios)"]
         }
+        // Full-screen apps use the notch strip (NotchApps, #890): FullPanel's bar.
+        if notchApps {
+            a += ["-smbios", "type=11,value=\(NotchApps.smbios)"]
+        }
         // HDR and 10-bit colour (Settings.hdrStart): the guest loads its 10-bit
         // virtio-gpu driver and runs Virtual-1 at 10 bits (omacvm-app-host).
         // Not omacvm.hdr: an older guest takes that as PQ output.
@@ -218,6 +223,12 @@ final class Runner {
         // QEMU's window code serves it (OMACVM_IME_SOCKET below).
         if links.macIME {
             a += MacIME.arguments(socket: q(c.imeSocket.path))
+        }
+        // A USB security key (security-key, experimental; docs/security-key.md):
+        // only for a VM whose record says on; this app serves the port once
+        // QEMU runs (startSecurityKey).
+        if links.securityKey {
+            a += SecurityKey.arguments(socket: q(c.fidoSocket.path))
         }
         // The fast network: an empty PCIe slot for the user network's NIC
         // should vmnet fail while the VM runs (useUserNetwork). Last,
@@ -460,6 +471,8 @@ final class Runner {
         let gpuComputePending = GPUCompute.switchState.prepareStart(folder: c.folder)
         // Drag and drop switched in the window while it was stopped: the same way.
         let dropPending = DragDrop.switchState.prepareStart(folder: c.folder)
+        // The USB security key switched in the window while it was stopped: the same way.
+        let securityKeyPending = SecurityKey.switchState.prepareStart(folder: c.folder)
         // Prefer VP9 on YouTube switched in the window while it was stopped: the same way.
         let vp9Pending = YouTubeVP9.switchState.prepareStart(folder: c.folder)
         // Mission Control switched in the window while it was stopped: the same way.
@@ -486,6 +499,7 @@ final class Runner {
                                         contentsOf: c.folder.appendingPathComponent("features"), encoding: .utf8)))
         if notchStart.fullPanel { links.omanotch = false }
         notchSkip = NotchSkip.read(folder: c.folder)
+        notchApps = NotchApps.read(folder: c.folder)
         // HDR and 10-bit colour: one answer for the guest, QEMU and qemu.log.
         hdr = Settings.hdrStart()
         // Extra brightness: QEMU follows the switch itself; this is the start's answer.
@@ -711,6 +725,7 @@ final class Runner {
         if let h = helpersNote { log.write(Data("OmacVM: Mac helpers: \(h)\n".utf8)) }
         log.write(Data("\(NotchArea.logPrefix)\(notchStart.record)\n".utf8))
         if notchSkip { log.write(Data("OmacVM: skip the notch: on\n".utf8)) }
+        if notchApps { log.write(Data("OmacVM: full-screen apps use the notch strip: on\n".utf8)) }
         log.write(Data("OmacVM: Mac proxy: \(proxy.record(fastNetwork: network.vmnet))\n".utf8))
         log.write(Data("OmacVM: Mac folder: \(macFolder)\n".utf8))
         log.write(Data("OmacVM: drag and drop: \(dropRecord)\n".utf8))
@@ -785,6 +800,7 @@ final class Runner {
                 self?.gpuMemory?.stop()
                 self?.clipboard?.stop()
                 self?.battery?.stop()
+                self?.securityKey?.stop()
                 self?.control?.stop()
                 self?.featuresRoute?.stop()
                 self?.audioLatency?.stop()
@@ -832,6 +848,7 @@ final class Runner {
         // A feature that is off: nothing of the Mac on its port.
         if links.battery { startBattery() }
         if links.camera { startCamera() }
+        if links.securityKey { startSecurityKey() }
         startControl()
         startMedia()
         // The sound's delay on the Mac, so the VM's videos keep the picture in step.
@@ -877,6 +894,12 @@ final class Runner {
                     Task { @MainActor in self?.appendLog(line) }
                 }
             }
+            if let on = securityKeyPending {
+                FeatureStart.run(config: c, switch: SecurityKey.switchState, what: "USB security key", on: on, agentPath: agentPath,
+                                 until: agentDeadline, running: { kill(pid, 0) == 0 }) { [weak self] line in
+                    Task { @MainActor in self?.appendLog(line) }
+                }
+            }
             if let on = vp9Pending {
                 FeatureStart.run(config: c, switch: YouTubeVP9.switchState, what: "Prefer VP9 on YouTube", on: on, agentPath: agentPath,
                                  until: agentDeadline, running: { kill(pid, 0) == 0 }) { [weak self] line in
@@ -910,18 +933,25 @@ final class Runner {
         }
         // Grow or Compact asked for in the window (VMDisk), once the guest answers.
         VMDisk.runJobs(config: c, agentPath: agentPath, running: { kill(pid, 0) == 0 })
-        Runner.watchNotchSkip(folder: c.folder, atStart: notchSkip, agentPath: agentPath, running: { kill(pid, 0) == 0 }) { [weak self] line in
+        Runner.watchNotchSwitch(NotchSkip.self, name: "skip the notch", folder: c.folder, atStart: notchSkip, agentPath: agentPath,
+                                running: { kill(pid, 0) == 0 }) { [weak self] line in
+            Task { @MainActor in self?.appendLog(line) }
+        }
+        Runner.watchNotchSwitch(NotchApps.self, name: "full-screen apps use the notch strip", folder: c.folder, atStart: notchApps,
+                                agentPath: agentPath, running: { kill(pid, 0) == 0 }) { [weak self] line in
             Task { @MainActor in self?.appendLog(line) }
         }
     }
 
-    /// Skip the notch switched while the VM runs (the window, `omacvm notch
-    /// --skip`, the control centre: all write the folder's file): the VM's bar
-    /// gets it at once (NotchSkipLive). The file is read when the folder's
-    /// entries change (a kqueue watch: the file comes, goes or is replaced),
-    /// and every 10 s in case a change slipped by; it was read every 2 s.
-    nonisolated static func watchNotchSkip(folder: URL, atStart: Bool, agentPath: String, running: @escaping @Sendable () -> Bool,
-                                           log: @escaping @Sendable (String) -> Void) {
+    /// A switch of the VM's bar (NotchBarSwitch: Skip the notch, Full-screen
+    /// apps use the notch strip) switched while the VM runs (the window,
+    /// `omacvm notch`, the control centre: all write the folder's file): the
+    /// VM's bar gets it at once (NotchSkipLive). The file is read when the
+    /// folder's entries change (a kqueue watch: the file comes, goes or is
+    /// replaced), and every 10 s in case a change slipped by.
+    nonisolated static func watchNotchSwitch<S: NotchBarSwitch>(_: S.Type, name: String, folder: URL, atStart: Bool, agentPath: String,
+                                                               running: @escaping @Sendable () -> Bool,
+                                                               log: @escaping @Sendable (String) -> Void) {
         Thread.detachNewThread {
             var live = NotchSkipLive(atStart: atStart)
             let changed = DispatchSemaphore(value: 0)
@@ -934,11 +964,11 @@ final class Runner {
             defer { watch?.cancel() }
             while running() {
                 _ = changed.wait(timeout: .now() + 10)
-                let on = NotchSkip.read(folder: folder)
+                let on = S.read(folder: folder)
                 guard live.due(on, at: Date()), running() else { continue }
-                let cmd = NotchSkip.guestCommand(on)
+                let cmd = S.guestCommand(on)
                 if GuestAgent.start(socketPath: agentPath, cmd.path, cmd.args) == .started {
-                    if on != live.told ?? atStart { log("OmacVM: skip the notch: \(on ? "on" : "off") (switched while the VM runs)") }
+                    if on != live.told ?? atStart { log("OmacVM: \(name): \(on ? "on" : "off") (switched while the VM runs)") }
                     live.sent(on, at: Date())
                 }
             }
@@ -951,6 +981,8 @@ final class Runner {
     private(set) var notchStart = NotchStart(fullPanel: false, record: "native")
     /// Skip the notch at this start (NotchSkip), set in start().
     private(set) var notchSkip = false
+    /// Full-screen apps use the notch strip at this start (NotchApps), set in start().
+    private(set) var notchApps = false
     /// HDR and 10-bit colour at this start (Settings.hdrStart), set in start().
     private(set) var hdr: (on: Bool, why: String) = (false, "switch off")
     /// Draw only what changed at this start (Settings.presentTilesStart), set in start().
@@ -1287,6 +1319,45 @@ final class Runner {
         }
     }
 
+    // MARK: A USB security key on the Mac (security-key on only; OmacVMFIDO), reconnected while QEMU runs.
+
+    private var securityKey: NativeFIDOBridge?
+
+    /// The port's bridge on a thread of its own, whose run loop also gets the
+    /// key's reports; QEMU's socket outlives the VM's relay, so one
+    /// connection serves every session. A key the VM holds goes back to
+    /// macOS when the bridge ends (QEMU gone, stop(), a broken frame).
+    /// Each HELLO reads the VM's record again: switched off while the VM runs
+    /// (or no record), the VM gets no key.
+    private func startSecurityKey() {
+        let path = config.fidoSocket.path
+        let record = config.folder.appendingPathComponent("features")
+        Thread.detachNewThread { [weak self] in
+            let open: FIDOHostCore.Open = { received, removed in
+                guard SecurityKey.isOn(features: try? String(contentsOf: record, encoding: .utf8)) else {
+                    throw FIDOError("switched off for this VM")
+                }
+                return try HostFIDODevices.openFirst(received: received, removed: removed)
+            }
+            while true {
+                let running = DispatchQueue.main.sync { self?.isRunning ?? false }
+                guard running else { return }
+                if let fd = try? NativeBridgeSocket.connectSecure(path: path, label: "security key port"),
+                   let bridge = try? NativeFIDOBridge(descriptor: fd, open: open, log: { line in
+                       Task { @MainActor in self?.appendLog("OmacVM: USB security key: \(line)") }
+                   }) {
+                    DispatchQueue.main.sync { self?.securityKey = bridge }
+                    do {
+                        try bridge.run()
+                    } catch {
+                        Task { @MainActor in self?.appendLog("OmacVM: USB security key: the port broke off: \(error)") }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+    }
+
     // MARK: The control centre's port (NativeControlBridge.swift), reconnected while QEMU runs.
 
     private var control: NativeControlBridge?
@@ -1462,6 +1533,7 @@ final class Runner {
     private func willSleep() {
         hostAsleep = true
         media?.sleep()
+        securityKey?.hostWillSleep()
         try? sleep.prepareForHostSleep(vmIsRunning: isRunning, isStopping: false)
     }
 

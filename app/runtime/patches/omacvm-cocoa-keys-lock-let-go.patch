@@ -1,0 +1,41 @@
+From: OmacVM
+Subject: [PATCH] cocoa: every held key goes up when the screen locks or the displays sleep
+
+What: when the screen locks, the displays sleep or another user's session
+comes to the front (the lock watch of omacvm-cocoa-display-settle.patch,
+also its OMACVM_TEST_LOCK_HOOK stand-in), every key the guest holds goes up
+(raiseAllKeys), once, as the VM goes from unlocked to locked.
+
+Why: the guest's modifiers follow key events only
+(omacvm-cocoa-modifier-state.patch, #888): a pointer event no longer lets go
+of a modifier whose key-up QEMU never saw. Control-Command-Q locks the
+screen while Control and Command are down in the guest, and their key-ups
+go to the lock screen. Before #888 the first move after unlocking let go of
+them; with it alone they stay down until the next key, so a click after
+unlocking is a Control-click. Displays that sleep and fast user switching
+lose key-ups the same way.
+
+Upstream: no (the lock watch is OmacVM's).
+Test: app/runtime/Tests/keys/test-keys-lock.sh (fails on the code before;
+the wiring at build time).
+Applies after omacvm-cocoa-display-settle.patch and
+omacvm-cocoa-modifier-state.patch, before App Nap's.
+
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -14444,6 +14444,15 @@
+ 
+     omacvm_gp_update();     /* locked or asleep: nobody sees the window */
+ 
++    /*
++     * OmacVM: locked, asleep or another user on the console: key-ups go
++     * elsewhere now, and only a key event lets go of a modifier
++     * (omacvm-cocoa-modifier-state.patch): every held key goes up, the
++     * Control and Command of Control-Command-Q too.
++     */
++    if (locked && !omacvm_ds_timer.locked) {
++        [cocoaView raiseAllKeys];
++    }
+     if (locked != omacvm_ds_timer.locked) {
+         omacvm_ds_locked_at = omacvm_ds_clock();
+         fprintf(stderr, "omacvm: displays: %s (%s)\n", locked ?
