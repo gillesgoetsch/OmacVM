@@ -8,8 +8,9 @@ each file taken from them:
   scripts and patches (`app/runtime`), `QMPConnection.swift`,
   `VMHostSleepController.swift`, `NativeBridgeSocket.swift` and
   `NativeClipboardBridge.swift` (`app/app/Sources/OmacVM`), and the VM's
-  `omacvm-clipboard` and `omacvm-display-sync` (`src/app/guest`). Its release
-  is also downloaded at build time as the temporary live system.
+  `omacvm-clipboard`, `omacvm-display-sync` and `omarchy-sleep-disabled.conf`
+  (`src/app/guest`). Its release is also downloaded at build time as the
+  temporary live system.
   The Mac's battery in the VM: the kernel module
   `src/battery/guest/module/omacvm-battery.c` (GPL-2.0-only, as its original
   file says), its `Makefile` and `dkms.conf`, the agent
