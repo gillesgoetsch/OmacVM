@@ -45,7 +45,7 @@ export OMA_KEY=~/.ssh/omacvm
 # A retired VM (--vm NAME): OLD is its app. Nothing reaches the VM.
 old=""
 if [[ -n $VM ]]; then
-  list=$(vms_list)
+  list=$(vms_list "$VM")
   if [[ -n $TYPE ]] && route_retired "$TYPE"; then
     old=$(awk -F'\t' -v n="$VM" -v t="$TYPE" '$1 == n && $2 == t { print $2; exit }' <<<"$list")
     [[ -n $old ]] || { echo "omacvm update: no $(retired_name "$TYPE") VM of OmacVM's named '$VM'" >&2; exit 2; }

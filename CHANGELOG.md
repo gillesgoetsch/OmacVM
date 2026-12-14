@@ -3,6 +3,26 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **Mouse Back and Forward buttons** (#887, by @rubas): a mouse's side buttons now go back and
+  forward in the VM's browser and file manager instead of pasting like a middle click, in the main
+  window and on other displays. Needs the app update.
+- **Shift-click and Control-click with an external mouse** (#888, by @rubas): a held Shift,
+  Control, Option or Command now stays held when the mouse moves right after the key, and with
+  Universal Control. Held keys are let go when you switch apps, lock the screen or the displays
+  sleep. Needs the app update.
+- **Bar and volume display stay connected** (#891, by @rubas): the Bridge's event stream no longer
+  drops while the Mac is slow to read Bluetooth.
+- **The Bridge answers right after the Mac wakes** (#892, by @rubas), instead of up to five
+  seconds later.
+- **Night Shift slider** (#893, by @rubas): a quick second move is no longer undone by the Mac's
+  late answer to the first.
+- **Graphics, Touch ID and the control centre no longer say "needs the Mac"** when VMware Fusion
+  lists a VM in your Documents folder (#884, reported by @gabriel-wilkes): OmacVM no longer reads
+  other apps' VM files. `omacvm vms` lists only the retired VMs OmacVM recorded itself; one it set up,
+  named with `--vm`, is still recognized.
+
 ## 3.7.0
 
 Omarchy 4.6 support, picking the VM's camera, and fixes. The guest parts come with Update VM.

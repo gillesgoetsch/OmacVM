@@ -73,7 +73,8 @@ Panel {
         trueToneAvailable = d.true_tone.available !== false && d.true_tone.supported !== false
         trueTone = !!d.true_tone.enabled
       }
-      pendingStrength = -1
+      // A display event can echo an earlier move before the timer sends this one.
+      if (!strengthSend.running) pendingStrength = -1
     } catch (e) {
     }
   }

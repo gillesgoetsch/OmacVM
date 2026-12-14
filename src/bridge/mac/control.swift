@@ -39,61 +39,11 @@ func cliEnvironment(extra: [String: String] = [:]) -> [String: String] {
   return e
 }
 
-/// posix_spawn with a fixed argv: stdin /dev/null, stdout and stderr to `out`,
-/// every other descriptor closed, its own session. `app`: run it through
-/// OmacVM.app's executable (appRunner), which answers for it.
-func spawn(_ argv: [String], env: [String: String], out: Int32, app: String? = nil) -> pid_t? {
-  let argv = app.map { [$0, "--control-run"] + argv } ?? argv
-  var fa: posix_spawn_file_actions_t?
-  var attr: posix_spawnattr_t?
-  posix_spawn_file_actions_init(&fa); defer { posix_spawn_file_actions_destroy(&fa) }
-  posix_spawnattr_init(&attr); defer { posix_spawnattr_destroy(&attr) }
-  posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
-  posix_spawn_file_actions_adddup2(&fa, out, 1)
-  posix_spawn_file_actions_adddup2(&fa, out, 2)
-  var none = sigset_t(), all = sigset_t()
-  sigemptyset(&none); sigfillset(&all)
-  posix_spawnattr_setsigmask(&attr, &none)
-  posix_spawnattr_setsigdefault(&attr, &all)
-  posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
-  // The CLI answers for itself, not as part of the Bridge app: otherwise
-  // macOS counts its ssh to the VM as the Bridge reaching the local network
-  // (Local Network privacy) and refuses it. Terminal does the same for its
-  // shells. Missing on a macOS without it: spawned as before. Through the
-  // app (`app`), the app answers for it (control_policy.swift appRunnerPath).
-  if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") {
-    typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
-    _ = unsafeBitCast(sym, to: Disclaim.self)(&attr, 1)
-  }
-  let cargv = argv.map { strdup($0) } + [nil]
-  let cenv = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
-  defer { cargv.forEach { free($0) }; cenv.forEach { free($0) } }
-  var pid = pid_t()
-  return posix_spawn(&pid, argv[0], &fa, &attr, cargv, cenv) == 0 ? pid : nil
-}
-
-/// A read-only CLI run: its output, or nil after `timeout` (then killed).
-/// `app`: through OmacVM.app (appRunner).
-func runCLI(_ argv: [String], timeout: Double, app: String? = nil) -> (Int32, Data)? {
-  var p: [Int32] = [0, 0]
-  guard pipe(&p) == 0 else { return nil }
-  guard let pid = spawn(argv, env: cliEnvironment(), out: p[1], app: app) else { close(p[0]); close(p[1]); return nil }
-  close(p[1])
-  var data = Data(), buf = [UInt8](repeating: 0, count: 65536)
-  let deadline = Date().addingTimeInterval(timeout)
-  var pfd = pollfd(fd: p[0], events: Int16(POLLIN), revents: 0)
-  while data.count < 4 << 20 {
-    let left = Int32(max(0, deadline.timeIntervalSinceNow) * 1000)
-    if left == 0 || poll(&pfd, 1, left) <= 0 { kill(-pid, SIGKILL); break }
-    let n = read(p[0], &buf, buf.count)
-    if n <= 0 { break }
-    data.append(contentsOf: buf[0..<n])
-  }
-  close(p[0])
-  var status: Int32 = 0
-  waitpid(pid, &status, 0)
-  guard Date() < deadline else { return nil }
-  return ((status >> 8) & 0xff, data)
+/// A read-only CLI run with the Bridge's fixed environment (cli_run.swift):
+/// its exit code, stdout and stderr apart, or nil after `timeout` (then
+/// killed). `app`: through OmacVM.app (appRunner).
+func runCLI(_ argv: [String], timeout: Double, app: String? = nil) -> CLIRun? {
+  runProgram(argv, env: cliEnvironment(), timeout: timeout, app: app)
 }
 
 /// The omacvm CLI the Bridge may run: from the file src/mac/install.sh writes
@@ -503,11 +453,21 @@ final class Control {
     }
   }
 
-  /// `omacvm vms --json ...`: the list, or nil.
+  /// `omacvm vms --json ...`: the list, or nil (logged with the exit code and
+  /// stderr's first line, once a minute). Judged by the exit code and stdout
+  /// alone: a warning on stderr never drops the list (#884).
   private func listVMs(_ argv: [String], app: String? = nil) -> [VMEntry]? {
-    guard let (rc, out) = runCLI(argv, timeout: 90, app: app), rc == 0,
-          let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any],
-          let list = o["vms"] as? [[String: Any]] else { return nil }
+    let what = "omacvm " + argv.dropFirst().joined(separator: " ") + (app == nil ? "" : " (through the app)")
+    guard let r = runCLI(argv, timeout: 90, app: app) else {
+      logRefusal("vm list run \(what)", "control: \(what) did not end within 90 s, or did not start")
+      return nil
+    }
+    guard r.rc == 0, let o = (try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any],
+          let list = o["vms"] as? [[String: Any]] else {
+      let err = r.errLine
+      logRefusal("vm list run \(what)", "control: \(what) gave no list: exit \(r.rc)\(r.rc == 0 ? ", stdout not its JSON" : "")\(err.isEmpty ? "" : "; stderr: \(logSafe(err))")")
+      return nil
+    }
     return list.map { v in
       VMEntry(name: v["name"] as? String ?? "", type: v["type"] as? String ?? "", state: v["state"] as? String ?? "",
               ip: v["ip"] as? String ?? "", omacvm: v["omacvm"] as? String ?? "",
@@ -680,16 +640,16 @@ final class Control {
     let app = appRunnerFor(cli, vm)
     let g = DispatchGroup()
     DispatchQueue.global().async(group: g) {
-      if let (_, out) = runCLI([cli, "features", "--vm", vm.name, "--vm-type", vm.type, "--json"], timeout: 60, app: app),
-         let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let f = o["features"] as? [[String: Any]] {
+      if let r = runCLI([cli, "features", "--vm", vm.name, "--vm-type", vm.type, "--json"], timeout: 60, app: app),
+         let o = (try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any], let f = o["features"] as? [[String: Any]] {
         // fixed: what OmacVM's record had wrong about this feature, now fixed (omacvm features --json).
         feats = f.map { ["name": $0["name"] ?? "", "on": $0["on"] ?? false, "available": $0["available"] ?? true, "reason": $0["reason"] ?? "",
                          "fixed": $0["fixed"] ?? ""] }
       }
     }
     DispatchQueue.global().async(group: g) {
-      if let (_, out) = runCLI([cli, "check", "--vm", vm.name, "--vm-type", vm.type, "--json", "--mac-only"], timeout: 60, app: app),
-         let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let c = o["checks"] as? [[String: Any]] {
+      if let r = runCLI([cli, "check", "--vm", vm.name, "--vm-type", vm.type, "--json", "--mac-only"], timeout: 60, app: app),
+         let o = (try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any], let c = o["checks"] as? [[String: Any]] {
         checks = c.map { c -> [String: Any] in
           var d: [String: Any] = [:]
           for k in ["status", "name", "detail", "needs_human", "feature"] { d[k] = c[k] ?? "" }
@@ -703,8 +663,8 @@ final class Control {
     if vm.type == "app" {
       DispatchQueue.global().async(group: g) {
         // OmacVM.app's notch area (src/cmd/notch.sh, FullPanel); a Mac older than it has none.
-        if let (rc, out) = runCLI([cli, "notch", "--vm", vm.name, "--vm-type", "app", "--json"], timeout: 30, app: app), rc == 0,
-           let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] {
+        if let r = runCLI([cli, "notch", "--vm", vm.name, "--vm-type", "app", "--json"], timeout: 30, app: app), r.rc == 0,
+           let o = (try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any] {
           var d: [String: Any] = [:]
           for k in ["notch", "next_start", "this_start", "mac_has_notch", "full_screen", "vm_ready"] { d[k] = o[k] ?? NSNull() }
           // Skip the notch (a CLI older than it has none: no key, no row).
@@ -714,8 +674,8 @@ final class Control {
       }
       DispatchQueue.global().async(group: g) {
         // OmacVM.app's Graphics setting (src/cmd/graphics.sh); a Mac older than 3.0.0 has none.
-        if let (rc, out) = runCLI([cli, "graphics", "--vm", vm.name, "--vm-type", "app", "--json"], timeout: 30, app: app), rc == 0,
-           let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any] {
+        if let r = runCLI([cli, "graphics", "--vm", vm.name, "--vm-type", "app", "--json"], timeout: 30, app: app), r.rc == 0,
+           let o = (try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any] {
           var d: [String: Any] = [:]
           for k in ["graphics", "next_start", "summary", "this_start", "driver_ready", "waiting_for_driver"] { d[k] = o[k] ?? NSNull() }
           graphics = d

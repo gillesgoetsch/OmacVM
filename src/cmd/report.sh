@@ -22,7 +22,7 @@ done
 if [[ -n $vm && $t != app ]]; then
   source "$R/src/lib/mac.sh"
   source "$R/src/lib/vm.sh"
-  old=$(retired_list | awk -F'\t' -v n="$vm" -v t="$t" '$1 == n && (t == "" || $2 == t) { print $2; exit }')
+  old=$(retired_list "$vm" | awk -F'\t' -v n="$vm" -v t="$t" '$1 == n && (t == "" || $2 == t) { print $2; exit }')
   if [[ -n $old ]] && { [[ -n $t ]] || ! app_dir "$vm" >/dev/null 2>&1; }; then retired_stop "$vm" "$old"; fi
 fi
 source "$R/src/lib/tools.sh"

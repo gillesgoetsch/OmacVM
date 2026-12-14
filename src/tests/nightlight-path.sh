@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Mac's Night Shift from Omarchy's menu and keys (#748), without a VM.
+# The Mac's Night Shift from Omarchy's menu, keys (#748) and bar, without a VM.
 # Omarchy's envs.lua puts its own bin first on the session's PATH, so the
 # Bridge's omarchy-toggle-nightlight in /usr/local/bin never ran there.
 #  1. one folder, the same in every file that names it (omacvm_vm.lua puts it
@@ -13,6 +13,7 @@
 #  5. guest/install.sh restarts the shell once: the Bridge on, omacvm_vm.lua
 #     written or the Bridge's link made by this run, and the running shell does
 #     not find the toggle there.
+#  6. a display event before or after the next slider move (Node.js).
 #   LUA=lua5.5 src/tests/nightlight-path.sh      (LUA: Lua 5.5, default lua)
 #   OMACVM_SRC=DIR src/tests/nightlight-path.sh  against another checkout's src/
 set -uo pipefail
@@ -206,6 +207,45 @@ else
   expect "install: the link is looked at before the Bridge's step, the gate after it, before the end's restart-shell.sh" yes \
     "$(awk '/^nl_link_had=no; \[\[ -e \$OMARCHY_OVERRIDES\/omarchy-toggle-nightlight \]\] && nl_link_had=yes$/ {h=NR} /"\$R\/bridge\/guest\/install.sh"/ {a=NR} /&& ! shell_runs_overrides; then$/ {b=NR} /user_script "\$R\/guest\/restart-shell.sh" \|\| true/ {c=NR} END {print (h && a > h && b > a && c > b) ? "yes" : "no"}' "$INS")"
 fi
+
+# ---------- 6. the bar's Night Shift slider ----------
+# Use the panel's handlers with a timer we can fire on either side of an event.
+node - "$SRC/bridge/plugins/omacvm.nightshift/NightShift.qml" <<'JS' || fail=1
+const assert = require("node:assert/strict")
+const vm = require("node:vm")
+const qml = require("node:fs").readFileSync(process.argv[2], "utf8")
+const functions = qml.match(/^  function (?:scheduleText|handleLine|setStrength)\(.*?^  }/gms)
+const send = qml.match(/id: strengthSend[\s\S]*?onTriggered: (.*)/)[1]
+for (const late of [false, true]) {
+  const sent = []
+  const panel = vm.createContext({
+    strengthSend: { running: false, restart() { this.running = true } },
+    bridge(args) { sent.push(args[2]) }
+  })
+  panel.root = panel
+  vm.runInContext(functions.join("\n"), panel)
+  function fire() {
+    panel.strengthSend.running = false
+    vm.runInContext(send, panel)
+  }
+  function display(percent) {
+    panel.handleLine("event: display")
+    panel.handleLine("data: " + JSON.stringify({night_shift: {strength: percent / 100}}))
+  }
+  display(50)
+  panel.setStrength(55)
+  fire()
+  if (!late) display(55)
+  panel.setStrength(60)
+  if (late) display(55)
+  fire()
+  assert.deepEqual(sent, ["55", "60"])
+  display(70)
+  assert.equal(panel.pendingStrength, -1)
+  assert.equal(panel.strength, 0.7)
+}
+console.log("ok   a display event before or after the next move keeps both sends")
+JS
 
 (( fail == 0 )) && echo "nightlight-path: all passed"
 exit $fail
