@@ -346,6 +346,12 @@ OmacVM.app (launcher, macOS's Now Playing): ◀───▶ omacvm-media (user) 
   a key going down or a modifier changing presses one, a key going up only
   releases, a pointer event changes none (its flags can lag the keyboard,
   omacom/try-omarchy#421; `app/runtime/Tests/keys/test-modifier-state.sh`).
+  So a key-up QEMU never sees is put right only by the let-gos: another app
+  in front, the main window resigning key, Touch ID's panel, and the screen
+  locking, the displays sleeping or another user's session
+  (`omacvm-cocoa-keys-lock-let-go.patch`, `Tests/keys/test-keys-lock.sh`).
+  Not covered: Universal Control taking the keyboard to another Mac while a
+  modifier is down (it can stay down in the guest until the next key; not tested).
   Caps Lock: one
   press when the Mac's flag and the guest's lock differ; a change of the
   guest's Caps Lock LED (virtio-input EV_LED, QEMU's LED notifier with the LED

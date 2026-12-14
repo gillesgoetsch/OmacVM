@@ -1350,6 +1350,16 @@ patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-mouse-buttons
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-mouse-buttons.patch"
 "$native_dir/Tests/display/test-mouse-buttons.sh" "$source_dir/ui/cocoa.m" "$source_dir/hw/input/virtio-input-hid.c" || \
   die "ui/cocoa.m: Back and Forward are not wired as tested (test-mouse-buttons.sh)"
+# OmacVM: every held key goes up when the screen locks, the displays sleep or
+# another user's session comes up: the modifiers follow key events only
+# (modifier-state, #888), so a pointer event no longer lets go of one whose
+# key-up went to the lock screen. The check fails on the code before, then the
+# wiring. After display-settle (its lock watch), before no-app-nap.
+"$native_dir/Tests/keys/test-keys-lock.sh" --self-test "$source_dir/ui/cocoa.m" || \
+  die "ui/cocoa.m: the lock let-go check passes without the patch (test-keys-lock.sh)"
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-keys-lock-let-go.patch"
+"$native_dir/Tests/keys/test-keys-lock.sh" "$source_dir/ui/cocoa.m" || \
+  die "ui/cocoa.m: the held keys do not go up at the lock as tested (test-keys-lock.sh)"
 # OmacVM: no App Nap while the VM runs: with its window out of sight (screen
 # locked, another Space) macOS slowed the whole VM to a few percent, and on
 # macOS 27 clamped it to Utility QoS despite the activity.
