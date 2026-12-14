@@ -1,0 +1,48 @@
+From: OmacVM
+Subject: [PATCH] virtio-gpu: a Venus fence does not answer the global fences
+
+What: with async fences (virglrenderer's sync thread), QEMU answers fenced
+commands from a list of fence reports. A context's ring fence (Venus) answered
+every fenced command with a lower fence id that has no ring, i.e. the global
+(virgl OpenGL) fences too. Now a ring fence answers only commands of its own
+context and ring; a global fence is answered only when virglrenderer reports
+it (global reports already left ring commands alone).
+
+Why: the guest counts fence ids across all timelines, so whenever a Vulkan
+app ran (Venus), its fences told the guest that older OpenGL fences were done
+before the Mac had finished them. The media engine's encoder holds a frame's
+fence until its coded data is in the guest's buffer
+(virgl-videotoolbox-encode-async.patch); answered early, the app read an
+empty frame. Mac mini M4, Omarchy 4.6.1, FFmpeg h264_vaapi with mpv on Vulkan
+beside it: 166-252 of 200-300 frames came back empty at 3344x2160, 42-61 of
+300 at 1080p (with mpv on OpenGL, or nothing beside it: none). Omarchy's
+screen recording (gpu-screen-recorder) then wrote broken H.264 ("Invalid NAL
+unit size"), aborted in FFmpeg, or stalled the desktop. Any OpenGL app's
+fence could come early the same way.
+
+Upstream: QEMU master has the same loop (virtio_gpu_virgl_async_fence_bh);
+not sent.
+Test: Tests/virgl/test-async-fence-rings.sh (build time: the loop of the
+patched hw/display/virtio-gpu-virgl.c answers the right commands, and fails
+on the loop before this patch); in a VM: tests/video/encode-beside-vulkan.sh
+(every frame of an h264_vaapi encode has data while vkcube runs).
+
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -1261,6 +1261,16 @@
+                 if (cmd->cmd_hdr.ctx_id != f->ctx_id) {
+                     continue;
+                 }
++            } else if (f->ring_idx != UINT32_MAX) {
++                /*
++                 * OmacVM: a context's ring fence (Venus) says nothing about
++                 * the global timeline: a global fence is done only when
++                 * virglrenderer reports it. Fence ids count across all
++                 * timelines, so a Venus fence would otherwise answer every
++                 * older global fence early (an encoder frame before its
++                 * coded data is in, GL work before the GPU finished it).
++                 */
++                continue;
+             }
+             virtio_gpu_ctrl_response_nodata(g, cmd, VIRTIO_GPU_RESP_OK_NODATA);
+             QTAILQ_REMOVE(&g->fenceq, cmd, next);

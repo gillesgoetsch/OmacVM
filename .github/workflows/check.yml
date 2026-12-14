@@ -535,6 +535,9 @@ jobs:
       - name: New Venus devices wait after a lost one (the rules)
         run: app/runtime/Tests/virgl/test-venus-restart-guard.sh
 
+      - name: A Venus fence answers only its own commands (QEMU's async fence loop)
+        run: app/runtime/Tests/virgl/test-async-fence-rings.sh
+
       - name: App menu Restart the Desktop after Later (QEMU's side)
         run: app/runtime/Tests/display/test-restart-desktop.sh
 
