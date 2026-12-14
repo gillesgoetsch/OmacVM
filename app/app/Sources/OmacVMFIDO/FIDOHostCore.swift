@@ -22,6 +22,9 @@ import Foundation
 /// PINGs sent before the VM read it are dropped, as a second BYE could end
 /// the VM's next HELLO.
 ///
+/// Of the VM's REPORTs, only FIDO's own CTAPHID commands reach the key
+/// (FIDOCommandPolicy); the rest get ERR_INVALID_CMD from here.
+///
 /// A HELLO within a second of the last one, while a session runs or after
 /// one ended any other way than the VM's own BYE, gets BYE and opens
 /// nothing: a VM that asks in a loop cannot make the Mac take and give back
@@ -126,6 +129,12 @@ public final class FIDOHostCore {
             try hello(nonce, at: now)
         case .report(let report):
             guard let s = session else { return }
+            // Only FIDO's own commands reach the key (FIDOCommandPolicy).
+            if let refusal = FIDOCommandPolicy.refusal(report) {
+                try output.append(.report(refusal))
+                s.lease = now.advanced(by: Self.lease)
+                return
+            }
             do {
                 try s.pending.sent(report)
                 try s.device.write(report)

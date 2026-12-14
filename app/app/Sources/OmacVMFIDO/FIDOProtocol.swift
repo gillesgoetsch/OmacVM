@@ -124,6 +124,22 @@ public struct FIDOOutputBuffer: Sendable {
     }
 }
 
+/// The CTAPHID commands a VM may start on a key: FIDO's own (PING, MSG,
+/// LOCK, INIT, WINK, CBOR, CANCEL). Anything else, a maker's own commands
+/// (0xC0...0xFF: a YubiKey's or Nitrokey's settings and firmware updates,
+/// for one) included, never reaches the key: the VM gets CTAPHID's
+/// ERR_INVALID_CMD on that channel, as from a key that does not know it.
+/// Continuation packets carry no command and pass.
+public enum FIDOCommandPolicy {
+    public static let allowed: Set<UInt8> = [0x81, 0x83, 0x84, 0x86, 0x88, 0x90, 0x91]
+
+    /// nil: the report may go to the key; else the answer for the VM.
+    public static func refusal(_ report: [UInt8]) -> [UInt8]? {
+        guard report.count == 64, report[4] & 0x80 != 0, !allowed.contains(report[4]) else { return nil }
+        return Array(report.prefix(4)) + [0xbf, 0, 1, 0x01] + [UInt8](repeating: 0, count: 56)
+    }
+}
+
 /// A key the Mac holds for a VM: 64-byte output reports in, closed once.
 public protocol FIDOReportDevice: AnyObject {
     func write(_ report: [UInt8]) throws

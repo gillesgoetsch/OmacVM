@@ -1280,5 +1280,163 @@ do {
            "random event orders: \(sequences) sequences, \(steps) steps, \(searches) searches, \(sessions) sessions, \(givenBack) given back, \(unplugs) unplugged, \(tooSoon) HELLOs too soon, \(overflows) floods past 16 KiB, \(channelEnds) channel ends")
 }
 
+// MARK: Only FIDO's commands reach a key (FIDOCommandPolicy)
+
+do {
+    var passed: [UInt8] = [], ok = true
+    for command in UInt8.min...UInt8.max {
+        let r = report(cid: 0x0a0b_0c0d, command: command, size: 3)
+        if let answer = FIDOCommandPolicy.refusal(r) {
+            ok = ok && command & 0x80 != 0 && answer.count == 64 && Array(answer.prefix(8)) == [0x0a, 0x0b, 0x0c, 0x0d, 0xbf, 0, 1, 0x01]
+                && answer.dropFirst(8).allSatisfy { $0 == 0 }
+        } else if command & 0x80 != 0 {
+            passed.append(command)
+        }
+    }
+    expect(ok && passed == [0x81, 0x83, 0x84, 0x86, 0x88, 0x90, 0x91],
+           "of the 128 commands only PING, MSG, LOCK, INIT, WINK, CBOR and CANCEL pass; the rest get ERR_INVALID_CMD on their channel")
+    expect(FIDOCommandPolicy.refusal(report(command: 0x05)) == nil && FIDOCommandPolicy.refusal([0xc0]) == nil,
+           "continuation packets pass (no command in them); a short report is not the policy's (the core refuses it)")
+}
+do {
+    let h = Host()
+    try h.send(.hello(nonce16), 0)
+    h.drain()
+    let vendor = report(cid: 0x1111_2222, command: 0xc0, size: 2)   // a maker's own command (YubiKey's settings)
+    try h.send(.report(vendor), 9)
+    try h.send(.report(report(cid: 0x1111_2222, command: 0x00)), 9.1)   // its continuation: harmless
+    try h.send(.report(report(command: 0x90)), 9.2)
+    let read = h.drain()
+    let key = h.mac.opened[0]
+    expect(key.writes.map { $0[4] } == [0x00, 0x90] && read == [.report(FIDOCommandPolicy.refusal(vendor)!)],
+           "a maker's command in a session: the key never gets it, the VM reads ERR_INVALID_CMD; FIDO's commands go on")
+    let l = Host()
+    try l.send(.hello(nonce16), 0)
+    try l.send(.report(vendor), 9)
+    try l.core.tick(at: at(18.5))
+    expect(l.core.hasSession && l.mac.opened[0].writes.isEmpty, "a refused command renews the lease like any report")
+}
+
+// MARK: Random bytes into every parser (seeded; nothing may crash or grow)
+
+do {
+    var g = Generator(seed: seed ^ 0xf022)
+    var frameCount = 0, refusedStreams = 0, ok = true
+    for round in 0..<3000 {
+        var reader = FIDOFrameReader()
+        // Mostly noise, sometimes with the frame markers and a real header mixed in.
+        let header: [UInt8] = [0x7e, 0x54, 0x4f, 0x46, 0x44, 2, UInt8(1 + g.int(6)), 0, UInt8([0, 16, 64][g.int(3)])]
+        var stream: [UInt8] = []
+        while stream.count < 1 + g.int(600) {
+            switch g.int(6) {
+            case 0: stream += header
+            case 1: stream.append([0x7d, 0x7e, 0x7f][g.int(3)])
+            default: stream += g.bytes(1 + g.int(40))
+            }
+        }
+        var offset = 0
+        streamLoop: while offset < stream.count {
+            let size = min(stream.count - offset, 1 + g.int(round % 2 == 0 ? 8 : 4096))
+            do {
+                for f in try reader.feed(Array(stream[offset..<(offset + size)])) {
+                    frameCount += 1
+                    switch f {
+                    case .hello(let n), .ready(let n): ok = ok && n.count == 16
+                    case .report(let r): ok = ok && r.count == 64
+                    case .ping, .pong, .bye: break
+                    }
+                }
+            } catch {
+                refusedStreams += 1
+                break streamLoop
+            }
+            offset += size
+        }
+        _ = try? reader.finish()
+    }
+    expect(ok && refusedStreams > 1000, "3000 random streams into the frame reader: no crash, only whole frames (\(frameCount)), \(refusedStreams) refused")
+}
+do {
+    var g = Generator(seed: seed ^ 0xde5c)
+    var accepted = 0, ok = true
+    let valid = Array(ctaphid)
+    for round in 0..<20000 {
+        var d: [UInt8]
+        if round % 2 == 0 {
+            d = g.bytes(g.int(80))
+        } else {
+            d = valid
+            for _ in 0..<(1 + g.int(4)) {
+                switch g.int(3) {
+                case 0: d[g.int(d.count)] = UInt8(truncatingIfNeeded: g.next() >> 40)
+                case 1: d.insert(UInt8(truncatingIfNeeded: g.next() >> 40), at: g.int(d.count + 1))
+                default: if d.count > 1 { d.remove(at: g.int(d.count)) }
+                }
+            }
+        }
+        if FIDODevicePolicy.supportsDescriptor(Data(d)) {
+            accepted += 1
+            // Whatever it accepts names FIDO's page and one application collection.
+            ok = ok && d.contains(0xa1) && d.contains(0xc0) && d.contains(0xf1)
+        }
+    }
+    expect(ok && FIDODevicePolicy.supportsDescriptor(ctaphid),
+           "20000 random and mutated report descriptors: no crash; \(accepted) of the mutations still CTAPHID's layout")
+}
+do {
+    var g = Generator(seed: seed ^ 0x9e9d)
+    var ok = true, refused = 0
+    for _ in 0..<500 {
+        var p = FIDOPendingRequests()
+        for _ in 0..<200 {
+            var r = g.report()
+            if g.chance(30) { r[0] = 0; r[1] = 0; r[2] = 0; r[3] = UInt8(g.int(20)) }   // few channels: requests pile up
+            if g.chance(50) {
+                if (try? p.sent(r)) == nil { refused += 1 }
+            } else {
+                p.received(r)
+            }
+        }
+        let out = p.cancellationReports(nonce: [UInt8](repeating: 7, count: 8))
+        ok = ok && out.count <= 16 + 2 * 16 && out.allSatisfy { $0.count == 64 && FIDOCommandPolicy.refusal($0) == nil }
+    }
+    expect(ok && refused > 0, "random reports both ways into the open-request list: at most 16 locks and 16 channels to clean up (\(refused) refused past 16)")
+}
+do {
+    var g = Generator(seed: seed ^ 0x40c0)
+    var ok = true, frames = 0
+    for _ in 0..<300 {
+        let h = Host(keys: [1])
+        var now = 0.0
+        for _ in 0..<80 {
+            now += Double(g.int(1500)) / 1000
+            let f: FIDOFrame
+            switch g.int(10) {
+            case 0: f = .hello(g.bytes(16))
+            case 1: f = .ping
+            case 2: f = .bye
+            default:
+                var r = g.report()
+                if g.chance(50) { r[4] = r[4] | 0x80 }
+                f = .report(r)
+            }
+            do {
+                // Noise around the frame now and then; the channel may end.
+                try h.core.receive((g.chance(10) ? g.bytes(g.int(9)) : []) + f.bytes, at: at(now))
+                frames += 1
+            } catch { break }
+            try? h.core.tick(at: at(now))
+            ok = ok && h.core.output.bytes.count <= FIDOOutputBuffer.limit
+            if g.chance(60) { h.drain() }
+        }
+        _ = h.core.shutdown()
+        for key in h.mac.opened {
+            // What reached a key: FIDO's own commands and continuation packets only, and it was given back.
+            ok = ok && key.closes == 1 && key.writes.allSatisfy { $0.count == 64 && FIDOCommandPolicy.refusal($0) == nil }
+        }
+    }
+    expect(ok && frames > 10000, "random frames into the host's rules: \(frames) taken, no crash, nothing but FIDO's commands reached a key, every key given back")
+}
+
 if failures > 0 { print("\(failures) failed"); exit(1) }
 print("all passed")

@@ -33,6 +33,10 @@ FIDO messages through, so it needs no USB passthrough.
 - Only USB keys with FIDO's standard layout (64-byte HID reports). Keys on
   Bluetooth or NFC, and the Mac's Touch ID, stay with macOS. Any other USB
   device is never touched.
+- Only FIDO's own messages reach the key. A maker's own commands (YubiKey
+  Manager's or Nitrokey's settings, firmware updates) are refused in the VM:
+  use those tools on the Mac. The key's other parts (OTP, smart card) stay
+  with macOS too.
 
 ## When it does not work
 
