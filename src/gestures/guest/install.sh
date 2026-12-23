@@ -50,10 +50,17 @@ fi
 # pinch, were a two-finger tap there: a right click. Unless you set it yourself
 # (a line that is not a comment; an hl.device table for it over several lines is
 # not seen: OmacVM's line is added too, and the one that loads later wins).
+NOTAP='hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)", tap_to_click = false })'
 if ! grep -Eq '^[[:space:]]*hl\.device\(.*magic-trackpad-\(omacvm\).*tap_to_click' \
     < <(home_run cat -- "$H"/.config/hypr/*.lua 2>/dev/null); then
   printf '%s\n' '-- OmacVM taps: no tap-to-click on the virtual trackpad (the Mac'"'"'s taps and clicks still count).' \
-    'hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)", tap_to_click = false })' | home_append "$I"
+    "$NOTAP" | home_append "$I"
+fi
+# Nor do its copies, which an app makes that takes every input device for itself
+# (omacvm_glide.lua, #902); not beside a tap setting of yours, for it or for a copy.
+if home_grep "$I" -qxF "$NOTAP" && ! grep -Eq '^[[:space:]]*[^[:space:]-].*magic-trackpad-\(omacvm\)-.*tap_to_click' \
+    < <(home_run cat -- "$H"/.config/hypr/*.lua 2>/dev/null); then
+  echo 'for copy = 1, 9 do hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)-" .. copy, tap_to_click = false }) end' | home_append "$I"
 fi
 # Omarchy turns the workspace animation off, so a swipe jumped to the next
 # workspace when the fingers lifted. Slide like Spaces, unless you set your own.

@@ -736,6 +736,9 @@ The less obvious ones, with causes and where the fix lives, are in
   `apple-inc.-magic-trackpad-(omacvm)`, gestures/guest/install.sh). Omarchy 4.5
   keeps Hyprland's default (on): scroll momentum lifts the two still fingers when
   macOS calls a pinch, a two-finger tap, so every pinch began with a right click.
+- An `hl.device` setting for the virtual trackpad goes to its copies too
+  (`…-(omacvm)-1`, `-2`): an app that takes every input device for itself
+  makes them, and Hyprland matches the whole name (#902).
 - Do not count on `/usr/local/bin` to replace an Omarchy command: Omarchy's
   `envs.lua` puts `$OMARCHY_PATH/bin` first on the session's PATH (`hl.env`,
   4.0 and 4.5), so the menu, the keys and the shell run Omarchy's. Link the

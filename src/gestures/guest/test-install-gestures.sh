@@ -80,6 +80,44 @@ run
 grep -v 'fingers = 3' "$I" > "$T/i" && cat "$T/i" > "$I"
 run
 check 'grep -q "^-- OmacVM trackpad: the Mac" "$I" && [[ $(lines 3) == 1 && $(notap) == 1 ]]' "a swipe added after the tap line: with its header"
+# Another app's copies of the trackpad (…-1, …-2 in Hyprland) get the trackpad's settings (#902).
+# LUA: a Lua 5.5 (CI's guest job builds one); else lua on PATH, if any.
+LUA=${LUA:-$(command -v lua || true)}
+if [[ -n $LUA ]]; then
+  cat > "$T/device.lua" <<'EOF'
+-- device.lua NAME FILE...: what Hyprland has for the device NAME after these files (it looks a name up as it is).
+local set, noop = {}, function() end
+hl = setmetatable({ device = function(t)
+  set[t.name] = set[t.name] or {}
+  for k, v in pairs(t) do set[t.name][k] = v end
+end }, { __index = function() return noop end })
+o = { window = noop }
+for i = 2, #arg do dofile(arg[i]) end
+local d = set[arg[1]] or {}
+print("natural " .. tostring(d.natural_scroll) .. ", " .. tostring(d.accel_profile) .. ", factor " ..
+      tostring(d.scroll_factor) .. ", tap " .. tostring(d.tap_to_click))
+EOF
+  device() { HOME=$T/home/u "$LUA" "$T/device.lua" "apple-inc.-magic-trackpad-(omacvm)$1" "$I" "$HERE/omacvm_glide.lua" 2>&1; }
+  : > "$I"
+  run
+  own=$(device "")
+  check '[[ $own == "natural true, flat, factor "[0-9]*", tap false" ]]' "the trackpad: $own"
+  for n in 1 2; do
+    copy=$(device "-$n")
+    check '[[ $copy == "$own" ]]' "... its copy -$n: $copy"
+  done
+  # The line of an older OmacVM is there: the copies' line comes with the next Update VM, once.
+  sed 's/^for copy/-- for copy/' "$I" > "$T/i" && cat "$T/i" > "$I"
+  run; run
+  check '[[ $(notap) == 1 && $(device "-1") == "$own" && $(grep -c "^for copy" "$I") == 1 ]]' "an older OmacVM's line (the copies' commented out): the copies' added once"
+  sed 's/\(for copy.*tap_to_click = \)false/\1true/' "$I" > "$T/i" && cat "$T/i" > "$I"
+  run
+  check '[[ $(device "-1") == *"tap true" ]]' "... edited by the user: kept"
+  printf '%s\n' 'hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)", tap_to_click = true })' > "$I"
+  run
+  check '[[ $(device "") == *"tap true" && $(device "-1") != *"tap false" ]]' "the user's own tap setting: no line for the copies"
+else echo "skip the trackpad's copies (no lua; LUA=path)"
+fi
 # LUAC: a Lua 5.5 luac (CI's guest job builds one); else luac on PATH, if any.
 LUAC=${LUAC:-$(command -v luac || true)}
 if [[ -n $LUAC ]]; then
