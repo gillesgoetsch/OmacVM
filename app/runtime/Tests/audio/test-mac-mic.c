@@ -248,7 +248,6 @@ int main(void)
     alive = true;
     running = false;
     uptime += NSEC_PER_SEC - 1;
-    expect(mac_mic_quiet(mic) == NSEC_PER_SEC - 1, "quiet since its last sound");
     expect(!mac_mic_lost(mic), "no sound for less than 1 s: the recording stays");
     uptime++;
     expect(mac_mic_lost(mic), "the IO stopped by itself: start again after 1 s");

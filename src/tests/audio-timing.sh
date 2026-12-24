@@ -196,7 +196,7 @@ microphone() {   # LOG_LINE... -> the status check.sh prints
   out=$(eval "$(sed -n '/^if .*-f \$miclog ]]; then$/,/^fi$/p' "$CHECK" | sed '/^fi$/q')")
   rm -f "$miclog"; echo "$out"
 }
-REFUSED="OmacVM: OmacVM: sound: the Mac's microphone did not start (AudioDeviceStart: 268451843); the guest records silence until it does"
+REFUSED="OmacVM: OmacVM: sound: the Mac's microphone did not start (AudioDeviceStart: 268451843); trying again every second"
 WORKS="OmacVM: info: OmacVM: sound: the Mac's microphone works again"
 check "check.sh: a microphone that did not start is named with its error" \
   grep -q "^bad:the Mac's microphone did not start (AudioDeviceStart: 268451843): allow" <<<"$(microphone "$WORKS" "$REFUSED")"
