@@ -256,7 +256,9 @@ pip_sha256=71138adf1f4ca900cdb7d289c21b7494329f2332b6d85f0e1c42108c0384ed3e
 # The published bottle targets Tahoe; lowering only QEMU's target is insufficient.
 virgl_source_root=virglrenderer-1.3.0
 virgl_archive_name="$virgl_source_root.tar.gz"
-virgl_url="https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.3.0/$virgl_archive_name"
+# Buildroot's copy of GitLab's archive. GitLab has packed it anew (seen in
+# December 2026): the same files, but no longer the pinned checksum.
+virgl_url="https://sources.buildroot.net/virglrenderer/$virgl_archive_name"
 virgl_sha256=065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3
 # The tap's patches and tests at a commit, not its tag: v1.0.42 was moved on
 # 2026-10-18 (only its CI file and the formula's checksums changed, the
