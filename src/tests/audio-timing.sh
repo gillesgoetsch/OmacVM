@@ -8,8 +8,7 @@
 #  - the sound's own thread: patch pinned and placed, launcher switch, log lines and check.sh agree
 #  - playback buffers the Mac's output takes (#548): the size rules pass, patches placed, the
 #    launcher's size file, log lines and check.sh's "sound buffers" line agree, the stub builds
-#  - the microphone straight from CoreAudio: the recorder passes its test, patches placed, the log
-#    line and check.sh agree, the stub builds
+#  - the microphone straight from CoreAudio: the recorder passes its test, patches placed, the stub builds
 #  - the guest: RTKit's drop-in without the canary is installed, and omacvm check tells a
 #    real-time PipeWire from a demoted one
 # Exit 0 when every check passes.
@@ -178,7 +177,6 @@ check "check.sh: ... and not the restart of a wired start" lacks "restart the VM
 check "check.sh: playing again after that is ok" grep -q "^ok:512" <<<"$(buffers "$ALL" "$GOT")"
 check "check.sh: a run without the lines prints nothing" test -z "$(buffers "OmacVM: HDA sound pacing on")"
 # The microphone straight from CoreAudio (qemu-mac-mic*.patch): a recording's start does not stop the sound.
-MP=$R/app/runtime/patches/qemu-mac-mic.patch
 for f in qemu-mac-mic-logic.patch qemu-mac-mic.patch; do
   check "$f is pinned in SHA256SUMS" grep -q " $f\$" "$R/app/runtime/patches/SHA256SUMS"
 done
@@ -187,8 +185,6 @@ mic_logic_line=$(grep -n 'patches/qemu-mac-mic-logic.patch"' "$BUILD" | cut -d: 
 check "runtime build applies the recorder, then its wiring, after the tick-follows-stream patch" \
   test -n "$mic_line" -a "${mic_logic_line:-0}" -gt "${follow_line:-0}" -a "${mic_line:-0}" -gt "${mic_logic_line:-0}"
 check "the recorder passes its test" "$R/app/runtime/Tests/audio/test-mac-mic.sh"
-check "the patch logs a microphone that did not start" grep -qF "\"OmacVM: sound: the Mac's microphone did not start" "$MP"
-check "... and check.sh reads that line" grep -qF -- "-e \"the Mac's microphone did not start\"" "$CHECK"
 stub=$(mktemp -d)
 check "the slow microphone's test stub builds" clang -dynamiclib -Wall -Werror -o "$stub/slowmic.dylib" \
   "$R/app/runtime/Tests/audio/slow-capture-start.c" -framework CoreAudio

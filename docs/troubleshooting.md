@@ -2167,20 +2167,20 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
 
 ## 68. app: music stops for a moment when a recording starts (3.8.1 and older)
 
-- **Symptom:** the sound that the VM plays stops each time a program in the VM
-  starts to record, for about half a second with the microphone of a USB
-  display. It plays on by itself, and the end of a recording is not heard.
+- **Symptom:** each time a program in the VM starts recording, the VM's sound
+  stops for a moment, about half a second with a USB display's microphone. It
+  resumes on its own. Stopping a recording causes no gap.
 - **Cause:** QEMU played and recorded through SDL, which uses CoreAudio's
-  AudioQueues for both. macOS runs all AudioQueues of a program on one serial
-  queue. The start of the recording stays on it until the microphone runs, and
-  the callback that fetches the next sound to play waits for it. So the gap is
-  as long as the microphone takes to start.
-- **Fix (after 3.8.1):** QEMU records straight from the microphone's device
-  (`qemu-mac-mic.patch`), which has no part in that queue. Needs the app
-  update. Nothing changes in the VM.
-- **Not covered:** a Bluetooth headset that is the Mac's microphone too. macOS
-  changes such a headset to its call mode for a recording, which is heard as
-  well. Choose another microphone in System Settings › Sound › Input.
+  AudioQueues for both. macOS runs all of a program's AudioQueues on one
+  serial queue. Starting a recording blocks that queue until the microphone is
+  running. The callback that fetches the next audio to play waits behind it.
+  The gap lasts as long as the microphone takes to start.
+- **Fix (after 3.8.1):** QEMU now records directly from the microphone device
+  (`qemu-mac-mic.patch`), which does not use that queue. Needs the app update.
+  Nothing changes in the VM.
+- **Not covered:** a Bluetooth headset that is also the Mac's microphone.
+  macOS switches the headset to call mode when recording. You still hear that.
+  Choose another microphone in System Settings › Sound › Input.
 - **Check:** `app/runtime/Tests/audio/record-gap.py` in the VM.
 - **Where:** `app/runtime/patches/qemu-mac-mic.patch` and
   `qemu-mac-mic-logic.patch`, `app/runtime/Tests/audio/test-mac-mic.sh`.

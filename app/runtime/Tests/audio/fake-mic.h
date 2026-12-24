@@ -8,7 +8,8 @@
 //                       FAKE_MIC_REAL for the Mac's own
 //   fake_mic_start(n)   blocks for as long as the start takes; an error fails it
 //   fake_mic_sound(n, sound, frames)  fills the next FAKE_MIC_FRAMES frames,
-//                       stereo, 48 kHz; on a thread of the microphone's own
+//                       stereo; on a thread of the microphone's own
+// It may change fake_mic_rate, 48 kHz, before a recording starts.
 #include <CoreAudio/CoreAudio.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -17,8 +18,10 @@
 #include <unistd.h>
 
 enum { FAKE_MIC_REAL = -2, FAKE_MIC_NONE = -1, FAKE_MICS = 2,
-       FAKE_MIC_FRAMES = 512, FAKE_MIC_RATE = 48000,
+       FAKE_MIC_FRAMES = 512,
        FAKE_MIC_DEVICE = 990001, FAKE_MIC_STREAM = 990011 };
+
+static int fake_mic_rate = 48000;
 
 static int fake_mic_default(void);
 static OSStatus fake_mic_start(int n);
@@ -49,7 +52,7 @@ static void *fake_mic_run(void *opaque)
     while (mic->running) {
         uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 
-        next += FAKE_MIC_FRAMES * NSEC_PER_SEC / FAKE_MIC_RATE;
+        next += FAKE_MIC_FRAMES * NSEC_PER_SEC / fake_mic_rate;
         if (next > now) {
             usleep((useconds_t)((next - now) / 1000));
         }
@@ -68,13 +71,14 @@ static OSStatus fake_mic_get(AudioObjectID object,
     AudioObjectPropertySelector what = address->mSelector;
 
     if (object == kAudioObjectSystemObject &&
-        what == kAudioHardwarePropertyDefaultInputDevice &&
-        fake_mic_default() != FAKE_MIC_REAL) {
+        what == kAudioHardwarePropertyDefaultInputDevice) {
         int n = fake_mic_default();
 
-        *(AudioObjectID *)value = n == FAKE_MIC_NONE ? kAudioObjectUnknown :
-                                  FAKE_MIC_DEVICE + (AudioObjectID)n;
-        return noErr;
+        if (n != FAKE_MIC_REAL) {
+            *(AudioObjectID *)value = n == FAKE_MIC_NONE ?
+                kAudioObjectUnknown : FAKE_MIC_DEVICE + (AudioObjectID)n;
+            return noErr;
+        }
     }
     if (fake_mic_of(object) && what == kAudioDevicePropertyDeviceIsAlive) {
         *(UInt32 *)value = fake_mic_default() != FAKE_MIC_NONE;
@@ -88,7 +92,7 @@ static OSStatus fake_mic_get(AudioObjectID object,
     if (object == FAKE_MIC_STREAM &&
         what == kAudioStreamPropertyVirtualFormat) {
         *(AudioStreamBasicDescription *)value = (AudioStreamBasicDescription) {
-            FAKE_MIC_RATE, kAudioFormatLinearPCM,
+            fake_mic_rate, kAudioFormatLinearPCM,
             kAudioFormatFlagsNativeFloatPacked,
             2 * sizeof(float), 1, 2 * sizeof(float), 2, 32, 0
         };

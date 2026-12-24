@@ -110,6 +110,7 @@ static uint32_t my_open(const char *dev, int rec, const Spec *want, Spec *have, 
     play_cb = want->callback;
     w.callback = play;
     uint32_t id = SDL_OpenAudioDevice(dev, rec, &w, have, allow);
+    if (id && have) fake_mic_rate = have->freq;   // the loopback records at the rate that it plays
     if (stats && have) {
         fprintf(stats, "open freq=%d fmt=0x%x ch=%u samples=%u\n", have->freq, have->format,
                 have->channels, have->samples);

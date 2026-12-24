@@ -12,7 +12,7 @@
 enum { SYSTEM = kAudioObjectSystemObject, MIC_A = 10, MIC_B = 20, SPEAKER = 30 };
 
 static AudioObjectID default_input;
-static bool alive;
+static bool alive, two_streams;
 static AudioStreamBasicDescription format;
 static OSStatus start_error;
 static int start_cycles, stops, destroys;
@@ -20,23 +20,32 @@ static AudioDeviceIOProc io;
 static void *io_opaque;
 static unsigned long fed;
 
-/* One IO cycle: a 200 Hz tone, each channel louder than the one before. */
+/*
+ * One IO cycle: a 200 Hz tone, each channel louder than the one before. Two
+ * streams have one channel each.
+ */
 static void cycle(AudioObjectID device, UInt32 frames)
 {
     static float sound[512 * 8];
-    UInt32 channels = format.mChannelsPerFrame;
-    AudioBufferList list = {
-        1, { { channels, frames * format.mBytesPerFrame, sound } }
+    UInt32 channels = two_streams ? 2 : format.mChannelsPerFrame;
+    UInt32 bytes = frames * format.mBytesPerFrame;
+    struct {
+        AudioBufferList first;
+        AudioBuffer second;
+    } list = {
+        { two_streams ? 2 : 1, { { format.mChannelsPerFrame, bytes, sound } } },
+        { 1, bytes, sound + frames }
     };
     AudioTimeStamp now = { 0 };
 
     for (UInt32 i = 0; i < frames; i++, fed++) {
         for (UInt32 c = 0; c < channels; c++) {
-            sound[i * channels + c] = (c + 1) * 0.1f *
+            sound[two_streams ? c * frames + i : i * channels + c] =
+                (c + 1) * 0.1f *
                 (float)sin(2 * M_PI * 200 * fed / format.mSampleRate);
         }
     }
-    io(device, &now, &list, &now, &list, &now, io_opaque);
+    io(device, &now, &list.first, &now, &list.first, &now, io_opaque);
 }
 
 static OSStatus fake_get(AudioObjectID object,
@@ -62,8 +71,10 @@ static OSStatus fake_get(AudioObjectID object,
             object == MIC_A ? CFSTR("Built-in") : CFSTR("Display"));
         return noErr;
     case kAudioDevicePropertyStreams:
-        *(AudioObjectID *)value = object + 1;
-        *size = object == SPEAKER ? 0 : sizeof(AudioObjectID);
+        ((AudioObjectID *)value)[0] = object + 1;
+        ((AudioObjectID *)value)[1] = object + 2;
+        *size = object == SPEAKER ? 0 :
+                (two_streams ? 2 : 1) * sizeof(AudioObjectID);
         return noErr;
     case kAudioDevicePropertyDeviceIsAlive:
         *(UInt32 *)value = alive;
@@ -247,6 +258,19 @@ int main(void)
            "four channels: the first two are left and right");
     default_input = MIC_A;
     expect(!mac_mic_stale(mic), "a named one does not follow the default");
+    mac_mic_stop(mic);
+
+    two_streams = true;
+    mic = start(NULL, 44100, 1);
+    for (int i = 0; i < 20; i++) {
+        cycle(MIC_A, 512);
+    }
+    expect(near(peak(0), 3277) && near(peak(1), 6554) && unbroken(),
+           "two streams of one channel: left and right");
+    expect(!mac_mic_stale(mic), "two streams: the recording stays");
+    two_streams = false;
+    expect(mac_mic_stale(mic), "the second stream is gone: start again");
+    cycle(MIC_A, 512);
     mac_mic_stop(mic);
 
     mic = start("Gone", 48000, 1);

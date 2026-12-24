@@ -1,6 +1,6 @@
 // Test for qemu-mac-mic.patch: a made-up microphone for QEMU that starts
 // slowly, fails, goes away or changes, so the VM's behaviour can be checked
-// without a microphone and without macOS's permission.
+// without a microphone.
 //
 // The Mac's default input becomes a tone whose AudioDeviceStart takes
 // SLOWMIC_MS milliseconds (default 400). The first character of the file
@@ -23,6 +23,10 @@
 //
 //   open -n --env OMACVM_RESOURCES=<folder> --env SLOWMIC_MS=7000 \
 //     dist/OmacVM.app --args --start --vm "<test VM>"
+//
+// The app starts QEMU without a recording device while macOS does not let the
+// app use the microphone. A QEMU started by hand with the same -audiodev and
+// in.voices left out needs no permission.
 //
 // Expected: record-gap.py in the VM finds no gap in the playback. A recording
 // is silent until the microphone runs, and again while it is gone; after "0"
@@ -69,6 +73,6 @@ static void fake_mic_sound(int n, float *sound, int frames)
 
     for (int i = 0; i < frames; i++, at[n]++) {
         sound[2 * i] = sound[2 * i + 1] = 0.05f + (n ? 0.7f : 0.3f) *
-            (float)cos(2 * M_PI * 1000 * at[n] / FAKE_MIC_RATE);
+            (float)cos(2 * M_PI * 1000 * at[n] / fake_mic_rate);
     }
 }

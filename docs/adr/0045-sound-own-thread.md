@@ -124,21 +124,22 @@ frames within the run-to-run spread (3-89 vs 37-189 per 2 minutes; earlier
 
 ## After 3.8.1: the microphone straight from CoreAudio
 
-SDL played and recorded with AudioQueues, and AudioToolbox runs all of a
-process's AudioQueues on one serial queue. `AudioQueueStart()` of a recording
-stays on it until `AudioDeviceStart()` returns, and the playback's callback
-waits for it. So each recording stopped the VM's sound for as long as the
-microphone took to start, about 0.45 s with a USB display's. The capture
-thread now records from an IOProc of the device (`qemu-mac-mic.patch`).
-Playback stays with SDL.
+SDL played and recorded through AudioQueues. AudioToolbox runs all of a
+process's AudioQueues on one serial queue. Calling `AudioQueueStart()` for
+recording blocks that queue until `AudioDeviceStart()` returns. The playback
+callback waits behind it. Each recording stopped the VM's sound for as long as
+the microphone took to start, about 0.45 s with a USB display's microphone.
+The capture thread now records through a device IOProc (`qemu-mac-mic.patch`).
+Playback stays on SDL.
 
-- An AUHAL audio unit has no part in that queue either (measured), but needs
-  more code for the same sound.
-- Two SDL queues in two processes would work too, at the cost of a second
-  process with the microphone's permission.
-- CoreAudio direct for playback (option 3 above) would have fixed it as well.
-  It is the larger change and is still open. Its recording half is this one.
-- The guest still records silence until the microphone runs. That time is the
-  device's own, and the recorder adds about 12 ms to it.
+- Measurements showed an AUHAL audio unit avoids that queue too. It needs more
+  code for the same sound.
+- Two SDL queues in separate processes would work too, at the cost of a second
+  process with microphone permission.
+- Using CoreAudio directly for playback (option 3 above) would have fixed it
+  too. That is the larger change and remains open. This patch covers its
+  recording half.
+- The guest still records silence until the microphone starts. That delay
+  comes from the device itself. The recorder adds about 12 ms.
 
 The measurements are in `app/runtime/Tests/audio/README.md`.

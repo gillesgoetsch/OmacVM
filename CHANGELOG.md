@@ -5,10 +5,9 @@ in more words.
 
 ## Unreleased
 
-- **Music plays on when a recording starts.** Each time a program in the VM started to record, the
-  sound that the VM was playing stopped until the Mac's microphone ran, about half a second with a
-  USB display's. It no longer stops, and a microphone that drops out during a recording is picked up
-  again by itself.
+- **Music keeps playing when a recording starts.** When a program in the VM records, sound no longer
+  stops while the Mac's microphone starts up, about half a second with a USB display mic. If a
+  microphone drops out mid-recording, OmacVM picks it up again.
 
 ## 3.8.1
 
