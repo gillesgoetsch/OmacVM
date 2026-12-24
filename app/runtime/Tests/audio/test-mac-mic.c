@@ -12,7 +12,8 @@
 enum { SYSTEM = kAudioObjectSystemObject, MIC_A = 10, MIC_B = 20, SPEAKER = 30 };
 
 static AudioObjectID default_input;
-static bool alive, two_streams;
+static bool alive, running, two_streams, second_disabled;
+static uint64_t uptime;
 static AudioStreamBasicDescription format;
 static OSStatus start_error;
 static int start_cycles, stops, destroys;
@@ -22,7 +23,7 @@ static unsigned long fed;
 
 /*
  * One IO cycle: a 200 Hz tone, each channel louder than the one before. Two
- * streams have one channel each.
+ * streams have one channel each. A disabled one has a size but no data.
  */
 static void cycle(AudioObjectID device, UInt32 frames)
 {
@@ -34,7 +35,7 @@ static void cycle(AudioObjectID device, UInt32 frames)
         AudioBuffer second;
     } list = {
         { two_streams ? 2 : 1, { { format.mChannelsPerFrame, bytes, sound } } },
-        { 1, bytes, sound + frames }
+        { 1, bytes, second_disabled ? NULL : sound + frames }
     };
     AudioTimeStamp now = { 0 };
 
@@ -79,6 +80,9 @@ static OSStatus fake_get(AudioObjectID object,
     case kAudioDevicePropertyDeviceIsAlive:
         *(UInt32 *)value = alive;
         return noErr;
+    case kAudioDevicePropertyDeviceIsRunning:
+        *(UInt32 *)value = running;
+        return noErr;
     case kAudioStreamPropertyVirtualFormat:
         memcpy(value, &format, sizeof(format));
         return noErr;
@@ -122,6 +126,13 @@ static OSStatus fake_destroy(AudioObjectID device, AudioDeviceIOProcID id)
     return noErr;
 }
 
+static uint64_t fake_uptime(clockid_t clock)
+{
+    (void)clock;
+    return uptime;
+}
+
+#define clock_gettime_nsec_np fake_uptime
 #define AudioObjectGetPropertyData fake_get
 #define AudioDeviceCreateIOProcID fake_create
 #define AudioDeviceStart fake_start
@@ -130,7 +141,7 @@ static OSStatus fake_destroy(AudioObjectID device, AudioDeviceIOProcID id)
 #include "omacvm-mac-mic.h"
 
 static int failures;
-static int16_t heard[2 * 48000];
+static int16_t heard[2 * 3 * 48000];
 static size_t heard_frames;
 
 static void expect(bool ok, const char *what)
@@ -164,6 +175,7 @@ static MacMic *start(const char *name, double rate, UInt32 channels)
         rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked,
         4 * channels, 1, 4 * channels, channels, 32, 0
     };
+    uptime += 100 * NSEC_PER_SEC;
     fed = heard_frames = 0;
     stops = destroys = 0;
     return mac_mic_start(name, &want, sound, NULL, &step, &err);
@@ -209,12 +221,11 @@ int main(void)
     MacMic *mic;
 
     default_input = MIC_A;
-    alive = true;
+    alive = running = true;
 
     start_cycles = 3;
     mic = start(NULL, 48000, 1);
-    expect(mic && mic->device == MIC_A && mic->follows_default,
-           "no name: the Mac's default input");
+    expect(mic && mic->device == MIC_A, "no name: the Mac's default input");
     expect(heard_frames == 3 * 512, "sound before the start returns is kept");
     for (int i = 0; i < 20; i++) {
         cycle(MIC_A, 512);
@@ -224,32 +235,64 @@ int main(void)
            "one channel is heard left and right");
     expect(unbroken(), "no break in the sound");
 
-    expect(!mac_mic_stale(mic), "nothing changed: the recording stays");
+    expect(!mac_mic_stale(mic, NULL) && !mac_mic_lost(mic),
+           "nothing changed: the recording stays");
     default_input = MIC_B;
-    expect(mac_mic_stale(mic), "another default input: start again");
+    expect(mac_mic_stale(mic, NULL), "another default input: start again");
     default_input = MIC_A;
     format.mSampleRate = 24000;
-    expect(mac_mic_stale(mic), "another format: start again");
+    expect(mac_mic_stale(mic, NULL), "another format: start again");
     format.mSampleRate = 48000;
     alive = false;
-    expect(mac_mic_stale(mic), "the device is gone: start again");
+    expect(mac_mic_lost(mic), "the device is gone: start again");
     alive = true;
+    running = false;
+    uptime += NSEC_PER_SEC - 1;
+    expect(!mac_mic_lost(mic), "no sound for less than 1 s: the recording stays");
+    uptime++;
+    expect(mac_mic_lost(mic), "the IO stopped by itself: start again after 1 s");
+    running = true;
+    expect(!mac_mic_lost(mic), "a pause while it runs: the recording stays");
+    cycle(MIC_A, 512);
+    uptime += 5 * NSEC_PER_SEC - 1;
+    expect(!mac_mic_lost(mic), "... for less than 5 s since the last sound");
+    uptime++;
+    expect(mac_mic_lost(mic), "... and starts again after 5 s");
     mac_mic_stop(mic);
     expect(stops == 1 && destroys == 1, "a stop ends the device's IO");
 
     start_cycles = 0;
-    mic = start(NULL, 24000, 1);
-    for (int i = 0; i < 40; i++) {
-        cycle(MIC_A, 480);
-    }
-    expect(heard_frames <= 2 * fed && heard_frames + 480 > 2 * fed,
-           "24 kHz (AirPods): all of it but the last 10 ms");
-    expect(near(peak(0), 3277) && unbroken(),
-           "24 kHz: no break in the sound");
+    mic = start(NULL, 48000, 1);
+    running = false;
+    uptime += 5 * NSEC_PER_SEC - 1;
+    expect(!mac_mic_lost(mic), "its first sound takes long: the recording stays");
+    uptime++;
+    expect(mac_mic_lost(mic), "no sound for 5 s after the start: start again");
+    running = true;
     mac_mic_stop(mic);
 
+    /* Bluetooth headsets in a call. The converter keeps the last 20 ms. */
+    for (int rate = 8000; rate <= 24000; rate += 8000) {
+        UInt32 times = 48000 / rate;
+        char what[64];
+
+        mic = start(NULL, rate, 1);
+        for (int i = 0; i < 40; i++) {
+            cycle(MIC_A, 480);
+        }
+        snprintf(what, sizeof(what), "%d kHz: every frame, no break",
+                 rate / 1000);
+        expect(heard_frames <= times * fed &&
+               heard_frames + 960 > times * fed && near(peak(0), 3277) &&
+               unbroken(), what);
+        snprintf(what, sizeof(what), "%d kHz: a cycle is %u frames",
+                 rate / 1000, 480 * times);
+        expect(mic->cycle == 480 * times, what);
+        mac_mic_stop(mic);
+    }
+
     mic = start("Display", 48000, 4);
-    expect(mic && mic->device == MIC_B && !mic->follows_default,
+    expect(mic && mic->device == MIC_B,
            "a name: the microphone of that name, not the speaker");
     for (int i = 0; i < 20; i++) {
         cycle(MIC_B, 512);
@@ -257,7 +300,9 @@ int main(void)
     expect(near(peak(0), 3277) && near(peak(1), 6554),
            "four channels: the first two are left and right");
     default_input = MIC_A;
-    expect(!mac_mic_stale(mic), "a named one does not follow the default");
+    expect(!mac_mic_stale(mic, "Display"),
+           "a named one does not follow the default");
+    expect(mac_mic_stale(mic, "Built-in"), "another name: start again");
     mac_mic_stop(mic);
 
     two_streams = true;
@@ -267,14 +312,24 @@ int main(void)
     }
     expect(near(peak(0), 3277) && near(peak(1), 6554) && unbroken(),
            "two streams of one channel: left and right");
-    expect(!mac_mic_stale(mic), "two streams: the recording stays");
+    expect(!mac_mic_stale(mic, NULL), "two streams: the recording stays");
     two_streams = false;
-    expect(mac_mic_stale(mic), "the second stream is gone: start again");
+    expect(mac_mic_stale(mic, NULL), "the second stream is gone: start again");
     cycle(MIC_A, 512);
     mac_mic_stop(mic);
 
+    two_streams = second_disabled = true;
+    mic = start(NULL, 48000, 1);
+    for (int i = 0; i < 20; i++) {
+        cycle(MIC_A, 512);
+    }
+    expect(heard_frames == fed && near(peak(0), 3277) && near(peak(1), 3277),
+           "the second stream has no data: the first is left and right");
+    two_streams = second_disabled = false;
+    mac_mic_stop(mic);
+
     mic = start("Gone", 48000, 1);
-    expect(mic && mic->device == MIC_A && mic->follows_default,
+    expect(mic && mic->device == MIC_A && !mac_mic_stale(mic, "Gone"),
            "a name that is gone: the Mac's default input");
     mac_mic_stop(mic);
 

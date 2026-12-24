@@ -32,9 +32,10 @@ them (`out.buffer-count=8`, 93 ms).
   can loop playback back into a fake recording device for a round trip
   without a microphone (`jack_iodelay` through `pipewire-jack` in the guest).
 - `slow-capture-start.c`: a library that gives QEMU a made-up microphone which
-  starts slowly, fails, goes away or changes while the VM runs, without a real
-  one and without macOS's permission (`fake-mic.h`, also `sdlprobe.c`'s
-  loopback).
+  starts slowly, fails, goes away, stops by itself without notice or changes
+  while the VM runs, without a real one and without macOS's permission
+  (`fake-mic.h`, also `sdlprobe.c`'s loopback). `SLOWMIC_RATE` sets its
+  sample rate in Hz, such as 8000 for a headset.
 - `record-gap.py`: in the guest, plays silence, records, and prints for each
   recording how long the playback stood still and how long the recording
   began silent.

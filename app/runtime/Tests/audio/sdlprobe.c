@@ -61,7 +61,7 @@ static void play(void *ud, uint8_t *buf, int len) {
     while (z < n && s[2 * (n - 1 - z)] == 0 && s[2 * (n - 1 - z) + 1] == 0) z++;
     if (had_sound && (z == n || z >= 8)) { nunder++; nsilent += z; }
     if (z < n) had_sound = 1;
-    if (fake_mics[0].running) {
+    if (fake_mics_running) {
         for (int i = 0; i < n; i++, ring_w++) {
             ring[2 * (ring_w % RING)] = s[2 * i];
             ring[2 * (ring_w % RING) + 1] = s[2 * i + 1];
@@ -90,7 +90,7 @@ static OSStatus fake_mic_start(int n) {
     ring_r = ring_w;
     return noErr;
 }
-static void fake_mic_sound(int n, float *sound, int frames) {
+static bool fake_mic_sound(int n, float *sound, int frames) {
     (void)n;
     for (int i = 0; i < 2 * frames; i += 2) {
         int some = ring_r < ring_w;
@@ -98,6 +98,7 @@ static void fake_mic_sound(int n, float *sound, int frames) {
         sound[i + 1] = some ? ring[2 * (ring_r % RING) + 1] / 32768.0f : 0;
         ring_r += some;
     }
+    return true;
 }
 
 static uint32_t my_open(const char *dev, int rec, const Spec *want, Spec *have, int allow) {

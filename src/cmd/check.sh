@@ -394,6 +394,10 @@ d=$(app_dir "$VM" 2>/dev/null) && miclog="$d/logs/qemu.log"; micapp="OmacVM"
 if [[ -n $miclog && -f $miclog ]]; then
   if grep -q -e "Failed to start input audio queue" -e "SDL_OpenAudioDevice for recording failed" -e "no microphone permission yet" "$miclog"; then
     bad "microphone" "macOS does not let $micapp record: System Settings > Privacy & Security > Microphone, then restart the VM" human
+  # QEMU tries again every second while the VM records, so only its last word counts.
+  elif mic=$(grep -e "the Mac's microphone did not start" -e "the Mac's microphone works again" "$miclog" | tail -1) && [[ $mic == *"did not start ("*")"* ]]; then
+    mic=${mic#*did not start (}
+    bad "microphone" "the Mac's microphone did not start (${mic%%)*}), so the VM records silence: allow $micapp in System Settings > Privacy & Security > Microphone, or choose another input under Sound" human
   else ok "microphone" "no refusal in $micapp's log"; fi
 fi
 # A VM app whose GPU context virglrenderer dropped draws nothing until it

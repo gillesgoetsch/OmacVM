@@ -432,9 +432,12 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   (`qemu-sdl-audio-capture-thread.patch`): the VM keeps running whatever
   CoreAudio does, records silence until the microphone runs, and logs
   `SDL recording device did not start within 5 seconds` when it is slow.
-  After 3.8.1 QEMU records without SDL (finding 68), and a start that fails
-  logs `the Mac's microphone did not start (<call>: <error>)`. `omacvm
-  check` reads the app's log for the refusal (and says to restart).
+  After 3.8.1 QEMU records without SDL (finding 68). A start that fails logs
+  `the Mac's microphone did not start (<call>: <error>)`. `omacvm check`
+  reads `qemu.log` for its "microphone" line. When the permission was
+  missing, it still says to restart the VM. For a failed start, it shows
+  `<call>: <error>` and says to allow OmacVM under Privacy & Security >
+  Microphone or choose another input. Once a later start works, it passes.
 - **Where:** `app/app/Sources/OmacVM/Runner.swift`, `app/app/OmacVM.entitlements`,
   `app/runtime/patches/qemu-sdl-audio-capture-thread.patch`, `src/cmd/check.sh`.
 
@@ -2178,6 +2181,13 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
 - **Fix (after 3.8.1):** QEMU now records directly from the microphone device
   (`qemu-mac-mic.patch`), which does not use that queue. Needs the app update.
   Nothing changes in the VM.
+- **Microphone faults:** if the microphone is unplugged, QEMU starts the Mac's
+  current input at once. If its sound stops by itself, QEMU restarts it after
+  1 s when macOS says it stopped, or after 5 s without sound when macOS still
+  says it is running. Both log `the Mac's microphone is gone or stopped;
+  starting it again` in `qemu.log`. If a start fails, QEMU retries every
+  second. Meanwhile the VM records silence. If a new input cannot start, the
+  old one keeps recording.
 - **Not covered:** a Bluetooth headset that is also the Mac's microphone.
   macOS switches the headset to call mode when recording. You still hear that.
   Choose another microphone in System Settings › Sound › Input.

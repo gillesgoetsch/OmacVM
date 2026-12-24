@@ -185,6 +185,25 @@ mic_logic_line=$(grep -n 'patches/qemu-mac-mic-logic.patch"' "$BUILD" | cut -d: 
 check "runtime build applies the recorder, then its wiring, after the tick-follows-stream patch" \
   test -n "$mic_line" -a "${mic_logic_line:-0}" -gt "${follow_line:-0}" -a "${mic_line:-0}" -gt "${mic_logic_line:-0}"
 check "the recorder passes its test" "$R/app/runtime/Tests/audio/test-mac-mic.sh"
+MP=$R/app/runtime/patches/qemu-mac-mic.patch
+for line in "did not start (%s: %d)" "works again"; do
+  check "it logs 'the Mac's microphone $line'" grep -qF "OmacVM: sound: the Mac's microphone ${line%% (*}" "$MP"
+done
+microphone() {   # LOG_LINE... -> the status check.sh prints
+  local miclog micapp=OmacVM out
+  miclog=$(mktemp); printf '%s\n' "$@" > "$miclog"
+  ok() { echo "ok:$2"; }; bad() { echo "bad:$2"; }
+  out=$(eval "$(sed -n '/^if .*-f \$miclog ]]; then$/,/^fi$/p' "$CHECK" | sed '/^fi$/q')")
+  rm -f "$miclog"; echo "$out"
+}
+REFUSED="OmacVM: OmacVM: sound: the Mac's microphone did not start (AudioDeviceStart: 268451843); the guest records silence until it does"
+WORKS="OmacVM: info: OmacVM: sound: the Mac's microphone works again"
+check "check.sh: a microphone that did not start is named with its error" \
+  grep -q "^bad:the Mac's microphone did not start (AudioDeviceStart: 268451843), so" <<<"$(microphone "$WORKS" "$REFUSED")"
+check "check.sh: one that works again is ok" grep -q "^ok:" <<<"$(microphone "$REFUSED" "$WORKS")"
+check "check.sh: no permission stays its own line" \
+  grep -q "^bad:macOS does not let OmacVM record" <<<"$(microphone "OmacVM: no microphone permission yet: the VM records nothing until its next start")"
+check "check.sh: a log without a refusal is ok" grep -q "^ok:" <<<"$(microphone "$OWN")"
 stub=$(mktemp -d)
 check "the slow microphone's test stub builds" clang -dynamiclib -Wall -Werror -o "$stub/slowmic.dylib" \
   "$R/app/runtime/Tests/audio/slow-capture-start.c" -framework CoreAudio

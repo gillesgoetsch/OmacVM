@@ -6,7 +6,7 @@ device, with no QEMU or SDL in it: the device by name or the Mac's default
 input, its sound converted to the guest's format (AudioConverter; one channel
 is heard left and right, two streams of one channel are left and right), and
 whether a recording has to start again (another default input, another format,
-a device that is gone).
+a device that is gone or whose IO stopped by itself).
 
 Why: see qemu-mac-mic.patch, which uses it.
 
@@ -15,7 +15,7 @@ Test: app/runtime/Tests/audio/test-mac-mic.sh (CI) runs
 app/runtime/Tests/audio/test-mac-mic.c against this header.
 --- /dev/null
 +++ b/audio/omacvm-mac-mic.h
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,354 @@
 +/* SPDX-License-Identifier: MIT */
 +/*
 + * OmacVM: the Mac's microphone, straight from CoreAudio's devices.
@@ -38,6 +38,7 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +#include <stdint.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <time.h>
 +
 +typedef struct MacMic MacMic;
 +
@@ -49,18 +50,30 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    AudioObjectID device;
 +    AudioStreamBasicDescription format; /* see mac_mic_format() */
 +    AudioStreamBasicDescription want;
-+    bool follows_default;               /* the Mac's default input */
 +    AudioDeviceIOProcID proc;
 +    AudioConverterRef converter;
 +    MacMicSound *sound;
 +    void *opaque;
++    uint64_t started_at;                /* ns, when the start returned */
++    _Atomic uint64_t heard_at;          /* ns, the last sound; 0: none yet */
 +    /* The IO thread's: */
++    UInt32 cycle;                       /* an IO cycle, in wanted frames */
 +    const AudioBufferList *input;       /* not yet given to the converter */
 +    _Alignas(16) uint8_t out[4096];
 +};
 +
 +/* The converter has all of this IO cycle's sound. */
 +#define MAC_MIC_CYCLE_DONE 'done'
++
++/* A device that gives no sound for so long has stopped by itself, */
++#define MAC_MIC_STOPPED_NS (1 * NSEC_PER_SEC)
++/* ... or if CoreAudio says that it runs, or it has not had its first yet. */
++#define MAC_MIC_STALLED_NS (5 * NSEC_PER_SEC)
++
++static uint64_t mac_mic_now(void)
++{
++    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++}
 +
 +static OSStatus mac_mic_get(AudioObjectID object,
 +                            AudioObjectPropertySelector selector,
@@ -164,21 +177,36 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    return found;
 +}
 +
++/* The input device NAME, or the Mac's default input without one. */
++static AudioObjectID mac_mic_device(const char *name)
++{
++    AudioObjectID device = name ? mac_mic_named_device(name) :
++                                  kAudioObjectUnknown;
++
++    return device ? device : mac_mic_default_device();
++}
++
 +static OSStatus mac_mic_feed(AudioConverterRef converter, UInt32 *packets,
 +                             AudioBufferList *data,
 +                             AudioStreamPacketDescription **descriptions,
 +                             void *opaque)
 +{
 +    MacMic *mic = opaque;
++    const AudioBuffer *in;
 +
 +    if (!mic->input) {
 +        *packets = 0;
 +        return MAC_MIC_CYCLE_DONE;
 +    }
++    in = mic->input->mBuffers;
 +    data->mNumberBuffers = mac_mic_buffers(mic);
-+    memcpy(data->mBuffers, mic->input->mBuffers,
-+           data->mNumberBuffers * sizeof(data->mBuffers[0]));
-+    *packets = data->mBuffers[0].mDataByteSize / mic->format.mBytesPerFrame;
++    for (UInt32 i = 0; i < data->mNumberBuffers; i++) {
++        /* A disabled stream has a size but no data: use the first one's. */
++        data->mBuffers[i] = in[i].mData &&
++                            in[i].mDataByteSize == in[0].mDataByteSize ?
++                            in[i] : in[0];
++    }
++    *packets = in[0].mDataByteSize / mic->format.mBytesPerFrame;
 +    mic->input = NULL;
 +    return noErr;
 +}
@@ -197,6 +225,9 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +        !input->mBuffers[0].mData || !input->mBuffers[0].mDataByteSize) {
 +        return noErr;
 +    }
++    mic->heard_at = mac_mic_now();
++    mic->cycle = input->mBuffers[0].mDataByteSize / mic->format.mBytesPerFrame *
++                 mic->want.mSampleRate / mic->format.mSampleRate;
 +    mic->input = input;
 +    do {
 +        AudioBufferList out = {
@@ -229,10 +260,9 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +
 +/*
 + * Records from the input device NAME, or from the Mac's default input when
-+ * NAME is NULL or gone (then follows_default is set). Blocks until the device
-+ * runs, for as long as CoreAudio takes; the first sound can come before it
-+ * returns. NULL on failure: *step says what failed, *err with which error (0:
-+ * the Mac has no microphone).
++ * NAME is NULL or gone. Blocks until the device runs, for as long as CoreAudio
++ * takes; the first sound can come before it returns. NULL on failure: *step
++ * says what failed, *err with which error (0: the Mac has no microphone).
 + */
 +static MacMic *mac_mic_start(const char *name,
 +                             const AudioStreamBasicDescription *want,
@@ -250,11 +280,7 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    mic->want = *want;
 +    mic->sound = sound;
 +    mic->opaque = opaque;
-+    mic->device = name ? mac_mic_named_device(name) : kAudioObjectUnknown;
-+    if (!mic->device) {
-+        mic->device = mac_mic_default_device();
-+        mic->follows_default = true;
-+    }
++    mic->device = mac_mic_device(name);
 +    if (!mic->device || !mac_mic_format(mic->device, &mic->format)) {
 +        *step = "no microphone";
 +        *err = noErr;
@@ -296,6 +322,7 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    if (*err) {
 +        goto fail;
 +    }
++    mic->started_at = mac_mic_now();
 +    return mic;
 +
 +fail:
@@ -304,23 +331,41 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +}
 +
 +/*
-+ * Whether the recording has to start again: its device is gone, delivers
-+ * another format now, or is no longer the default input that it follows.
++ * Whether no more sound comes from the device: it is gone, or its IO stopped
++ * by itself (kAudioDevicePropertyIOStoppedAbnormally), also right after a
++ * start that CoreAudio called good. Another start in haste would keep a
++ * headset that takes long to its first sound from ever getting there.
 + */
-+static bool mac_mic_stale(const MacMic *mic)
++static bool mac_mic_lost(const MacMic *mic)
 +{
-+    AudioStreamBasicDescription format;
-+    UInt32 alive = 0, size = sizeof(alive);
++    UInt32 alive = 0, running = 1, size = sizeof(alive);
++    uint64_t heard_at = mic->heard_at;
++    uint64_t quiet = mac_mic_now() -
++                     (heard_at > mic->started_at ? heard_at : mic->started_at);
 +
-+    if (mic->follows_default && mac_mic_default_device() != mic->device) {
-+        return true;
-+    }
 +    if (mac_mic_get(mic->device, kAudioDevicePropertyDeviceIsAlive,
 +                    kAudioObjectPropertyScopeGlobal, &alive, &size) ||
 +        !alive) {
 +        return true;
 +    }
-+    return !mac_mic_format(mic->device, &format) ||
++    if (heard_at && quiet >= MAC_MIC_STOPPED_NS) {
++        size = sizeof(running);
++        mac_mic_get(mic->device, kAudioDevicePropertyDeviceIsRunning,
++                    kAudioObjectPropertyScopeGlobal, &running, &size);
++    }
++    return !running || quiet >= MAC_MIC_STALLED_NS;
++}
++
++/*
++ * Whether a start with NAME would record something else than this one does:
++ * another device, or another format of the same.
++ */
++static bool mac_mic_stale(const MacMic *mic, const char *name)
++{
++    AudioStreamBasicDescription format;
++
++    return mac_mic_device(name) != mic->device ||
++           !mac_mic_format(mic->device, &format) ||
 +           memcmp(&format, &mic->format, sizeof(format)) != 0;
 +}
 +

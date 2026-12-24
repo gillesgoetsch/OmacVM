@@ -8,12 +8,14 @@
 //                       FAKE_MIC_REAL for the Mac's own
 //   fake_mic_start(n)   blocks for as long as the start takes; an error fails it
 //   fake_mic_sound(n, sound, frames)  fills the next FAKE_MIC_FRAMES frames,
-//                       stereo; on a thread of the microphone's own
+//                       stereo; on a thread of the recording's own. False:
+//                       this recording's IO stops, and nobody is told
 // It may change fake_mic_rate, 48 kHz, before a recording starts.
 #include <CoreAudio/CoreAudio.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,25 +27,26 @@ static int fake_mic_rate = 48000;
 
 static int fake_mic_default(void);
 static OSStatus fake_mic_start(int n);
-static void fake_mic_sound(int n, float *sound, int frames);
+static bool fake_mic_sound(int n, float *sound, int frames);
 
-static struct fake_mic {
+/* An IOProc. A microphone can have two, while one recording follows another. */
+struct fake_mic {
+    int n;
     AudioDeviceIOProc io;
     void *opaque;
     pthread_t thread;
     atomic_bool running;
-} fake_mics[FAKE_MICS];
+};
+static atomic_int fake_mics_running;
 
-static struct fake_mic *fake_mic_of(AudioObjectID device)
+static bool fake_mic_is(AudioObjectID device)
 {
-    return device >= FAKE_MIC_DEVICE && device < FAKE_MIC_DEVICE + FAKE_MICS ?
-           &fake_mics[device - FAKE_MIC_DEVICE] : NULL;
+    return device >= FAKE_MIC_DEVICE && device < FAKE_MIC_DEVICE + FAKE_MICS;
 }
 
 static void *fake_mic_run(void *opaque)
 {
     struct fake_mic *mic = opaque;
-    int n = (int)(mic - fake_mics);
     float sound[FAKE_MIC_FRAMES * 2];
     AudioBufferList list = { 1, { { 2, sizeof(sound), sound } } };
     AudioTimeStamp time = { 0 };
@@ -56,10 +59,13 @@ static void *fake_mic_run(void *opaque)
         if (next > now) {
             usleep((useconds_t)((next - now) / 1000));
         }
-        fake_mic_sound(n, sound, FAKE_MIC_FRAMES);
-        mic->io(FAKE_MIC_DEVICE + n, &time, &list, &time, &list, &time,
+        if (!fake_mic_sound(mic->n, sound, FAKE_MIC_FRAMES)) {
+            break;
+        }
+        mic->io(FAKE_MIC_DEVICE + mic->n, &time, &list, &time, &list, &time,
                 mic->opaque);
     }
+    fake_mics_running--;
     return NULL;
 }
 
@@ -80,11 +86,15 @@ static OSStatus fake_mic_get(AudioObjectID object,
             return noErr;
         }
     }
-    if (fake_mic_of(object) && what == kAudioDevicePropertyDeviceIsAlive) {
+    if (fake_mic_is(object) && what == kAudioDevicePropertyDeviceIsAlive) {
         *(UInt32 *)value = fake_mic_default() != FAKE_MIC_NONE;
         return noErr;
     }
-    if (fake_mic_of(object) && what == kAudioDevicePropertyStreams) {
+    if (fake_mic_is(object) && what == kAudioDevicePropertyDeviceIsRunning) {
+        *(UInt32 *)value = fake_mics_running > 0;
+        return noErr;
+    }
+    if (fake_mic_is(object) && what == kAudioDevicePropertyStreams) {
         *(AudioObjectID *)value = FAKE_MIC_STREAM;
         *size = sizeof(AudioObjectID);
         return noErr;
@@ -105,31 +115,34 @@ static OSStatus fake_mic_get(AudioObjectID object,
 static OSStatus fake_mic_create(AudioObjectID device, AudioDeviceIOProc io,
                                 void *opaque, AudioDeviceIOProcID *id)
 {
-    struct fake_mic *mic = fake_mic_of(device);
+    struct fake_mic *mic;
 
-    if (!mic) {
+    if (!fake_mic_is(device)) {
         return AudioDeviceCreateIOProcID(device, io, opaque, id);
     }
+    mic = calloc(1, sizeof(*mic));
+    mic->n = (int)(device - FAKE_MIC_DEVICE);
     mic->io = io;
     mic->opaque = opaque;
-    *id = io;
+    *id = (AudioDeviceIOProcID)mic;
     return noErr;
 }
 
 static OSStatus fake_mic_device_start(AudioObjectID device,
                                       AudioDeviceIOProcID id)
 {
-    struct fake_mic *mic = fake_mic_of(device);
+    struct fake_mic *mic = (struct fake_mic *)id;
     OSStatus err;
 
-    if (!mic) {
+    if (!fake_mic_is(device)) {
         return AudioDeviceStart(device, id);
     }
-    err = fake_mic_start((int)(mic - fake_mics));
+    err = fake_mic_start(mic->n);
     if (err) {
         return err;
     }
     mic->running = true;
+    fake_mics_running++;
     pthread_create(&mic->thread, NULL, fake_mic_run, mic);
     return noErr;
 }
@@ -137,9 +150,9 @@ static OSStatus fake_mic_device_start(AudioObjectID device,
 static OSStatus fake_mic_device_stop(AudioObjectID device,
                                      AudioDeviceIOProcID id)
 {
-    struct fake_mic *mic = fake_mic_of(device);
+    struct fake_mic *mic = (struct fake_mic *)id;
 
-    if (!mic) {
+    if (!fake_mic_is(device)) {
         return AudioDeviceStop(device, id);
     }
     if (atomic_exchange(&mic->running, false)) {
@@ -150,8 +163,13 @@ static OSStatus fake_mic_device_stop(AudioObjectID device,
 
 static OSStatus fake_mic_destroy(AudioObjectID device, AudioDeviceIOProcID id)
 {
-    return fake_mic_of(device) ? noErr :
-                                 AudioDeviceDestroyIOProcID(device, id);
+    struct fake_mic *mic = (struct fake_mic *)id;
+
+    if (!fake_mic_is(device)) {
+        return AudioDeviceDestroyIOProcID(device, id);
+    }
+    free(mic);
+    return noErr;
 }
 
 __attribute__((used)) static const struct {

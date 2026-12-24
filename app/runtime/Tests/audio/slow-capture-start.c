@@ -2,13 +2,15 @@
 // slowly, fails, goes away or changes, so the VM's behaviour can be checked
 // without a microphone.
 //
-// The Mac's default input becomes a tone whose AudioDeviceStart takes
-// SLOWMIC_MS milliseconds (default 400). The first character of the file
-// SLOWMIC_STATE changes it while the VM runs:
+// The Mac's default input becomes a tone at SLOWMIC_RATE Hz (default 48000)
+// whose AudioDeviceStart takes SLOWMIC_MS milliseconds (default 400). The first
+// character of the file SLOWMIC_STATE changes it while the VM runs:
 //   1  the first microphone (also without the file)
 //   2  a second, louder one is the default input
 //   f  the microphone fails to start
 //   0  the Mac has no microphone, and one that records is gone
+//   s  the IO of a running microphone stops, and nobody is told; from "1" on,
+//      the next start works again
 //
 //   clang -dynamiclib -o slowmic.dylib slow-capture-start.c \
 //     -framework CoreAudio -framework CoreFoundation
@@ -30,9 +32,10 @@
 //
 // Expected: record-gap.py in the VM finds no gap in the playback. A recording
 // is silent until the microphone runs, and again while it is gone; after "0"
-// or "f" the sound comes back within about a second of "1". With
-// SLOWMIC_MS=7000 qemu.log says "did not start within 5 seconds", then
-// "started late".
+// or "f" the sound comes back within about a second of "1", and after "s"
+// about two seconds after it stopped, or five later if "1" came after QEMU's
+// new start. With SLOWMIC_MS=7000 qemu.log says "did not start within 5
+// seconds", then "started late".
 #include "fake-mic.h"
 #include <math.h>
 #include <stdio.h>
@@ -66,8 +69,15 @@ static OSStatus fake_mic_start(int n)
     return state() == 'f' ? kAudioHardwareNotRunningError : noErr;
 }
 
+__attribute__((constructor)) static void rate(void)
+{
+    const char *hz = getenv("SLOWMIC_RATE");
+
+    fake_mic_rate = hz ? atoi(hz) : fake_mic_rate;
+}
+
 // 1 kHz, with an offset so that no sample is 0 for long.
-static void fake_mic_sound(int n, float *sound, int frames)
+static bool fake_mic_sound(int n, float *sound, int frames)
 {
     static unsigned long at[FAKE_MICS];
 
@@ -75,4 +85,5 @@ static void fake_mic_sound(int n, float *sound, int frames)
         sound[2 * i] = sound[2 * i + 1] = 0.05f + (n ? 0.7f : 0.3f) *
             (float)cos(2 * M_PI * 1000 * at[n] / fake_mic_rate);
     }
+    return state() != 's';
 }
