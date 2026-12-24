@@ -53,8 +53,9 @@
 //                                     ctrl-opt, or ctrl-opt-cmd (the old one, through 3.0.x).
 //                                     A guest reads no word as ctrl-opt-cmd (a helper
 //                                     from before 3.0.0 knows only that one)
-//   O <natural> <w> <h>               on connect (and when another trackpad touches): macOS's
-//                                     natural scrolling (1/0) and the trackpad's size in 1/100 mm
+//   O <natural> <w> <h>               on connect, when another trackpad touches and when natural
+//                                     scrolling changes: macOS's natural scrolling (1/0) and the
+//                                     trackpad's size in 1/100 mm
 //   A <dx> <dy>                       Glide: macOS's scroll while the fingers touch (points)
 //   W <dx> <dy>                       Glide: macOS's momentum after a trackpad's fingers lifted (points)
 //   P                                 Glide: macOS recognized a pinch (magnify)
@@ -399,20 +400,39 @@ static int glideOn(void) { return frontNet >= 0 && wants(1); }
 
 static void sendLine(const char *line, size_t len) { sendTo(0, line, len); }
 
+static int naturalScrolling(void) {
+  CFPropertyListRef nat = CFPreferencesCopyAppValue(CFSTR("com.apple.swipescrolldirection"), kCFPreferencesAnyApplication);
+  int natural = nat ? CFBooleanGetValue((CFBooleanRef)nat) : 1;
+  if (nat) CFRelease(nat);
+  return natural;
+}
+
 // "O <natural> <w> <h>": the Mac's scrolling direction and the touching
 // trackpad's size, so the guest scales finger movement for it (OmacVM's
 // tuning is relative to a 156 x 96 mm trackpad with natural scrolling).
 static int sizeLine(char *b, size_t cap) {
-  CFPropertyListRef nat = CFPreferencesCopyAppValue(CFSTR("com.apple.swipescrolldirection"), kCFPreferencesAnyApplication);
-  int natural = nat ? CFBooleanGetValue((CFBooleanRef)nat) : 1;
-  if (nat) CFRelease(nat);
-  return snprintf(b, cap, "O %d %d %d\n", natural, tpW, tpH);
+  return snprintf(b, cap, "O %d %d %d\n", naturalScrolling(), tpW, tpH);
 }
 
-// Another trackpad (another size) is the one touching now: every VM learns it.
+// Another trackpad (another size) is the one touching now, or the scrolling
+// direction changed: every VM learns it.
 static void sendSize(void) {
   char b[64]; int n = sizeLine(b, sizeof b);
   sendTo(1, b, (size_t)n);
+}
+
+// Natural scrolling switched on the Mac, looked at with the capture check: a
+// VM told only on connect kept its slow scrolling (raw fingers) in the old
+// direction, while its fast scrolling and glide (macOS's own) had the new one.
+static void naturalLook(void) {
+  static int last = -1;
+  int natural = naturalScrolling();
+  if (natural == last) return;
+  if (last >= 0) {
+    logf_("natural scrolling (macOS) %s", natural ? "on" : "off");
+    sendSize();
+  }
+  last = natural;
 }
 
 // "on"/"esc" concern the front VM; "off" goes to every VM.
@@ -1248,6 +1268,7 @@ static void updateCapture(CFRunLoopTimerRef t, void *info) {
   logPermissions();
   swipeOutLook();
   threeDragLook();
+  naturalLook();
   // While a swipe out is the Mac's, macOS's own Space move shows other
   // windows and apps: the capture stays as it is until it is over.
   if (takeOn()) {
