@@ -431,9 +431,10 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   the recording on a thread of its own
   (`qemu-sdl-audio-capture-thread.patch`): the VM keeps running whatever
   CoreAudio does, records silence until the microphone runs, and logs
-  `SDL recording device did not start within 5 seconds` when it is slow (a
-  sound that starts meanwhile waits for it). `omacvm check` reads the app's
-  log for the refusal (and says to restart).
+  `SDL recording device did not start within 5 seconds` when it is slow.
+  After 3.8.1 QEMU records without SDL (finding 68), and a start that fails
+  logs `the Mac's microphone did not start (<call>: <error>)`. `omacvm
+  check` reads the app's log for the refusal (and says to restart).
 - **Where:** `app/app/Sources/OmacVM/Runner.swift`, `app/app/OmacVM.entitlements`,
   `app/runtime/patches/qemu-sdl-audio-capture-thread.patch`, `src/cmd/check.sh`.
 
@@ -2161,3 +2162,25 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   vkcube; every frame must come back).
 - **Where:** `app/runtime/patches/qemu-virtio-gpu-async-fence-rings.patch`,
   `app/runtime/Tests/virgl/test-async-fence-rings.sh`.
+
+<a name="68-app-music-stops-for-a-moment-when-a-recording-starts"></a>
+
+## 68. app: music stops for a moment when a recording starts (3.8.1 and older)
+
+- **Symptom:** the sound that the VM plays stops each time a program in the VM
+  starts to record, for about half a second with the microphone of a USB
+  display. It plays on by itself, and the end of a recording is not heard.
+- **Cause:** QEMU played and recorded through SDL, which uses CoreAudio's
+  AudioQueues for both. macOS runs all AudioQueues of a program on one serial
+  queue. The start of the recording stays on it until the microphone runs, and
+  the callback that fetches the next sound to play waits for it. So the gap is
+  as long as the microphone takes to start.
+- **Fix (after 3.8.1):** QEMU records straight from the microphone's device
+  (`qemu-mac-mic.patch`), which has no part in that queue. Needs the app
+  update. Nothing changes in the VM.
+- **Not covered:** a Bluetooth headset that is the Mac's microphone too. macOS
+  changes such a headset to its call mode for a recording, which is heard as
+  well. Choose another microphone in System Settings › Sound › Input.
+- **Check:** `app/runtime/Tests/audio/record-gap.py` in the VM.
+- **Where:** `app/runtime/patches/qemu-mac-mic.patch` and
+  `qemu-mac-mic-logic.patch`, `app/runtime/Tests/audio/test-mac-mic.sh`.

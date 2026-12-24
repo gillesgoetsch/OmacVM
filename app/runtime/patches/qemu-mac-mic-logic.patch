@@ -1,0 +1,312 @@
+From: OmacVM
+Subject: [PATCH] audio: the Mac's microphone, straight from CoreAudio
+
+What: audio/omacvm-mac-mic.h, a small recorder on an IOProc of the input
+device, with no QEMU or SDL in it: the device by name or the Mac's default
+input, its sound converted to the guest's format (AudioConverter; one channel
+is heard left and right), and whether a recording has to start again (another
+default input, another format, a device that is gone).
+
+Why: see qemu-mac-mic.patch, which uses it.
+
+Upstream: OmacVM only (its own SDL audio patches).
+Test: app/runtime/Tests/audio/test-mac-mic.sh (CI) runs
+app/runtime/Tests/audio/test-mac-mic.c against this header.
+
+--- /dev/null
++++ b/audio/omacvm-mac-mic.h
+@@ -0,0 +1,294 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * OmacVM: the Mac's microphone, straight from CoreAudio's devices.
++ *
++ * SDL records through an AudioQueue. AudioToolbox runs every AudioQueue of a
++ * process on one serial queue, and AudioQueueStart() keeps it until the
++ * device runs: about 0.4 s for the microphone of a USB display. The callbacks
++ * of the queue that plays the VM's sound wait behind it, so the music stopped
++ * each time a recording started. An IOProc of the device has no part in that
++ * queue.
++ *
++ * Tests/audio/test-mac-mic.c runs these functions against a made-up device.
++ */
++#ifndef OMACVM_MAC_MIC_H
++#define OMACVM_MAC_MIC_H
++
++#include <AudioToolbox/AudioToolbox.h>
++#include <CoreAudio/CoreAudio.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef struct MacMic MacMic;
++
++/* Called on CoreAudio's IO thread with LEN bytes in the wanted format. */
++typedef void MacMicSound(void *opaque, MacMic *mic, const void *buf,
++                         size_t len);
++
++struct MacMic {
++    AudioObjectID device;
++    AudioObjectID stream;               /* the device's first input stream */
++    AudioStreamBasicDescription format; /* what that stream delivers */
++    AudioStreamBasicDescription want;
++    bool follows_default;               /* the Mac's default input */
++    AudioDeviceIOProcID proc;
++    AudioConverterRef converter;
++    MacMicSound *sound;
++    void *opaque;
++    /* The IO thread's: */
++    const AudioBuffer *input;           /* not yet given to the converter */
++    _Alignas(16) uint8_t out[4096];
++};
++
++/* The converter has all of this IO cycle's sound. */
++#define MAC_MIC_CYCLE_DONE 'done'
++
++static OSStatus mac_mic_get(AudioObjectID object,
++                            AudioObjectPropertySelector selector,
++                            AudioObjectPropertyScope scope,
++                            void *value, UInt32 *size)
++{
++    AudioObjectPropertyAddress address = {
++        selector, scope, kAudioObjectPropertyElementMain
++    };
++
++    return AudioObjectGetPropertyData(object, &address, 0, NULL, size, value);
++}
++
++static AudioObjectID mac_mic_default_device(void)
++{
++    AudioObjectID device = kAudioObjectUnknown;
++    UInt32 size = sizeof(device);
++
++    if (mac_mic_get(kAudioObjectSystemObject,
++                    kAudioHardwarePropertyDefaultInputDevice,
++                    kAudioObjectPropertyScopeGlobal, &device, &size)) {
++        return kAudioObjectUnknown;
++    }
++    return device;
++}
++
++static AudioObjectID mac_mic_first_stream(AudioObjectID device)
++{
++    AudioObjectID streams[64];
++    UInt32 size = sizeof(streams);
++
++    if (mac_mic_get(device, kAudioDevicePropertyStreams,
++                    kAudioObjectPropertyScopeInput, streams, &size) ||
++        size < sizeof(streams[0])) {
++        return kAudioObjectUnknown;
++    }
++    return streams[0];
++}
++
++static AudioObjectID mac_mic_named_device(const char *name)
++{
++    AudioObjectID devices[256], found = kAudioObjectUnknown;
++    UInt32 size = sizeof(devices);
++    CFStringRef wanted = CFStringCreateWithCString(NULL, name,
++                                                   kCFStringEncodingUTF8);
++
++    if (!wanted) {
++        return kAudioObjectUnknown;
++    }
++    if (mac_mic_get(kAudioObjectSystemObject, kAudioHardwarePropertyDevices,
++                    kAudioObjectPropertyScopeGlobal, devices, &size)) {
++        size = 0;
++    }
++    for (UInt32 i = 0; !found && i < size / sizeof(devices[0]); i++) {
++        CFStringRef have = NULL;
++        UInt32 have_size = sizeof(have);
++
++        if (mac_mic_get(devices[i], kAudioObjectPropertyName,
++                        kAudioObjectPropertyScopeGlobal, &have, &have_size) ||
++            !have) {
++            continue;
++        }
++        if (CFEqual(have, wanted) && mac_mic_first_stream(devices[i])) {
++            found = devices[i];
++        }
++        CFRelease(have);
++    }
++    CFRelease(wanted);
++    return found;
++}
++
++static OSStatus mac_mic_stream_format(AudioObjectID stream,
++                                      AudioStreamBasicDescription *format)
++{
++    UInt32 size = sizeof(*format);
++
++    memset(format, 0, sizeof(*format));
++    return mac_mic_get(stream, kAudioStreamPropertyVirtualFormat,
++                       kAudioObjectPropertyScopeGlobal, format, &size);
++}
++
++static OSStatus mac_mic_feed(AudioConverterRef converter, UInt32 *packets,
++                             AudioBufferList *data,
++                             AudioStreamPacketDescription **descriptions,
++                             void *opaque)
++{
++    MacMic *mic = opaque;
++
++    if (!mic->input) {
++        *packets = 0;
++        return MAC_MIC_CYCLE_DONE;
++    }
++    data->mNumberBuffers = 1;
++    data->mBuffers[0] = *mic->input;
++    *packets = mic->input->mDataByteSize / mic->format.mBytesPerFrame;
++    mic->input = NULL;
++    return noErr;
++}
++
++static OSStatus mac_mic_io(AudioObjectID device, const AudioTimeStamp *now,
++                           const AudioBufferList *input,
++                           const AudioTimeStamp *input_time,
++                           AudioBufferList *output,
++                           const AudioTimeStamp *output_time, void *opaque)
++{
++    MacMic *mic = opaque;
++    UInt32 frames;
++    OSStatus err;
++
++    if (!input || !input->mNumberBuffers || !input->mBuffers[0].mData ||
++        !input->mBuffers[0].mDataByteSize) {
++        return noErr;
++    }
++    mic->input = &input->mBuffers[0];
++    do {
++        AudioBufferList out = {
++            1, { { mic->want.mChannelsPerFrame, sizeof(mic->out), mic->out } }
++        };
++
++        frames = sizeof(mic->out) / mic->want.mBytesPerFrame;
++        err = AudioConverterFillComplexBuffer(mic->converter, mac_mic_feed,
++                                              mic, &frames, &out, NULL);
++        if (frames) {
++            mic->sound(mic->opaque, mic, mic->out,
++                       frames * mic->want.mBytesPerFrame);
++        }
++    } while (!err && frames);
++    return noErr;
++}
++
++/* Returns once the sound callback has ended and cannot run again. */
++static void mac_mic_stop(MacMic *mic)
++{
++    if (mic->proc) {
++        AudioDeviceStop(mic->device, mic->proc);
++        AudioDeviceDestroyIOProcID(mic->device, mic->proc);
++    }
++    if (mic->converter) {
++        AudioConverterDispose(mic->converter);
++    }
++    free(mic);
++}
++
++/*
++ * Records from the input device NAME, or from the Mac's default input when
++ * NAME is NULL or gone (then follows_default is set). Blocks until the device
++ * runs, for as long as CoreAudio takes; the first sound can come before it
++ * returns. NULL on failure: *step says what failed, *err with which error (0:
++ * the Mac has no microphone).
++ */
++static MacMic *mac_mic_start(const char *name,
++                             const AudioStreamBasicDescription *want,
++                             MacMicSound *sound, void *opaque,
++                             const char **step, OSStatus *err)
++{
++    MacMic *mic = calloc(1, sizeof(*mic));
++    SInt32 *map;
++
++    *step = "memory";
++    *err = kAudio_MemFullError;
++    if (!mic) {
++        return NULL;
++    }
++    mic->want = *want;
++    mic->sound = sound;
++    mic->opaque = opaque;
++    mic->device = name ? mac_mic_named_device(name) : kAudioObjectUnknown;
++    if (!mic->device) {
++        mic->device = mac_mic_default_device();
++        mic->follows_default = true;
++    }
++    mic->stream = mic->device ? mac_mic_first_stream(mic->device) :
++                                kAudioObjectUnknown;
++    if (!mic->stream) {
++        *step = "no microphone";
++        *err = noErr;
++        goto fail;
++    }
++
++    *step = "stream format";
++    *err = mac_mic_stream_format(mic->stream, &mic->format);
++    if (*err) {
++        goto fail;
++    }
++    *step = "AudioConverterNew";
++    *err = AudioConverterNew(&mic->format, &mic->want, &mic->converter);
++    if (*err) {
++        goto fail;
++    }
++    /* A microphone with one channel is heard on both of the guest's. */
++    *step = "channel map";
++    map = calloc(want->mChannelsPerFrame, sizeof(*map));
++    if (!map) {
++        *err = kAudio_MemFullError;
++        goto fail;
++    }
++    for (UInt32 i = 0; i < want->mChannelsPerFrame; i++) {
++        map[i] = i < mic->format.mChannelsPerFrame ?
++                 i : mic->format.mChannelsPerFrame - 1;
++    }
++    *err = AudioConverterSetProperty(mic->converter,
++                                     kAudioConverterChannelMap,
++                                     want->mChannelsPerFrame * sizeof(*map),
++                                     map);
++    free(map);
++    if (*err) {
++        goto fail;
++    }
++
++    *step = "AudioDeviceCreateIOProcID";
++    *err = AudioDeviceCreateIOProcID(mic->device, mac_mic_io, mic, &mic->proc);
++    if (*err) {
++        goto fail;
++    }
++    *step = "AudioDeviceStart";
++    *err = AudioDeviceStart(mic->device, mic->proc);
++    if (*err) {
++        goto fail;
++    }
++    return mic;
++
++fail:
++    mac_mic_stop(mic);
++    return NULL;
++}
++
++/*
++ * Whether the recording has to start again: its device is gone, delivers
++ * another format now, or is no longer the default input that it follows.
++ */
++static bool mac_mic_stale(const MacMic *mic)
++{
++    AudioStreamBasicDescription format;
++    UInt32 alive = 0, size = sizeof(alive);
++
++    if (mic->follows_default && mac_mic_default_device() != mic->device) {
++        return true;
++    }
++    if (mac_mic_get(mic->device, kAudioDevicePropertyDeviceIsAlive,
++                    kAudioObjectPropertyScopeGlobal, &alive, &size) ||
++        !alive) {
++        return true;
++    }
++    return mac_mic_stream_format(mic->stream, &format) ||
++           memcmp(&format, &mic->format, sizeof(format)) != 0;
++}
++
++#endif /* OMACVM_MAC_MIC_H */

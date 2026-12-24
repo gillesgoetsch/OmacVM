@@ -31,6 +31,13 @@ them (`out.buffer-count=8`, 93 ms).
   `disable-library-validation`) that records what QEMU really hands SDL, and
   can loop playback back into a fake recording device for a round trip
   without a microphone (`jack_iodelay` through `pipewire-jack` in the guest).
+- `slow-capture-start.c`: a library that gives QEMU a made-up microphone which
+  starts slowly, fails, goes away or changes while the VM runs, without a real
+  one and without macOS's permission (`fake-mic.h`, also `sdlprobe.c`'s
+  loopback).
+- `record-gap.py`: in the guest, plays silence, records, and prints for each
+  recording how long the playback stood still and how long the recording
+  began silent.
 - `wedged-output-start.c`: a library that makes `AudioQueueStart` block, as
   it does when coreaudiod stops answering (forever, after the first N
   starts, or until a file exists, then start or fail). For the start-hang
@@ -88,6 +95,22 @@ Breaks are QEMU's mixer / what SDL got. The second pair's extra breaks
 (follows) came with the audio thread 66 ms late twice (the Mac stalled;
 other work ran on the mini), which empties the 32 ms ring with either
 tick; with the order reversed the third pair was clean.
+
+## A recording and the playback (after 3.8.1, `qemu-mac-mic.patch`)
+
+A headless Debian guest (4 vCPUs) plays silence and records 30 times, two
+seconds each, from a made-up microphone whose start takes 0.4 s plus the start
+of a real output device, 0.43 to 0.66 s in all. The longest time the guest's
+sound card took no playback data during each recording:
+
+| | SDL records | CoreAudio direct |
+|---|---|---|
+| recordings with a gap over 15 ms | 30 of 30 | 0 of 30 |
+| the gap | 406 to 658 ms | |
+| first sound in the guest after the microphone runs | 15 to 19 ms | 12 to 14 ms |
+
+A recording still begins with silence for as long as the microphone takes to
+start.
 
 ## Results (MacBook Pro M4 Max, 8 vCPUs, 10 minutes each, bench lock held)
 
