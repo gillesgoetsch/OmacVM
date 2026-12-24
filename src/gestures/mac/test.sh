@@ -347,6 +347,9 @@ grep -E '^(ok|FAIL|skip) ' "$T/swipe-out"
 # The escape combo's question: Hyprland's focused output, where it sits on the Mac.
 python3 "$HERE/../guest/test-focus.py" "$HERE/../guest/omacvm-gestures" > "$T/focus" 2>&1 || fail=1
 grep -E '^(ok|FAIL|skip) ' "$T/focus"
+# Scroll momentum's two-finger touches: a flick macOS also calls a pinch stays a scroll (#901), a pinch is one.
+python3 "$HERE/../guest/test-glide.py" "$HERE/../guest/omacvm-gestures" > "$T/glide" 2>&1 || fail=1
+grep -E '^(ok|FAIL|skip) ' "$T/glide"
 # The guest's reconnects without the Mac's helper: 2 s, then 10 s, one log line per outage.
 python3 "$HERE/../guest/test-retry.py" "$HERE/../guest/omacvm-gestures" > "$T/retry" 2>&1 || fail=1
 grep -E '^(ok|FAIL|skip) ' "$T/retry"

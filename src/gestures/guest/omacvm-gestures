@@ -338,6 +338,14 @@ GLIDE_TAU = env_float("OMACVM_GLIDE_TAU", 0.025)
 # touch-jump limit (about 20 mm per 12 ms).
 MAX_RATE = env_float("OMACVM_GLIDE_MAX_RATE", 100000)
 
+# macOS's word alone ("P") does not make a pinch: with one during a quick flick
+# the raw fingers scrolled about 5 times too far, and backwards with traditional
+# scrolling (#901). Their spacing must also have changed by this much (1/100 mm),
+# and this many times what their centre moved: the Mac helper's own test
+# (PINCH_SPREAD, PINCH_RATIO) for a VM without scroll momentum.
+PINCH_SPREAD = 5.5 * RES
+PINCH_RATIO = 1.3
+
 # Self-calibration of slow (raw) scrolling to this Mac's scrolling speed: macOS
 # points per millimetre of finger at medium speed (40-120 mm/s), relative to
 # the reference Mac OmacVM was tuned on (6.74; MacBook Pro 16", default
@@ -351,6 +359,12 @@ def load_cal():
         return min(max(float(open(CAL_FILE).read().split()[0]), 0.5), 2.0)
     except (OSError, ValueError, IndexError):
         return 1.0
+
+
+def span(contacts):
+    """Two fingers' spacing and their centre."""
+    (_, ax, ay), (_, bx, by) = contacts
+    return math.hypot(ax - bx, ay - by), (ax + bx) / 2, (ay + by) / 2
 
 
 class Glide:
@@ -418,19 +432,31 @@ class Glide:
 
     def two_fingers(self, contacts, now):
         """Scroll stays scroll: the fingers' spacing is fixed at touch-down and the
-        filtered centre moves; a pinch (macOS's call) switches to raw fingers."""
+        filtered centre moves; a pinch (macOS's call, and the spacing's) switches
+        to raw fingers."""
         ids = (contacts[0][0], contacts[1][0])
-        cx = (contacts[0][1] + contacts[1][1]) / 2
-        cy = (contacts[0][2] + contacts[1][2]) / 2
         t = self.two
+        if t is not None and t["ids"] == ids and t["pinch"]:
+            return contacts
+        gap, cx, cy = span(contacts)
         if t is None or t["ids"] != ids:
-            t = self.two = {"ids": ids, "pinch": False,
+            t = self.two = {"ids": ids, "asked": False, "pinch": False, "from": contacts,
                             "off": [(c[1] - cx, c[2] - cy) for c in contacts],
                             "fx": OneEuro(FILTER_MIN_CUTOFF, FILTER_BETA, FILTER_D_CUTOFF),
                             "fy": OneEuro(FILTER_MIN_CUTOFF, FILTER_BETA, FILTER_D_CUTOFF)}
-        if t["pinch"]:
-            if t.pop("restart", False):
-                self.pad.frame([])   # lift; the raw fingers below begin a new touch
+        gap0, cx0, cy0 = span(t["from"])
+        spread, moved = abs(gap - gap0), math.hypot(cx - cx0, cy - cy0) * PINCH_RATIO
+        if moved >= max(2 * spread, PINCH_SPREAD):
+            # A scroll so far: look again from here, so that fingers which drift
+            # apart on a long one never add up to a pinch.
+            t["from"] = contacts
+        elif t["asked"] and spread >= max(moved, PINCH_SPREAD):
+            # libinput never turns a running scroll into a pinch: lift, and the
+            # raw fingers begin a new touch.
+            t["pinch"] = True
+            if DEBUG:
+                print("glide: pinch", flush=True)
+            self.pad.frame([])
             return contacts
         fx = t["fx"](cx / RES, now) * RES
         fy = t["fy"](cy / RES, now) * RES
@@ -487,13 +513,10 @@ class Glide:
             print(f"glide: calibration {g:.2f} this touch, slow-scrolling gain {self.cal:.3f}", flush=True)
 
     def pinch(self):
-        """macOS recognized a pinch: the current two-finger touch goes raw. libinput
-        never turns a running scroll into a pinch, so the touch starts afresh."""
-        if self.two is not None and not self.two["pinch"]:
-            self.two["pinch"] = True
-            self.two["restart"] = True
-            if DEBUG:
-                print("glide: pinch", flush=True)
+        """macOS calls the current two-finger touch a pinch: it is one once the
+        fingers' spacing says so too (two_fingers)."""
+        if self.two is not None:
+            self.two["asked"] = True
 
     def momentum(self, dx, dy):
         if self.held is None:
