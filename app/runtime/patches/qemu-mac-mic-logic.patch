@@ -15,7 +15,7 @@ Test: app/runtime/Tests/audio/test-mac-mic.sh (CI) runs
 app/runtime/Tests/audio/test-mac-mic.c against this header.
 --- /dev/null
 +++ b/audio/omacvm-mac-mic.h
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,362 @@
 +/* SPDX-License-Identifier: MIT */
 +/*
 + * OmacVM: the Mac's microphone, straight from CoreAudio's devices.
@@ -328,6 +328,14 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +fail:
 +    mac_mic_stop(mic);
 +    return NULL;
++}
++
++/* How long ago the last sound came, in ns, once there was one. */
++static uint64_t mac_mic_quiet(const MacMic *mic)
++{
++    uint64_t heard_at = mic->heard_at;  /* before now */
++
++    return mac_mic_now() - heard_at;
 +}
 +
 +/*

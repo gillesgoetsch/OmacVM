@@ -80,10 +80,11 @@ __attribute__((constructor)) static void rate(void)
 static bool fake_mic_sound(int n, float *sound, int frames)
 {
     static unsigned long at[FAKE_MICS];
+    int c = state();
 
     for (int i = 0; i < frames; i++, at[n]++) {
         sound[2 * i] = sound[2 * i + 1] = 0.05f + (n ? 0.7f : 0.3f) *
             (float)cos(2 * M_PI * 1000 * at[n] / fake_mic_rate);
     }
-    return state() != 's';
+    return c != 's' && c != '0';
 }

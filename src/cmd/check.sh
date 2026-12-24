@@ -397,7 +397,7 @@ if [[ -n $miclog && -f $miclog ]]; then
   # QEMU tries again every second while the VM records, so only its last word counts.
   elif mic=$(grep -e "the Mac's microphone did not start" -e "the Mac's microphone works again" "$miclog" | tail -1) && [[ $mic == *"did not start ("*")"* ]]; then
     mic=${mic#*did not start (}
-    bad "microphone" "the Mac's microphone did not start (${mic%%)*}), so the VM records silence: allow $micapp in System Settings > Privacy & Security > Microphone, or choose another input under Sound" human
+    bad "microphone" "the Mac's microphone did not start (${mic%%)*}): allow $micapp in System Settings > Privacy & Security > Microphone, or choose another input under Sound" human
   else ok "microphone" "no refusal in $micapp's log"; fi
 fi
 # A VM app whose GPU context virglrenderer dropped draws nothing until it

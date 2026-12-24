@@ -199,7 +199,7 @@ microphone() {   # LOG_LINE... -> the status check.sh prints
 REFUSED="OmacVM: OmacVM: sound: the Mac's microphone did not start (AudioDeviceStart: 268451843); the guest records silence until it does"
 WORKS="OmacVM: info: OmacVM: sound: the Mac's microphone works again"
 check "check.sh: a microphone that did not start is named with its error" \
-  grep -q "^bad:the Mac's microphone did not start (AudioDeviceStart: 268451843), so" <<<"$(microphone "$WORKS" "$REFUSED")"
+  grep -q "^bad:the Mac's microphone did not start (AudioDeviceStart: 268451843): allow" <<<"$(microphone "$WORKS" "$REFUSED")"
 check "check.sh: one that works again is ok" grep -q "^ok:" <<<"$(microphone "$REFUSED" "$WORKS")"
 check "check.sh: no permission stays its own line" \
   grep -q "^bad:macOS does not let OmacVM record" <<<"$(microphone "OmacVM: no microphone permission yet: the VM records nothing until its next start")"
