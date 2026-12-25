@@ -1,55 +1,90 @@
-// Test for qemu-sdl-audio-capture-thread.patch: makes the Mac's microphone
-// slow to start, as coreaudiod was in the 2.6.0 test, so the VM's behaviour
-// can be checked without touching macOS's permissions.
+// Test for qemu-mac-mic.patch: a made-up microphone for QEMU that starts
+// slowly, fails, goes away or changes, so the VM's behaviour can be checked
+// without a microphone.
 //
-// Holds back AudioQueueStart on SDL's recording threads ("SDLAudioC...") by
-// SLOWAQ_DELAY seconds; with SLOWAQ_FAIL=1 it then fails with 268451843 as
-// coreaudiod's timeout did. Playback is not touched.
+// The Mac's default input becomes a tone at SLOWMIC_RATE Hz (default 48000)
+// whose AudioDeviceStart takes SLOWMIC_MS milliseconds (default 400). The first
+// character of the file SLOWMIC_STATE changes it while the VM runs:
+//   1  the first microphone (also without the file)
+//   2  a second, louder one is the default input
+//   f  the microphone fails to start
+//   0  the Mac has no microphone, and one that records is gone
+//   s  the IO of a running microphone stops, and nobody is told; from "1" on,
+//      the next start works again
 //
-//   clang -dynamiclib -o slowaq.dylib slow-capture-start.c -framework AudioToolbox
-//   codesign -s - -f slowaq.dylib
+//   clang -dynamiclib -o slowmic.dylib slow-capture-start.c \
+//     -framework CoreAudio -framework CoreFoundation
+//   codesign -s - -f slowmic.dylib
 //
 // Load it into the development runtime (runtime/.build, ad hoc and without
 // the hardened runtime, so dyld takes DYLD_INSERT_LIBRARIES): a folder with
 // runtime/.build/firmware (a link to the real one) and
 // runtime/.build/qemu-gpu-runtime/bin/qemu-system-aarch64, a script that
-// exports DYLD_INSERT_LIBRARIES=<path>/slowaq.dylib and execs the real QEMU.
+// exports DYLD_INSERT_LIBRARIES=<path>/slowmic.dylib and execs the real QEMU.
 // Then start a VM with that folder:
 //
-//   open -n --env OMACVM_RESOURCES=<folder> --env SLOWAQ_DELAY=20 \
+//   open -n --env OMACVM_RESOURCES=<folder> --env SLOWMIC_MS=7000 \
 //     dist/OmacVM.app --args --start --vm "<test VM>"
 //
-// Expected, with pw-record in the VM: SSH and the guest's ping keep answering,
-// the recording runs at its rate with silence, qemu.log says "did not start
-// within 5 seconds", then "started late" and the sound comes. A pw-play
-// started meanwhile waits until then. With SLOWAQ_FAIL=1: silence and
-// "SDL_OpenAudioDevice for recording failed", the VM keeps running.
-#include <AudioToolbox/AudioToolbox.h>
-#include <pthread.h>
+// The app starts QEMU without a recording device while macOS does not let the
+// app use the microphone. A QEMU started by hand with the same -audiodev and
+// in.voices left out needs no permission.
+//
+// Expected: record-gap.py in the VM finds no gap in the playback. A recording
+// is silent until the microphone runs, and again while it is gone; after "0"
+// or "f" the sound comes back within about a second of "1", and after "s"
+// about two seconds after it stopped, or five later if "1" came after QEMU's
+// new start. With SLOWMIC_MS=7000 qemu.log says "did not start within 5
+// seconds", then "started late".
+#include "fake-mic.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
 
-static OSStatus slow_start(AudioQueueRef queue, const AudioTimeStamp *time)
+static int state(void)
 {
-    const char *delay = getenv("SLOWAQ_DELAY");
-    char name[64] = "";
+    const char *path = getenv("SLOWMIC_STATE");
+    FILE *file = path ? fopen(path, "r") : NULL;
+    int c = file ? fgetc(file) : '1';
 
-    pthread_getname_np(pthread_self(), name, sizeof(name));
-    if (delay && strstr(name, "SDLAudioC")) {
-        fprintf(stderr, "slowaq: holding AudioQueueStart on '%s' for %s s\n", name, delay);
-        sleep(atoi(delay));
-        if (getenv("SLOWAQ_FAIL")) {
-            fprintf(stderr, "slowaq: failing AudioQueueStart\n");
-            return 268451843;
-        }
+    if (file) {
+        fclose(file);
     }
-    return AudioQueueStart(queue, time);
+    return c;
 }
 
-__attribute__((used)) static const struct {
-    const void *replacement, *original;
-} interposers[] __attribute__((section("__DATA,__interpose"))) = {
-    { (const void *)slow_start, (const void *)AudioQueueStart },
-};
+static int fake_mic_default(void)
+{
+    int c = state();
+
+    return c == '0' ? FAKE_MIC_NONE : c == '2' ? 1 : 0;
+}
+
+static OSStatus fake_mic_start(int n)
+{
+    const char *ms = getenv("SLOWMIC_MS");
+
+    fprintf(stderr, "slowmic: microphone %d starts\n", n + 1);
+    usleep((useconds_t)(ms ? atoi(ms) : 400) * 1000);
+    return state() == 'f' ? kAudioHardwareNotRunningError : noErr;
+}
+
+__attribute__((constructor)) static void rate(void)
+{
+    const char *hz = getenv("SLOWMIC_RATE");
+
+    fake_mic_rate = hz ? atoi(hz) : fake_mic_rate;
+}
+
+// 1 kHz, with an offset so that no sample is 0 for long.
+static bool fake_mic_sound(int n, float *sound, int frames)
+{
+    static unsigned long at[FAKE_MICS];
+    int c = state();
+
+    for (int i = 0; i < frames; i++, at[n]++) {
+        sound[2 * i] = sound[2 * i + 1] = 0.05f + (n ? 0.7f : 0.3f) *
+            (float)cos(2 * M_PI * 1000 * at[n] / fake_mic_rate);
+    }
+    return c != 's' && c != '0';
+}

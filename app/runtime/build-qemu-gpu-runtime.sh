@@ -1089,6 +1089,12 @@ grep -q 'getenv("OMACVM_AUDIO_THREAD")' "$source_dir/audio/audio-rt.c" || \
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-audio-tick-follows-stream.patch"
 grep -q 'audio_rt_update_period' "$source_dir/audio/audio-rt.c" || \
   die "audio/audio-rt.c: the sound thread's tick does not follow the streams (tick-follows-stream patch)"
+# OmacVM: the microphone straight from CoreAudio instead of an SDL AudioQueue,
+# whose start stopped the VM's sound until the microphone ran.
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-mac-mic-logic.patch"
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-mac-mic.patch"
+grep -q 'mac_mic_start(' "$source_dir/audio/sdlaudio.c" || \
+  die "audio/sdlaudio.c: recordings still go through SDL (mac-mic patch)"
 # OmacVM: the VM's GPU work without the BQL (OMACVM_GPU_UNLOCKED=1, ADR 0046):
 # the present BH on the main thread only, a GPU lock for the AppKit thread's
 # own virgl draws, then the unlocked runs in virtio-gpu.

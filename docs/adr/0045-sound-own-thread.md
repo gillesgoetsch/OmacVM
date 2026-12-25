@@ -121,3 +121,25 @@ screen, the browser blend (an AV1 video with sound, a chat page, typing),
 4113 -> 3397 a second; frames shown 60.4-60.5/s both ways, dropped video
 frames within the run-to-run spread (3-89 vs 37-189 per 2 minutes; earlier
 1 ms rows 106-222).
+
+## After 3.8.1: the microphone straight from CoreAudio
+
+SDL played and recorded through AudioQueues. AudioToolbox runs all of a
+process's AudioQueues on one serial queue. Calling `AudioQueueStart()` for
+recording blocks that queue until `AudioDeviceStart()` returns. The playback
+callback waits behind it. Each recording stopped the VM's sound for as long as
+the microphone took to start, about 0.45 s with a USB display's microphone.
+The capture thread now records through a device IOProc (`qemu-mac-mic.patch`).
+Playback stays on SDL.
+
+- Measurements showed an AUHAL audio unit avoids that queue too. It needs more
+  code for the same sound.
+- Two SDL queues in separate processes would work too, at the cost of a second
+  process with microphone permission.
+- Using CoreAudio directly for playback (option 3 above) would have fixed it
+  too. That is the larger change and remains open. This patch covers its
+  recording half.
+- The guest still records silence until the microphone starts. That delay
+  comes from the device itself. The recorder adds about 12 ms.
+
+The measurements are in `app/runtime/Tests/audio/README.md`.
