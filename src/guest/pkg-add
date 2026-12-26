@@ -26,8 +26,8 @@
 # a part was not set up (the control centre then offers omarchy update).
 # Tests: src/tests/pkg-safe.sh.
 set -uo pipefail
-# pacman's English words below ("Depends On", "[installed: "): with the
-# VM's locale (German, say) the checks would find nothing and let it in.
+# pacman's English words below ("Depends On"): with the VM's locale (German,
+# say) the check would find nothing and let it in.
 export LC_ALL=C
 LOG=${OMACVM_PKG_LOG:-/var/log/omacvm-pacman.log}
 asdeps=()
@@ -62,15 +62,17 @@ done <<<"$targets"
 # A new package built against newer libraries than the VM has is a partial
 # update too, though pacman lets it in (unversioned dependencies: lldb 23
 # beside LLVM 22). So: none of the new packages may depend on an installed
-# package that has a newer version waiting in the package list.
-waiting=$(pacman -Sl 2>/dev/null | awk '/\[installed: / { print $2 }')
+# package that has a newer version waiting in the package list. pacman -Qu
+# lists those only: an older copy in a lower-priority repo is no update (#910).
+upgrades=$(pacman -Qu 2>/dev/null) || true
+waiting=$(awk 'NF { print $1 }' <<<"$upgrades")
 if [[ -n $waiting && -z $change ]]; then
   # shellcheck disable=SC2046 # one package per word
   deps=$(pacman -Si $(awk '{ print $1 }' <<<"$targets") 2>/dev/null |
     awk '/^Depends On/ { f = 1; sub(/^Depends On *: */, ""); print; next } f && /^ / { print; next } { f = 0 }' |
     tr ' ' '\n' | sed 's/[<>=].*//' | grep -v '^None$' | grep -v '^$' | sort -u)
   for d in $(grep -Fxf <(echo "$waiting") <<<"$deps"); do
-    change+=", $d $(pacman -Q "$d" 2>/dev/null | awk '{ print $2 }') -> $(pacman -Sl 2>/dev/null | awk -v n="$d" '$2 == n { print $3; exit }')"
+    change+=", $d $(pacman -Q "$d" 2>/dev/null | awk '{ print $2 }') -> $(awk -v n="$d" '$1 == n { print $4; exit }' <<<"$upgrades")"
   done
 fi
 if [[ -n $change ]]; then
