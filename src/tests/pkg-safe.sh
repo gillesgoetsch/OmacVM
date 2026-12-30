@@ -36,7 +36,11 @@ case $1 in
           [[ $p == --noconfirm ]] && continue
           line=$(awk -v n="$p" '$1 == n' "$sync"); [[ -n $line ]] || { echo "error: target not found: $p" >&2; exit 1; }
           set -- $line; echo "$1 $2"; shift 2
-          for d in "$@"; do [[ $d == ~* ]] && continue; s=$(ver "$d" "$sync"); [[ -n $s ]] || continue; i=$(ver "$d" "$db"); [[ -z $i || $(vercmp "$s" "$i") == 1 ]] && echo "$d $s"; done
+          for d in "$@"; do [[ $d == ~* ]] && continue; s=$(ver "$d" "$sync"); [[ -n $s ]] || continue; i=$(ver "$d" "$db"); [[ -z $i || $(vercmp "$s" "$i") == 1 ]] || continue
+            if [[ -n $i ]] && grep -qxs "$d" "$T/held"; then   # as pacman 7.1 says it
+              { echo "warning: ignoring package $d-$s"; echo "warning: cannot resolve \"$d>=$s\", a dependency of \"$p\""; echo ":: unable to satisfy dependency '$d>=$s' required by $p"; } | loc >&2; exit 1
+            fi
+            echo "$d $s"; done
         done
         exit 0
       fi
@@ -50,7 +54,9 @@ case $1 in
   -Sl) while read -r n v _; do i=$(ver "$n" "$db"); echo "extra $n $v${i:+ [installed${i/#/: }]}" |
          sed 's/ \[installed: '"$v"'\]$/ [installed]/' | loc; done < "$sync" ;;
   -Qu) rc=1; while read -r n v _; do i=$(ver "$n" "$db"); [[ -n $i ]] || continue
-         [[ $(vercmp "$v" "$i") == 1 ]] && { echo "$n $i -> $v"; rc=0; }; done < "$sync"; exit $rc ;;
+         [[ $(vercmp "$v" "$i") == 1 ]] || continue
+         h=""; grep -qxs "$n" "$T/held" && h=" [ignored]"   # IgnorePkg in pacman.conf
+         echo "$n $i -> $v$h"; rc=0; done < "$sync"; exit $rc ;;
   -Si) shift; for p in "$@"; do set -- $(awk -v n="$p" '$1 == n' "$sync"); shift 2
          { echo "Name            : $p"; echo "Depends On      : ${*//\~/}"; } | loc; done ;;
   -U) shift; echo "pacman -U $*" >> "$T/calls"
@@ -87,8 +93,10 @@ vm() {   # the user's VM of 2026-10-06: Mesa 26.2.3 on LLVM 22, a newer package 
   printf '%s\n' "mesa 1:26.2.4-1 llvm-libs" "llvm-libs 23.1.1-1" "ffmpeg 2:9.0.2-2" "libva 2.23.0-1" "dkms 3.2.2-1" \
     "make 4.4.1-2" "gcc 15.2.1-1" "python 3.14.0-1" "python-textual 8.2.8-2 python" "jq 1.8.1-1" \
     "opencl-mesa 1:26.2.4-1 mesa llvm-libs" "lldb 23.1.1-1 ~llvm-libs ~python" > "$T/sync"
-  : > "$T/calls"; rm -rf "$T/guard" "$T/cache"; mkdir -p "$T/cache"
+  : > "$T/calls"; rm -rf "$T/guard" "$T/cache" "$T/held"; mkdir -p "$T/cache"
 }
+# The way out as a person can go it: "omacvm apply" is the Mac's (#910).
+WAY="Update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)"
 P=src/guest/pkg-add G=src/guest/gbm-guard
 
 vm
@@ -109,7 +117,7 @@ out=$("$P" --asdeps jq 2>&1); rc=$?
 
 vm
 out=$("$P" opencl-mesa 2>&1); rc=$?
-[[ $rc == 3 && ! -s $T/calls && $out == *"mesa 1:26.2.3-1 -> 1:26.2.4-1"* && $out == *"llvm-libs 22.1.8-2 -> 23.1.1-1"* && $out == *"omarchy update"* ]] &&
+[[ $rc == 3 && ! -s $T/calls && $out == *"mesa 1:26.2.3-1 -> 1:26.2.4-1"* && $out == *"llvm-libs 22.1.8-2 -> 23.1.1-1"* && $out == *"$WAY" ]] &&
   pass "a missing package that would update Mesa and LLVM alone: refused, says why" ||
   fail "partial update not refused: rc $rc, calls '$(cat "$T/calls")', said '$out'"
 
@@ -151,11 +159,23 @@ out=$("$P" newpkg 2>&1); rc=$?
   pass "an older copy beside a waiting update: refused for the waiting one only (#910)" ||
   fail "#910 mixed: rc $rc, calls '$(cat "$T/calls")', said '$out'"
 
+# --why (omacvm check's rows): the same answer, nothing installed, marked or logged.
+vm; printf 'log\n' > "$T/pacman.log"; cp "$T/db" "$T/db.before"
+out=$("$P" --why lldb 2>&1); rc=$?
+[[ $rc == 3 && $out == *"llvm-libs 22.1.8-2 -> 23.1.1-1"*"$WAY" ]] || fail "--why, a partial update: rc $rc, said '$out'"
+out=$("$P" --why jq dkms 2>&1); rc2=$?
+[[ $rc2 == 0 && -z $out ]] || fail "--why, nothing in the way: rc $rc2, said '$out'"
+out=$("$P" --why no-such-package 2>&1); rc3=$?
+[[ $rc3 == 1 && $out == *"does not find"* ]] || fail "--why, unknown: rc $rc3, said '$out'"
+[[ $rc$rc2$rc3 == 301 && ! -s $T/calls && $(cat "$T/pacman.log") == log ]] && cmp -s "$T/db" "$T/db.before" &&
+  pass "--why: says what is in the way (3, 0, 1), changes and logs nothing" ||
+  fail "--why: rc $rc $rc2 $rc3, calls '$(cat "$T/calls")', log '$(cat "$T/pacman.log")'"
+
 # A package list older than the mirrors (a fresh prebuilt VM a day later): the
 # downloads are 404s; it says to update the system, not just "pacman failed".
 vm; : > "$T/mirrors-gone"
 out=$("$P" jq 2>&1); rc=$?; rm -f "$T/mirrors-gone"
-[[ $rc == 3 && $out == *"older than the mirrors"*"omarchy update"* && $(grep -c "error: 404" "$T/pacman.log") -ge 1 ]] &&
+[[ $rc == 3 && $out == *"older than the mirrors"*"$WAY" && $(grep -c "error: 404" "$T/pacman.log") -ge 1 ]] &&
   pass "mirrors no longer have the listed versions: says to update the system, log kept" ||
   fail "stale package list: rc $rc, said '$out'"
 
@@ -538,7 +558,7 @@ out=$(OMACVM_SYSTEM_UPDATE_OK=1 vv "$OFF" --want); rc=$?; rm -f "$T/update-mesa-
 
 prebuilt; : > "$T/mirrors-behind"
 out=$(OMACVM_SYSTEM_UPDATE_OK=1 vv "$OFF" --want); rc=$?; rm -f "$T/mirrors-behind"
-[[ $rc == 1 && $(grep -c 'omarchy update' "$T/calls") == 1 && $out == *"even after the update"* && $out != *"then omacvm apply"* ]] &&
+[[ $rc == 1 && $(grep -c 'omarchy update' "$T/calls") == 1 && $out == *"even after the update"* && $out != *"Update the system with"* ]] &&
   pass "tools still 404 after the update: says so, not 'omarchy update' again" ||
   fail "mirrors behind: rc $rc, calls '$(cat "$T/calls")', said '$out'"
 

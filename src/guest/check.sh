@@ -79,13 +79,21 @@ nightlight_line() {   # SHELL_PATH BINDS_JSON
 }
 ev_device() { grep -q "^N: Name=\"$1\"" /proc/bus/input/devices; }
 # missing_pkgs PKG...: why a feature is not set up when pacman could not
-# install what it needs ("" when all are there). On a VM whose package list
-# is older than the mirrors every download is a 404 (guest/pkg-add exit 3):
-# another apply does not help, a whole system update does (2026-10-08: camera
-# and Chromium video said "omacvm apply" on a 2.9.1 VM after its update).
+# install what it needs ("" when all are there): what guest/pkg-add says is in
+# the way now, with the way out. Nothing in its way: setting the feature up
+# again installs them, unless the VM's package list is older than the mirrors
+# (every download a 404, seen only when tried): a whole system update helps
+# there (2026-10-08: camera and Chromium video on a 2.9.1 VM after its update),
+# and only there (#910: a VM just updated was told to update).
+PKG_ADD=${OMACVM_PKG_ADD:-/usr/local/share/omacvm/guest/pkg-add}
 missing_pkgs() {
-  local m; m=$(pacman -T "$@" 2>/dev/null | paste -sd' ' -)
-  [[ -z $m ]] || echo "$m not installed (an old package list?): update the system with omarchy update, then r on this row (omacvm apply)"
+  local m why=""
+  m=$(pacman -T "$@" 2>/dev/null | paste -sd' ' -)
+  [[ -n $m ]] || return 0
+  # An older OmacVM in the VM has no --why: it would install them.
+  ! grep -qs -- '^  --why)' "$PKG_ADD" || why=$("$PKG_ADD" --why "$@" 2>&1 | tail -1)
+  if [[ -n $why ]]; then echo "${why#OmacVM: }"
+  else echo "$m not installed: r on this row installs them (omacvm apply on the Mac); if it cannot, omarchy update first, then r again"; fi
 }
 
 [[ -r /etc/omacvm/env ]] || { bad "OmacVM guest side" "not installed (run omacvm apply on the Mac)"; exit 1; }
@@ -515,7 +523,7 @@ if [[ $CAMERA == on ]]; then
   campkg=$(missing_pkgs dkms v4l2loopback-dkms)
   if [[ $(cat /sys/class/video4linux/video42/name 2>/dev/null) == "Mac Camera" ]]; then ok "camera device" "/dev/video42, Mac Camera"
   elif [[ -n $campkg ]]; then bad "camera device" "no /dev/video42: $campkg"
-  else bad "camera device" "no /dev/video42 (v4l2loopback not loaded: after a kernel update reboot, then omacvm apply)"; fi
+  else bad "camera device" "no /dev/video42 (v4l2loopback not loaded: after a kernel update reboot, then r on this row, omacvm apply on the Mac)"; fi
   if user_active omacvm-camera.service; then ok "camera service" "omacvm-camera, asks the Mac only while an app reads"
   elif [[ -n $campkg ]]; then bad "camera service" "not set up: $campkg"
   else bad "camera service" "omacvm-camera.service not running: omacvm apply"; fi
@@ -949,7 +957,7 @@ app)
     # through (its packages: an old package list on a VM not updated for a while).
     FEATURE=gpu-compute
     why=$(missing_pkgs opencl-mesa clinfo)
-    bad "WebGPU and GPU compute" "on, but not set up: ${why:-r on this row (omacvm apply; its log says why)}"
+    bad "WebGPU and GPU compute" "on, but not set up: ${why:-r on this row (omacvm apply on the Mac; its log says why)}"
   else skip "Vulkan, WebGPU, GPU compute" "off: Graphics gives this VM OpenGL only (omacvm graphics; macOS 15: omacvm enable vulkan)"; fi
   # mpv: vo=gpu, with OpenGL while the VM has Venus (Graphics Vulkan or the vulkan feature: venus/mpv.sh).
   FEATURE=""
@@ -1171,7 +1179,7 @@ app)
     elif [[ -z $v ]]; then skip "video decoding in Chromium" "no decoders on the Mac's side"
     elif [[ ! -f /etc/systemd/system/omacvm-vdecd.service ]]; then
       vpkg=$(missing_pkgs dkms make gcc)
-      bad "video decoding in Chromium" "not set up: ${vpkg:-omacvm apply}"
+      bad "video decoding in Chromium" "not set up: ${vpkg:-r on this row (omacvm apply on the Mac)}"
     elif [[ ! -e /dev/omacvm-vdec ]]; then bad "video decoding in Chromium" "no module for kernel $(uname -r) yet: omacvm apply, or reboot after an update"
     elif ! systemctl is-active -q omacvm-vdecd || [[ -z $s ]]; then
       w=$(/usr/local/share/omacvm/vdec/guest/vdecd.sh why 2>/dev/null)

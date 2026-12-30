@@ -47,7 +47,7 @@ if [[ ! -e /sys/class/video4linux/video42 ]] && lsmod | grep -q '^v4l2loopback '
 fi
 if ! modprobe v4l2loopback 2>/dev/null; then
   if [[ -z $(modinfo -k "$(uname -r)" -F filename v4l2loopback 2>/dev/null) ]]; then
-    echo "camera: no v4l2loopback for the running kernel $(uname -r) (headers for another one?): reboot after the next kernel update, then omacvm apply" >&2
+    echo "camera: no v4l2loopback for the running kernel $(uname -r) (headers for another one?): reboot after the next kernel update, then Update VM in OmacVM.app (or omacvm apply on the Mac)" >&2
   fi
 fi
 udevadm trigger --subsystem-match=video4linux --subsystem-match=virtio-ports 2>/dev/null || true
