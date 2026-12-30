@@ -1357,6 +1357,25 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   session (GL programs started from that Ghostty's shell draw on the CPU too;
   Chromium drops the variable). A driver set by hand (`LIBGL_ALWAYS_SOFTWARE`,
   `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER`) wins over OmacVM's.
+- **Fewer drawing threads (`LP_NUM_THREADS`), measured and not set:** llvmpipe
+  starts one thread per vCPU. A cap saves CPU, but fast output then shows
+  about a quarter fewer frames, and in a large window keys can show later, so
+  OmacVM sets none (Mac mini M4, Ghostty 1.4.0, Mesa 26.3.1, one window
+  filling the display; Ghostty's CPU-seconds over the run, typing = 60 keys,
+  the time from the key to Ghostty's next frame, median):
+
+  | VM, display | Threads | 5 s of fast output | Typing |
+  |---|---|---|---|
+  | 4 vCPUs, 1920x1080 | 4 (no cap) | 18.3 s, 230 frames | 13.9 s, 35 ms |
+  | | 2 | 10.5 s, 139 frames | 11.6 s, 52 ms |
+  | 8 vCPUs, 1920x1080 | 8 (no cap) | 33.8 s, 321 frames | 22.7 s, 33 ms |
+  | | 4 | 19.6 s, 249 frames | 14.2 s, 34 ms |
+  | 8 vCPUs, 3840x2160, scale 2 | 8 (no cap) | 38.7 s, 100 frames | 51.9 s, 76 ms |
+  | | 4 | 21.1 s, 74 frames | 36.6 s, 42 to 114 ms |
+
+  To save CPU at that price yourself: `LP_NUM_THREADS=4 ghostty` with
+  Ghostty closed before (a running one opens the new window itself). The
+  switch below saves far more and shows keys sooner.
 - **On the Mac's GPU (3.2.18, experimental):** the VM window's switch
   Ghostty on the Mac's GPU (General) starts Ghostty alone on Zink over the
   VM's Vulkan with a forced OpenGL 4.3, on macOS 26 and newer (KosmicKrisp)
