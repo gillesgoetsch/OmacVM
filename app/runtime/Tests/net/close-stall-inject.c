@@ -4,7 +4,7 @@
  * NetworkExtension firewall) has not answered (cfil_sock_close_wait(), up to
  * net.cfil.close_wait_timeout), also when the socket is non-blocking.
  *
- *   CLOSE_STALL_PORT=N      the peer's port on 127.0.0.1
+ *   CLOSE_STALL_PORT=N[,M]  the peer's port on 127.0.0.1, or one of two
  *   CLOSE_STALL_MS=1000     how long each such close() waits
  *   CLOSE_STALL_LOG=path    "begin" and "end" lines, one pair per close
  *
@@ -29,6 +29,13 @@ static void note(const char *what)
     }
 }
 
+static int is_one_of(const char *ports, int port)
+{
+    const char *second = strchr(ports, ',');
+
+    return port == atoi(ports) || (second && port == atoi(second + 1));
+}
+
 static int stall_close(int fd)
 {
     const char *port = getenv("CLOSE_STALL_PORT");
@@ -38,7 +45,7 @@ static int stall_close(int fd)
     int ret;
 
     if (!port || getpeername(fd, (struct sockaddr *)&peer, &len) != 0 ||
-        peer.sin_family != AF_INET || ntohs(peer.sin_port) != atoi(port)) {
+        peer.sin_family != AF_INET || !is_one_of(port, ntohs(peer.sin_port))) {
         return close(fd);
     }
     note("begin\n");

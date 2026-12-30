@@ -13,6 +13,8 @@ qemu=${1:?usage: test-slirp-close-stall.sh QEMU [--old]}
 work=$(mktemp -d "${TMPDIR:-/tmp}/slirp-close-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cc -dynamiclib -O2 -Wall -Werror -o "$work/close-stall-inject.dylib" "$here/close-stall-inject.c"
-case=fixed
-[[ ${2:-} != --old ]] || case=hang
-python3 "$here/slirp-close-stall.py" --qemu "$qemu" --inject "$work/close-stall-inject.dylib" --case "$case"
+cases="fixed flood"
+[[ ${2:-} != --old ]] || cases=hang
+for case in $cases; do
+  python3 "$here/slirp-close-stall.py" --qemu "$qemu" --inject "$work/close-stall-inject.dylib" --case "$case"
+done

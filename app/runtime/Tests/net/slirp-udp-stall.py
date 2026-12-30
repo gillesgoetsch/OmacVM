@@ -20,6 +20,7 @@ Cases (--case):
 import argparse
 import json
 import os
+import resource
 import shutil
 import signal
 import socket
@@ -117,7 +118,7 @@ class Qmp:
 
 
 class Rig:
-    def __init__(self, qemu, inject, mode, secs, work):
+    def __init__(self, qemu, inject, mode, secs, work, files=None):
         self.work = work
         self.net = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.net.bind(("127.0.0.1", 0))
@@ -147,7 +148,9 @@ class Rig:
                "-netdev", "hubport,id=h1,hubid=0,netdev=d0",
                "-qmp", "unix:%s,server=on,wait=off" % self.qmp_path]
         self.log = open(self.log_path, "w")
-        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        # FILES: how many descriptors QEMU may have, instead of macOS's 10240
+        limit = files and (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (files, files)))
+        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=limit)
         self.qmp = Qmp(self.qmp_path, 10.0)
         self.gw_mac = None
 
