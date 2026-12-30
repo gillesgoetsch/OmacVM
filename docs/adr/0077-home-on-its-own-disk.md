@@ -107,8 +107,11 @@ branch):
   size, under Disk), `omacvm build --home-gb N`, or its questions under
   Custom, where it asks for the disk's size. vm.env gets `HOME_GB=N`, and
   that line is what says a VM has a home disk: the app and its scripts
-  attach `data.img` for it and count it as one of the VM's files (a start
-  without it is refused, as without disk.img).
+  attach `data.img` for it and count it as one of the VM's files. A start is
+  refused when the file is missing (as with disk.img), when it is shorter
+  than HOME_GB says (a copy that stopped half way), and when HOME_GB is not
+  a number: the VM would only stop at boot. No HOME_GB, or 0, is no home
+  disk.
 - **A build option like the disk's size, not a feature** in
   `src/features.tsv`: those switch on and off on a running VM
   (`omacvm enable`, the control centre, `off.sh`), and a home cannot move
@@ -128,6 +131,9 @@ branch):
   step), label `omacvm-home`, made by `src/vm/base-install.sh` before the
   user's home is created. No `@home`. fstab:
   `LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0`.
+  `create-vm.sh` tells it that a home disk was asked for: it stops when the
+  disk or that line is missing, rather than putting the home on the system
+  disk.
 - **`discard`**, not only the weekly trim: what is deleted in the home
   goes back to the Mac within seconds, as btrfs' `discard=async` gives it
   back from disk.img within about two minutes (ADR 0048). Without it a
@@ -147,7 +153,8 @@ branch):
   disk base-install.sh sets `GRUB_DISABLE_LINUX_PARTUUID=false`. Nothing in
   OmacVM reads a disk by its name.
 - **`omacvm check`** has a "home disk" line for such a VM: /home is on that
-  disk, on xfs, reads, and is mounted with discard.
+  disk, on xfs, reads, is mounted with discard, and has 5 GiB free (the
+  "free space" line looks at / only).
 - **An existing VM** gets none: 3.9.0 offers the home disk for new VMs
   only. Steps by hand were in the pull request and came out again: a second
   try could put an older home over the newer one, and a mistake in fstab
