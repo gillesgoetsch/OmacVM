@@ -2,8 +2,8 @@
 
 `final.html` is the design the app's VM window follows (open it in a browser:
 Auto / Light / Dark, the update banner on and off, click the icon, the
-sections, the sheets). `shots/` has pictures of it. The app's own pictures:
-`OmacVM --render-vm-window DIR` (CI keeps them as the run's artifacts).
+sections, the sheets). The app's own pictures: `OmacVM --render-vm-window DIR`
+(CI keeps them as the run's artifacts).
 
 Where the app differs from the page, on purpose:
 
