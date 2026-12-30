@@ -810,7 +810,7 @@ disk_sched_line() {
 home_disk_line() {
   local d=${1#/dev/} src=$2 fs=$3 opt=$4 reads=$5 free=$6 size=$7
   if [[ $src != "/dev/$d" || $fs != xfs ]]; then
-    printf 'fail\t%s\n' "the home disk ($d) is attached, but /home is on ${src:-nothing}${fs:+ ($fs)}: the steps are in docs/routes/app.md, \"A home disk for a VM you have\""
+    printf 'fail\t%s\n' "the home disk ($d) is attached, but /home is on ${src:-nothing}${fs:+ ($fs)}: /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)"
   elif [[ $reads != 1 ]]; then
     printf 'fail\t%s\n' "/home on $d does not read: xfs stopped after an error (journalctl -k -g XFS)"
   elif [[ ,$opt, != *,discard,* ]]; then

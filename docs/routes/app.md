@@ -1244,7 +1244,8 @@ omacvm build --home-gb 200     # with the other options of omacvm build
 - Only for a VM built here. A prebuilt VM has its home on its system disk:
   `--home-gb` with `--prebuilt` is refused, and the setup's row is off
   while Download is chosen.
-- It is chosen once, for a new VM: no switch turns it off later.
+- Only for a new VM: a VM you already have cannot get one, and no switch
+  turns it off later.
 - Larger: Home disk › Change… in the VM window, with the VM shut down.
   Omarchy grows into it at the next start. xfs cannot shrink, so the home
   disk never gets smaller: start with what you need and grow.
@@ -1252,47 +1253,6 @@ omacvm build --home-gb 200     # with the other options of omacvm build
   so nothing is lost there. `omacvm check` has a "home disk" line.
 - The VM does not start without `data.img`: the app says which file is
   missing. Copy or move the VM as before, the folder as a whole.
-
-### A home disk for a VM you have
-
-OmacVM does not move a home by itself. By hand, on an Omarchy 4.5 VM (a
-copy of the VM's folder first is a good idea; the VM shut down for steps 1
-and 5):
-
-1. On the Mac, in the VM's folder: `mkfile -n 200g data.img`, and add the
-   line `HOME_GB=200` to `vm.env`.
-2. Start the VM, log out of Omarchy's desktop, and go in as root from the
-   Mac (`ssh -i ~/.ssh/omacvm -p PORT root@127.0.0.1`, the port is
-   `SSH_PORT` in `vm.env`).
-3. Make the file system and copy your home:
-
-   ```bash
-   /usr/local/share/omacvm/guest/pkg-add xfsprogs
-   d=$(lsblk -dnpo NAME,SERIAL | awk '$2 == "omacvm-home" { print $1 }')
-   mkfs.xfs -L omacvm-home "$d"
-   mount -o noatime,discard "$d" /mnt
-   cp -a /home/. /mnt/
-   umount /mnt
-   ```
-
-4. In `/etc/fstab`, put a `#` before the line of `/home` and add
-   `LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0`.
-   Linux numbers two disks anew at each start, so GRUB's entry without an
-   initramfs ("with Linux Image") must name the root by PARTUUID:
-
-   ```bash
-   echo GRUB_DISABLE_LINUX_PARTUUID=false >> /etc/default/grub
-   grub-mkconfig -o /boot/grub/grub.cfg
-   ```
-
-5. Restart the VM. `omacvm check` says where `/home` is. The old home stays
-   in the system disk's `@home` until you empty it
-   (`mount -o subvol=@home /dev/disk/by-label/omarchy /mnt`).
-
-To go back while `@home` still has the old home: in `/etc/fstab` take the
-new line out and the `#` away, shut the VM down, and take `HOME_GB` out of
-`vm.env`. The VM is then as it was at step 3; what changed in the home
-since is on `data.img` only.
 
 ## Every Mac display
 

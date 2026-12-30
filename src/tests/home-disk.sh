@@ -102,8 +102,8 @@ if grep -q '^home_disk_line()' "$T/fn.sh" && bash -n "$T/fn.sh"; then
   source "$T/fn.sh"
   expect "/home on the disk, xfs, discard: ok" "ok	/home on xfs on nvme1n1 (data.img), 187.5 of 200.0 GiB free; discard" \
     "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,attr2,discard,inode64 1 $((375 * G / 2)) $((200 * G)))"
-  expect "the disk attached, /home still in @home: fail, says where the steps are" \
-    "fail	the home disk (nvme1n1) is attached, but /home is on /dev/nvme0n1p2[/@home] (btrfs): the steps are in docs/routes/app.md, \"A home disk for a VM you have\"" \
+  expect "the disk attached, /home elsewhere: fail, says which line mounts it" \
+    "fail	the home disk (nvme1n1) is attached, but /home is on /dev/nvme0n1p2[/@home] (btrfs): /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)" \
     "$(home_disk_line /dev/nvme1n1 '/dev/nvme0n1p2[/@home]' btrfs rw,noatime 1 0 0)"
   expect "xfs that stopped after an error: fail" fail "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard "" 1 1 | cut -f1)"
   expect "mounted without discard: warn" \

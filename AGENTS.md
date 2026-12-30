@@ -502,7 +502,7 @@ OmacVM.app (launcher, macOS's Now Playing): ◀───▶ omacvm-media (user) 
   "OmacVM: disk flush: ...", check line "disk flush"; `src/tests/disk-flush.sh`,
   `app/runtime/Tests/disk/test-flush.sh`.
   A home disk (experimental, off by default; a build option like the disk's size, not a feature: the setup's
-  Home disk row, `omacvm build --home-gb N` or its Custom questions; never with a prebuilt VM,
+  Home disk row, `omacvm build --home-gb N` or its Custom questions; new VMs only, never a prebuilt one,
   ADR 0077): `HOME_GB` in vm.env,
   `data.img` in the VM's folder as a second NVMe disk (serial `omacvm-home`, the system
   disk's options, no boot index; the last disk in `Runner.arguments` and in every

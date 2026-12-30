@@ -148,9 +148,10 @@ branch):
   OmacVM reads a disk by its name.
 - **`omacvm check`** has a "home disk" line for such a VM: /home is on that
   disk, on xfs, reads, and is mounted with discard.
-- **An existing VM** gets nothing by itself. Moving a home is a copy of a
-  person's files while nobody uses them; the steps by hand are in
-  [the app's page](../routes/app.md#home-disk-experimental-off-by-default).
+- **An existing VM** gets none: 3.9.0 offers the home disk for new VMs
+  only. Steps by hand were in the pull request and came out again: a second
+  try could put an older home over the newer one, and a mistake in fstab
+  leaves a VM that stops at boot, with root locked.
 
 ## What it leaves alone
 
