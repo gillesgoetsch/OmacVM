@@ -45,7 +45,12 @@ systemctl --user -M "$U@" try-restart omacvm-bridge-events.service 2>/dev/null |
 # stream) switch over: their stream ends and they reconnect through it.
 pkill -u "$U" -f -- "-N http://[^ ]*:47831/events" 2>/dev/null || true
 systemctl --user -M "$U@" enable omacvm-bridge-osd.service >/dev/null 2>&1
-systemctl --user -M "$U@" restart omacvm-bridge-osd.service
+# Update VM starts the VM without a display: with autologin the desktop ends right after it began there,
+# and takes a restart that runs then with it ("Job ... canceled"), which stopped the whole update
+# (3.8.1 and older). Once more, then the next desktop session starts it (it is enabled); omacvm check
+# says when it does not run.
+systemctl --user -M "$U@" restart omacvm-bridge-osd.service || { sleep 2; systemctl --user -M "$U@" restart omacvm-bridge-osd.service; } ||
+  echo "bridge: the media keys' display starts with the next desktop session"
 
 # The time zone follows the Mac's (a zone set by hand in the VM is kept).
 install -m755 omacvm-timezone /usr/local/bin/
