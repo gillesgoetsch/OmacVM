@@ -256,9 +256,12 @@ pip_sha256=71138adf1f4ca900cdb7d289c21b7494329f2332b6d85f0e1c42108c0384ed3e
 # The published bottle targets Tahoe; lowering only QEMU's target is insufficient.
 virgl_source_root=virglrenderer-1.3.0
 virgl_archive_name="$virgl_source_root.tar.gz"
-# Buildroot's copy of GitLab's archive. GitLab has packed it anew (seen in
-# December 2026): the same files, but no longer the pinned checksum.
+# Two sources of the same file, tried in this order; either must have the pinned
+# checksum. GitLab packs its archives on request: for a while in December 2026
+# this one had the same files but another checksum, and "429 Too Many Requests"
+# for some (#907). Buildroot's mirror keeps the file as it was.
 virgl_url="https://sources.buildroot.net/virglrenderer/$virgl_archive_name"
+virgl_url_2="https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.3.0/$virgl_archive_name"
 virgl_sha256=065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3
 # The tap's patches and tests at a commit, not its tag: v1.0.42 was moved on
 # 2026-10-18 (only its CI file and the formula's checksums changed, the
@@ -422,22 +425,35 @@ build_python=$(omacvm_build_python "$work_dir/python-bin") || exit 1
 PATH="$work_dir/python-bin:$PATH"
 log "python3 for the build: $build_python ($(python3 --version 2>&1))"
 
+# LABEL SHA OUTPUT URL [URL...]: the first source whose file has the pinned
+# checksum. One that fails or gives another file is named, then the next.
 download_and_verify() {
   local label=$1
-  local url=$2
-  local expected_sha=$3
-  local output=$4
-  local actual_sha
+  local expected_sha=$2
+  local output=$3
+  local url actual_sha problem=
+  shift 3
 
   log "Downloading $label"
-  curl --fail --location --silent --show-error \
-    --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 20 \
-    --output "$output" "$url"
-  actual_sha=$(shasum -a 256 "$output" | awk '{ print $1 }')
-  [[ $actual_sha == "$expected_sha" ]] || \
-    die "$label checksum mismatch: expected $expected_sha, got $actual_sha"
+  for url in "$@"; do
+    [[ -z $problem ]] || log "$problem; trying $url"
+    rm -f -- "$output"
+    if ! curl --fail --location --silent --show-error \
+      --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 20 \
+      --output "$output" "$url"; then
+      problem="$label download failed: $url"
+      continue
+    fi
+    actual_sha=$(shasum -a 256 "$output" | awk '{ print $1 }')
+    [[ $actual_sha != "$expected_sha" ]] || return 0
+    problem="$label checksum mismatch: expected $expected_sha, got $actual_sha from $url"
+  done
+  rm -f -- "$output"
+  die "$problem"
 }
 
+# LABEL URL SHA OUTPUT [URL...]: from the archive cache, else from URL, else
+# from the other sources of the same file.
 obtain_and_verify() {
   local label=$1
   local url=$2
@@ -445,9 +461,10 @@ obtain_and_verify() {
   local output=$4
   local cached
   local actual_sha
+  shift 4
 
   if [[ -z $archive_cache ]]; then
-    download_and_verify "$label" "$url" "$expected_sha" "$output"
+    download_and_verify "$label" "$expected_sha" "$output" "$url" "$@"
     return
   fi
 
@@ -537,7 +554,7 @@ obtain_and_verify "QEMU $qemu_commit" "$qemu_url" "$qemu_sha256" "$qemu_archive"
 obtain_and_verify "keycodemapdb $keycodemap_commit" "$keycodemap_url" "$keycodemap_sha256" "$keycodemap_archive"
 obtain_and_verify "dtc $dtc_commit" "$dtc_url" "$dtc_sha256" "$dtc_archive"
 obtain_and_verify "Ninja $ninja_version" "$ninja_url" "$ninja_sha256" "$ninja_archive"
-obtain_and_verify "virglrenderer source" "$virgl_url" "$virgl_sha256" "$virgl_archive"
+obtain_and_verify "virglrenderer source" "$virgl_url" "$virgl_sha256" "$virgl_archive" "$virgl_url_2"
 obtain_and_verify "virglrenderer patches and regression tests" "$virgl_tap_url" "$virgl_tap_sha256" "$virgl_tap_archive"
 obtain_and_verify "SPIRV-Tools source" "$spirv_tools_url" "$spirv_tools_sha256" "$spirv_tools_archive"
 obtain_and_verify "SPIRV-Headers $spirv_headers_commit" "$spirv_headers_url" "$spirv_headers_sha256" "$spirv_headers_archive"

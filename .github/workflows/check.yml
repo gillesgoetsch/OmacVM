@@ -591,6 +591,9 @@ jobs:
       - name: The runtime build's python3 (3.11 or newer, alone in PATH; cc not shadowed with only the Command Line Tools)
         run: app/runtime/Tests/toolchain/test-build-python.sh
 
+      - name: The runtime build's archives, from the next source when one fails or has packed the file anew (#907; the pinned checksum decides)
+        run: app/runtime/Tests/toolchain/test-archive-sources.sh
+
       - name: Modifier keys follow each event's flags (Universal Control, issue 412; the old rules fail it)
         run: app/runtime/Tests/keys/test-modifier-state.sh
 
