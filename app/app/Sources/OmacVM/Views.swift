@@ -497,7 +497,7 @@ struct SetupView: View {
                     Picker("Home disk", selection: Binding(get: { download ? nil : state.config.homeGB },
                                                            set: { state.config.homeGB = $0 })) {
                         Text("Off").tag(Int?.none)
-                        ForEach(HomeDisk.setupGB, id: \.self) { Text("\($0) GB").tag(Int?.some($0)) }
+                        ForEach(HomeDisk.choices(current: state.config.homeGB), id: \.self) { Text("\($0) GB").tag(Int?.some($0)) }
                     }
                     .labelsHidden()
                     .fixedSize()

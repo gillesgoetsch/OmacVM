@@ -156,6 +156,16 @@ expect(HomeDisk.envLine(gb: nil) == "" && HomeDisk.envLine(gb: 128) == "HOME_GB=
        "home disk: vm.env has HOME_GB only for a VM with one")
 expect(HomeDisk.setupNote(download: true).contains("Build Here") && !HomeDisk.setupNote(download: false).contains("Build Here"),
        "home disk: the setup row says it is only for a VM built here while Download is chosen")
+expect(HomeDisk.gb(env: nil) == nil && HomeDisk.problem(env: nil) == nil && HomeDisk.gb(env: "") == nil && HomeDisk.problem(env: "") == nil,
+       "home disk: no HOME_GB, or an empty one: a VM without a home disk")
+expect(HomeDisk.gb(env: "200") == 200 && HomeDisk.problem(env: "200") == nil && HomeDisk.gb(env: "008") == 8, "home disk: HOME_GB=200")
+for bad in ["\"200\"", "200 # mine", "big", "-8", "200000"] {
+    expect(HomeDisk.gb(env: bad) == nil && HomeDisk.problem(env: bad)?.contains("HOME_GB=200") == true,
+           "home disk: HOME_GB=\(bad): no start without the home, the reason names the line")
+}
+expect(HomeDisk.choices(current: nil) == [64, 128, 256, 512] && HomeDisk.choices(current: 128) == [64, 128, 256, 512]
+       && HomeDisk.choices(current: 200) == [64, 128, 200, 256, 512],
+       "home disk: the setup's menu also has the size of a stopped omacvm build")
 let homeBounds = DiskSize.bounds(currentGB: 200, need: nil, unknownWhy: HomeDisk.onlyLarger, freeBytes: 110 * gb)
 expect(homeBounds.minGB == 200 && homeBounds.maxGB == 300 && homeBounds.why.hasSuffix(HomeDisk.onlyLarger),
        "home disk: only larger, up to the Mac's free space less its reserve (\(homeBounds.why))")

@@ -175,6 +175,8 @@ struct VMConfig: Equatable {
     /// or `omacvm build --home-gb`);
     /// nil: /home is on disk.img, as in every VM without it (docs/adr/0077).
     var homeGB: Int?
+    /// vm.env's HOME_GB is no size: no start (HomeDisk.problem).
+    var homeProblem: String?
     var sshPort = 52222
     var user = ""
     var fullName = ""
@@ -219,7 +221,9 @@ struct VMConfig: Equatable {
         let missing = (["vm.env", "disk.img", "efi-vars.fd"] + (homeGB == nil ? [] : [HomeDisk.file])).filter {
             !fm.fileExists(atPath: folder.appendingPathComponent($0).path)
         }
-        guard isReady, !missing.isEmpty else { return nil }
+        guard isReady else { return nil }
+        if let homeProblem { return homeProblem }
+        guard !missing.isEmpty else { return nil }
         return "Missing in \(Storage.short(folder)): \(missing.joined(separator: ", ")). Put the files back, then start again."
     }
     var disk: URL { folder.appendingPathComponent("disk.img") }
@@ -329,7 +333,8 @@ struct VMConfig: Equatable {
         c.cpus = Int(values["CPUS"] ?? "") ?? c.cpus
         c.memoryMB = Int(values["MEM_MB"] ?? "") ?? c.memoryMB
         c.diskGB = Int(values["DISK_GB"] ?? "") ?? c.diskGB
-        c.homeGB = Int(values["HOME_GB"] ?? "")
+        c.homeGB = HomeDisk.gb(env: values["HOME_GB"])
+        c.homeProblem = HomeDisk.problem(env: values["HOME_GB"])
         c.sshPort = Int(values["SSH_PORT"] ?? "") ?? c.sshPort
         c.user = values["VM_USER"] ?? ""
         c.fullName = values["VM_FULLNAME"] ?? ""

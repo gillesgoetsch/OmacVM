@@ -23,8 +23,27 @@ public enum HomeDisk {
     /// Why Disk › Change… only makes it larger (DiskSize.bounds' unknownWhy).
     public static let onlyLarger = "xfs, the home disk's file system, cannot shrink."
 
-    /// The sizes the setup offers besides Off, in GB (as its Disk row's).
-    public static let setupGB = [64, 128, 256, 512]
+    /// The sizes the setup offers besides Off, in GB (as its Disk row's),
+    /// with the size of a stopped `omacvm build` that is none of them.
+    public static func choices(current: Int?) -> [Int] {
+        let usual = [64, 128, 256, 512]
+        guard let current, !usual.contains(current) else { return usual }
+        return (usual + [current]).sorted()
+    }
+
+    /// vm.env's HOME_GB: the home disk's size; nil without one. The VM's
+    /// scripts take the same (vm-common.sh: 1 to 5 digits).
+    public static func gb(env value: String?) -> Int? {
+        guard let value, (1...5).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return Int(value)
+    }
+
+    /// A HOME_GB that is no size (vm.env edited by hand): why the VM does
+    /// not start. Without the home disk it would only stop at boot.
+    public static func problem(env value: String?) -> String? {
+        guard let value, !value.isEmpty, gb(env: value) == nil else { return nil }
+        return "HOME_GB in vm.env is not a size in GB. Write it as HOME_GB=200, with nothing after it, then start again."
+    }
 
     /// vm.env's line for a new VM: none without a home disk, so such a VM's
     /// vm.env is as it always was.
