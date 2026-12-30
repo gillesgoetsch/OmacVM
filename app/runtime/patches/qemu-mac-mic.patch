@@ -19,7 +19,8 @@ default input. New:
   OmacVM: sound: the Mac has no microphone; looking again every second
   OmacVM: sound: the Mac's microphone works again
   OmacVM: sound: the Mac's microphone is gone or stopped; starting it again
-  omacvm check reads the first and the third ("microphone");
+  omacvm check reads the first and the third ("microphone"). The last is said
+  once until a sound arrives;
 - a microphone that gives no sound for 250 ms counts as silent, so the
   guest's recording goes on at its rate;
 - a headset at 8 kHz loses no sound: one IO cycle is 64 ms of it, more than
@@ -233,7 +234,7 @@ Tests/audio/README.md).
  
  static int sdl_capture_threads;
  
-@@ -868,69 +843,130 @@
+@@ -868,69 +843,131 @@
      QemuMutex lock;
      QemuCond cond;
      /* Owned by the capture thread once it runs. */
@@ -243,6 +244,7 @@ Tests/audio/README.md).
 -    bool route_matches;
 +    const char *reported;       /* the step that failed, until a start works */
 +    MacMicRefused refused;      /* the last start that CoreAudio refused */
++    bool gone;                  /* reported as gone, until the next sound */
      /* Under lock. */
 -    SDLVoiceIn *voice;          /* NULL once the voice is gone */
      bool want;                  /* the guest has its stream enabled */
@@ -404,7 +406,7 @@ Tests/audio/README.md).
  
      cap->open_since = g_get_monotonic_time();
      cap->warned = false;
-@@ -940,81 +976,68 @@
+@@ -940,81 +977,74 @@
      if (!present) {
          requested = g_strdup(cap->device_name);
      }
@@ -467,12 +469,18 @@ Tests/audio/README.md).
      cap->route_check = false;
      qemu_mutex_unlock(&cap->lock);
  
++    if (old->heard_at) {
++        cap->gone = false;
++    }
 -    requested = sdl_route_file_device_name(1, &present);
 -    if (!present || (cap->route_matches &&
 -                     g_strcmp0(requested, cap->device_name) == 0)) {
 +    if (mac_mic_lost(old)) {
-+        warn_report("OmacVM: sound: the Mac's microphone is gone or stopped; "
-+                    "starting it again");
++        if (!cap->gone) {
++            warn_report("OmacVM: sound: the Mac's microphone is gone or "
++                        "stopped; starting it again");
++        }
++        cap->gone = true;
          qemu_mutex_lock(&cap->lock);
 +        sdl_capture_stop(cap);
          return;
@@ -518,7 +526,7 @@ Tests/audio/README.md).
  }
  
  static void *sdl_capture_thread(void *opaque)
-@@ -1022,16 +1045,20 @@
+@@ -1022,16 +1052,20 @@
      SDLCapture *cap = opaque;
  
      qemu_mutex_lock(&cap->lock);
@@ -543,7 +551,7 @@ Tests/audio/README.md).
              sdl_capture_reroute(cap);
              continue;
          }
-@@ -1043,6 +1070,7 @@
+@@ -1043,6 +1077,7 @@
      qemu_mutex_unlock(&cap->lock);
  
      qemu_cond_destroy(&cap->cond);
@@ -551,7 +559,7 @@ Tests/audio/README.md).
      qemu_mutex_destroy(&cap->lock);
      g_free(cap->device_name);
      g_free(cap);
-@@ -1051,24 +1079,23 @@
+@@ -1051,24 +1086,23 @@
  }
  
  /*
@@ -586,7 +594,7 @@ Tests/audio/README.md).
      }
      if (cap->open_since && !cap->warned &&
          g_get_monotonic_time() - cap->open_since >
-@@ -1078,9 +1105,20 @@
+@@ -1078,9 +1112,20 @@
                      "the guest records silence until it does",
                      (int)(SDL_CAPTURE_START_TIMEOUT_US / G_USEC_PER_SEC));
      }
@@ -608,7 +616,7 @@ Tests/audio/README.md).
      avail -= avail % hw->info.bytes_per_frame;
      while (avail) {
          size_t len = MIN(avail, hw->size_emul - hw->pos_emul);
-@@ -1091,41 +1129,27 @@
+@@ -1091,41 +1136,27 @@
          hw->pos_emul = (hw->pos_emul + len) % hw->size_emul;
          avail -= len;
      }
@@ -657,7 +665,7 @@ Tests/audio/README.md).
  }
  
  #define SDL_WRAPPER_FUNC(name, ret_type, args_decl, args, dir) \
-@@ -1253,12 +1277,12 @@
+@@ -1253,12 +1284,12 @@
      SDLVoiceIn *sdl = (SDLVoiceIn *)hw;
      SDLCapture *cap = sdl->cap;
  
@@ -674,7 +682,7 @@ Tests/audio/README.md).
      qemu_cond_signal(&cap->cond);
      qemu_mutex_unlock(&cap->lock);
      sdl->cap = NULL;
-@@ -1269,48 +1293,42 @@
+@@ -1269,48 +1300,42 @@
      SDLVoiceIn *sdl = (SDLVoiceIn *)hw;
      SDLCapture *cap;
      QemuThread thread;
@@ -750,7 +758,7 @@ Tests/audio/README.md).
      cap->device_name = sdl_initial_device_name(1);
      cap->voice = sdl;
      sdl->cap = cap;
-@@ -1327,12 +1345,16 @@
+@@ -1327,12 +1352,16 @@
      SDLCapture *cap = sdl->cap;
  
      if (enable) {
@@ -768,7 +776,7 @@ Tests/audio/README.md).
      }
      cap->want = enable;
      qemu_cond_signal(&cap->cond);
-@@ -1352,7 +1374,7 @@
+@@ -1352,7 +1381,7 @@
  
  static void audio_sdl_finalize(Object *obj)
  {
@@ -777,7 +785,7 @@ Tests/audio/README.md).
      if (qatomic_read(&sdl_capture_threads) ||
          qatomic_read(&sdl_out_threads)) {
          return;
-@@ -1366,7 +1388,6 @@
+@@ -1366,7 +1395,6 @@
      AudioMixengBackendClass *k = AUDIO_MIXENG_BACKEND_CLASS(klass);
  
      audio_sdl_parent_class = AUDIO_BACKEND_CLASS(object_class_get_parent(klass));

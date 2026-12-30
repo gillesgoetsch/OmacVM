@@ -187,7 +187,7 @@ class Machine:
 
 
 STARTS, STOPPED = "slowmic: microphone 1 starts", "fake mic: microphone 1 stopped"
-STOPPED2 = "fake mic: microphone 2 stopped"
+STOPPED2, GONE = "fake mic: microphone 2 stopped", "the Mac's microphone is gone or stopped"
 
 
 def run(m):
@@ -229,6 +229,8 @@ def run(m):
     m.until(STARTS, before + 1, 4, "the microphone's IO stopped")
     m.state("1")
     m.tone(9, "the microphone's IO again")
+    if m.count(GONE) != 2:          # the start under "s" gave no sound: not said again
+        raise Failed("qemu.log says %d times that the microphone is gone or stopped, not 2" % m.count(GONE))
     print("ok: a microphone that is gone, and one that stops: silence, then its sound again")
 
     m.record(False)
