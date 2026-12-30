@@ -21,15 +21,21 @@ printf '#!/bin/sh\nexit 0\n' > "$T/src/guest/pkg-add"; chmod +x "$T/src/guest/pk
 for c in install systemctl chown; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; chmod +x "$T/bin/$c"; done
 printf '#!/bin/sh\necho "u:x:1000:1000::%s:/bin/bash"\n' "$T/home/u" > "$T/bin/getent"; chmod +x "$T/bin/getent"
 I=$T/home/u/.config/hypr/input.lua
+# A running Hyprland: a stand-in hyprctl counts the reloads.
+sed -i.bak "s|^RUN=/run/user/.*|RUN=$T/run|" "$T/src/gestures/guest/install.sh"; mkdir -p "$T/run/hypr/sig"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$T/hyprctl" > "$T/bin/hyprctl"
+printf '#!/bin/sh\nshift\nexec "$@"\n' > "$T/bin/timeout"; chmod +x "$T/bin/hyprctl" "$T/bin/timeout"
+reloads() { grep -cx reload "$T/hyprctl" 2>/dev/null || true; }
 run() { PYTHONPATH=$T/py PATH="$T/bin:$PATH" bash "$T/src/gestures/guest/install.sh" u > /dev/null; }
 lines() { grep -Ec "^hl\.gesture\(\{ fingers = $1, direction = \"horizontal\", action = \"workspace\" \}\)" "$I" || true; }
 
 printf '%s\n' '-- Enable touchpad gestures for changing workspaces.' \
   '-- hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })' > "$I"
 run
+check '[[ $(reloads) == 1 ]]' "Hyprland reads its config again once, after the last write (it can miss a write during its own reload)"
 check '[[ $(lines 3) == 1 && $(lines 4) == 1 ]]' "a fresh input.lua (only Omarchy's commented example): 3 and 4-finger workspace swipes added"
 run
-check '[[ $(lines 3) == 1 && $(lines 4) == 1 ]]' "... run again: nothing more"
+check '[[ $(lines 3) == 1 && $(lines 4) == 1 && $(reloads) == 1 ]]' "... run again: nothing more, no reload"
 printf '%s\n' 'hl.gesture({ fingers = 3, direction = "left", action = function() hl.dispatch(hl.dsp.focus({ direction = "l" })) end })' \
   'hl.gesture({ fingers = 3, direction = "right", action = function() hl.dispatch(hl.dsp.focus({ direction = "r" })) end })' > "$I"
 run

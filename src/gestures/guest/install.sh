@@ -16,6 +16,9 @@ systemctl enable omacvm-gestures >/dev/null 2>&1
 systemctl restart omacvm-gestures
 
 I=$H/.config/hypr/input.lua
+RUN=/run/user/$(id -u "$U" 2>/dev/null || true)
+config() { home_run cat -- "$H"/.config/hypr/*.lua 2>/dev/null | cksum || true; }
+before=$(config)
 # Each swipe only when no active sideways gesture with that many fingers is
 # there yet: Hyprland refuses a second one (a config error on screen), and a
 # count given to something else stays so (Omarchy's example moves focus with
@@ -67,5 +70,13 @@ fi
 if ! grep -q 'leaf *= *"workspaces"' < <(home_run cat -- "$H"/.config/hypr/*.lua 2>/dev/null); then
   printf '%s\n' '-- OmacVM trackpad: workspaces slide into place after a swipe, like Spaces.' \
     'hl.animation({ leaf = "workspaces", enabled = true, speed = 4, bezier = "default", style = "slide" })' | home_append "$I"
+fi
+# Hyprland reloads by itself on a write, but sets its file watches anew at the
+# end of each reload: a write during one is lost, and these come right after one
+# another. So one more reload after the last, only when something changed.
+if [[ $(config) != "$before" ]]; then
+  sig=$(ls -t "$RUN/hypr" 2>/dev/null | head -n 1 || true)
+  [[ -z $sig ]] || home_run env XDG_RUNTIME_DIR="$RUN" HYPRLAND_INSTANCE_SIGNATURE="$sig" \
+    timeout 10 hyprctl reload >/dev/null 2>&1 < /dev/null || true
 fi
 echo "omacvm-gestures guest side installed"
