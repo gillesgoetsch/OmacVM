@@ -59,8 +59,8 @@ step 2 "Installing Arch Linux ARM onto the disk"
 HASH=$(printf '%s' "$PASSWORD" | vssh "openssl passwd -6 -stdin") || die "could not hash the password"
 [[ $HASH == '$6$'* ]] || die "could not hash the password"
 read -r kb_layout kb_variant <<<"$KEYBOARD"
-printf 'OMA_USER=%q\nOMA_FULLNAME=%q\nOMA_HASH=%q\nOMA_TZ=%q\nOMA_LANG=%q\nOMA_HOSTNAME=%q\nOMA_XKB_LAYOUT=%q\nOMA_XKB_VARIANT=%q\n' \
-  "$VM_USER" "$VM_FULLNAME" "$HASH" "$VM_TZ" "$VM_LANG" "$VM_HOSTNAME" "$kb_layout" "${kb_variant:-}" |
+printf 'OMA_USER=%q\nOMA_FULLNAME=%q\nOMA_HASH=%q\nOMA_TZ=%q\nOMA_LANG=%q\nOMA_HOSTNAME=%q\nOMA_XKB_LAYOUT=%q\nOMA_XKB_VARIANT=%q\nOMA_HOME_DISK=%q\n' \
+  "$VM_USER" "$VM_FULLNAME" "$HASH" "$VM_TZ" "$VM_LANG" "$VM_HOSTNAME" "$kb_layout" "${kb_variant:-}" "${HOME_GB:+1}" |
   vssh "umask 077; cat > /root/omacvm.env"
 vssh "cat > /root/omacvm.pub" < "$KEY.pub"
 # progress.sh first when the app asks: its package progress lines.

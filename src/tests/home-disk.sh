@@ -97,6 +97,30 @@ got=$(OMACVM_KEY=$T/key OMACVM_CACHE=$T/cache OMACVM_PREBUILT_SOURCE=$T/no-image
 expect "refused before anything is downloaded" \
   "ERROR: a ready made VM has no home disk (HOME_GB in vm.env): build it here, or without one" "$got"
 
+echo "== the installer (base-install.sh)"
+expect "create-vm.sh tells the installer about the home disk" 1 \
+  "$(grep -F -A1 'OMA_HOME_DISK=%q\n' "$R/app/scripts/create-vm.sh" | grep -cF '"${kb_variant:-}" "${HOME_GB:+1}" |')"
+for f in home_disk home_fstab; do awk -v f="$f() {" '$0 == f {on=1} on {print} on && /^}$/ {exit}' "$R/src/vm/base-install.sh"; done > "$T/inst.sh"
+if [[ $(grep -c '^home_.*() {$' "$T/inst.sh") == 2 ]] && bash -n "$T/inst.sh"; then
+  # shellcheck source=/dev/null
+  inst() { ( set -euo pipefail; die() { echo "ERROR: $*"; exit 1; }; lsblk() { cat "$T/lsblk"; }; source "$T/inst.sh"; "$@" ) 2>&1; }
+  printf '/dev/vda\n/dev/nvme1n1 omacvm\n/dev/nvme0n1 omacvm-home\n' > "$T/lsblk"
+  expect "the home disk by its serial, whatever its number" /dev/nvme0n1 "$(inst home_disk 1)"
+  printf '/dev/vda\n/dev/nvme0n1 omacvm\n' > "$T/lsblk"
+  expect "no home disk asked for: none, no word" 0 "$(inst home_disk ""; echo $?)"
+  expect "asked for, not there: the install stops" \
+    "ERROR: this VM was to get a home disk, but the live system sees none (serial omacvm-home) 1" "$(inst home_disk 1 | tr '\n' ' ')$(inst home_disk 1 >/dev/null; echo $?)"
+  printf '# /dev/nvme0n1p2\nUUID=1-2\t/         \tbtrfs     \trw,noatime,subvol=/@\t0 0\n\n# /dev/nvme1n1 LABEL=omacvm-home\nUUID=3-4\t/home     \txfs       \trw,noatime,attr2,inode64\t0 2\n' > "$T/fstab"
+  sed '$d' "$T/fstab" > "$T/fstab.want"; printf 'LABEL=omacvm-home\t/home\txfs\tnoatime,discard,x-systemd.growfs\t0 0\n' >> "$T/fstab.want"
+  inst home_fstab "$T/fstab" noatime,discard
+  expect "fstab: the home by its label, every other line kept" "$(cat "$T/fstab.want")" "$(cat "$T/fstab")"
+  printf 'UUID=1-2 / btrfs rw 0 0\nUUID=1-2 /home btrfs rw,subvol=/@home 0 0\n' > "$T/fstab"; cp "$T/fstab" "$T/fstab.want"
+  inst home_fstab "$T/fstab" noatime,discard; rc=$?
+  expect "fstab without an xfs /home: exit 1, the file as it was" "1 $(cat "$T/fstab.want")" "$rc $(cat "$T/fstab")"
+else
+  echo "FAIL base-install.sh has no home_disk and home_fstab, or they do not parse"; fail=1
+fi
+
 echo "== omacvm build --home-gb"
 if [[ $(uname -s) == Darwin ]]; then
   out=$("$R/omacvm" build --plan --json --home-gb 0 2>&1); rc=$?
