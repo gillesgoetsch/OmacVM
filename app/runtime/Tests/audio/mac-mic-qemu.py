@@ -257,7 +257,7 @@ def run(m):
         last = time.monotonic()
         if last - first < 6.5:
             raise Failed("a microphone that refuses was started 4 times in %.1f s" % (last - first))
-        return last + 7.5
+        return last + 7.5, last - first
 
     def not_waited(due, what):
         if time.monotonic() > due:
@@ -267,13 +267,13 @@ def run(m):
     m.state("f")
     before = m.count(STARTS)
     m.record(True)
-    due = refused(before)
+    due, took = refused(before)
     m.state("2")
     m.hears(20000, 26000, 9, "another input while one is refused")
     not_waited(due, "another input")
     before = m.count(STARTS)
     m.state("f")
-    due = refused(before)
+    due, _ = refused(before)
     m.hears(20000, 26000, 1, "the old input while the new one is refused")
     stopped = m.count(STOPPED2)
     m.state("g")
@@ -284,8 +284,8 @@ def run(m):
     m.record(True)
     m.until(STARTS, before + 1, 9, "a new recording after refused starts")
     not_waited(due, "a new recording")
-    print("ok: a microphone that refuses: started after 1, 2, 4 and 8 s; another input, the old one's loss and a new "
-          "recording at once")
+    print("ok: a microphone that refuses: started 4 times in %.1f s; another input, the old one's loss and a new "
+          "recording did not wait for its next start" % took)
 
 
 def run_closing(m):
