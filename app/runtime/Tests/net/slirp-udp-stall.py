@@ -16,10 +16,13 @@ Cases (--case):
             answering (the old freeze), detected with a timeout.
   watchdog  one send that stalls whatever the socket mode: the main loop stall
             watchdog must log the place (sosendto) and the end of the stall.
+  short     sends that stall too short for the watchdog: logs/vm-stalls must
+            count them, with how long and where, and nothing else.
 """
 import argparse
 import json
 import os
+import resource
 import shutil
 import signal
 import socket
@@ -117,7 +120,7 @@ class Qmp:
 
 
 class Rig:
-    def __init__(self, qemu, inject, mode, secs, work):
+    def __init__(self, qemu, inject, mode, secs, work, files=None):
         self.work = work
         self.net = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.net.bind(("127.0.0.1", 0))
@@ -139,6 +142,7 @@ class Rig:
             "UDP_STALL_LOG": self.stall_log,
         })
         env.pop("OMACVM_STALL_WATCHDOG", None)
+        env["OMACVM_LOGS"] = work
         cmd = [qemu, "-machine", "none", "-nodefaults", "-display", "none", "-msg", "timestamp=on",
                "-netdev", "user,id=u0",
                "-netdev", "dgram,id=d0,local.type=inet,local.host=127.0.0.1,local.port=%d,"
@@ -147,7 +151,9 @@ class Rig:
                "-netdev", "hubport,id=h1,hubid=0,netdev=d0",
                "-qmp", "unix:%s,server=on,wait=off" % self.qmp_path]
         self.log = open(self.log_path, "w")
-        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        # FILES: how many descriptors QEMU may have, instead of macOS's 10240
+        limit = files and (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (files, files)))
+        self.proc = subprocess.Popen(cmd, env=env, stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=limit)
         self.qmp = Qmp(self.qmp_path, 10.0)
         self.gw_mac = None
 
@@ -308,14 +314,52 @@ def case_watchdog(rig, secs):
     return 0
 
 
+def vm_stalls(rig):
+    """logs/vm-stalls as a dict."""
+    try:
+        with open(os.path.join(rig.work, "vm-stalls")) as f:
+            return dict(line.rstrip("\n").split("=", 1) for line in f)
+    except FileNotFoundError:
+        return {}
+
+
+def case_short(rig, secs):
+    count = 7
+    problem = ready(rig)
+    if problem:
+        return fail(problem, rig)
+    for i in range(count):
+        rig.send(udp_frame(rig.gw_mac, i + 1))
+        while len(rig.stalls()) <= i:
+            time.sleep(0.02)
+        if not rig.responsive(timeout=secs + 5):
+            return fail("QMP did not answer after stall %d" % i, rig)
+    deadline = time.monotonic() + 5
+    while vm_stalls(rig).get("short_stalls") != str(count) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    got = vm_stalls(rig)
+    if got.get("short_stalls") != str(count) or got.get("short_most_10min") != str(count):
+        return fail("%d stalls of %.1f s, vm-stalls says %r" % (count, secs, got), rig)
+    if not secs * 1000 <= int(got["short_longest_ms"]) < 2000:
+        return fail("stalls of %.1f s, the longest is said to be %s ms" % (secs, got["short_longest_ms"]), rig)
+    if "sosendto" not in got["short_last_where"]:
+        return fail("the place is not named: %r" % got["short_last_where"], rig)
+    if got["main_stalls"] != "0" or got["stalls"] != "0" or "main loop stalled" in rig.logged():
+        return fail("short stalls were taken for long ones: %r" % got, rig)
+    print("slirp-udp-stall: short ok: %d stalls of %.1f s counted, longest %s ms, in %s"
+          % (count, secs, got["short_longest_ms"], got["short_last_where"]))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--inject", required=True)
-    ap.add_argument("--case", choices=["fixed", "hang", "watchdog"], required=True)
+    ap.add_argument("--case", choices=["fixed", "hang", "watchdog", "short"], required=True)
     args = ap.parse_args()
     work = tempfile.mkdtemp(prefix="slirp-stall.")
-    mode, secs = {"fixed": ("kernel", 20), "hang": ("kernel", 20), "watchdog": ("always", 4)}[args.case]
+    mode, secs = {"fixed": ("kernel", 20), "hang": ("kernel", 20), "watchdog": ("always", 4),
+                  "short": ("always", 0.6)}[args.case]
     rig = None
     try:
         rig = Rig(args.qemu, args.inject, mode, secs, work)
@@ -323,6 +367,8 @@ def main():
             return case_fixed(rig)
         if args.case == "hang":
             return case_hang(rig, 5.0)
+        if args.case == "short":
+            return case_short(rig, secs)
         return case_watchdog(rig, secs)
     finally:
         if rig:

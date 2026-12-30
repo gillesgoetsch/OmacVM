@@ -3,7 +3,9 @@
 # (qemu-hvf-vcpu-stall-note.patch, ADR 0060): a warning when the VM stood
 # still this run (macOS out of memory, blocked in macOS's kernel without
 # paging, no Mac core, QEMU's main loop with the BQL, or QEMU's graphics
-# thread), ok when none was seen, no line without the file (a runtime without the note),
+# thread) or its main loop held it for a moment again and again (short_*,
+# qemu-main-loop-short-stalls.patch), ok when none was seen or only a few short
+# ones, no line without the file (a runtime without the note),
 # never a failure, nothing taken from the file but numbers and a short where.
 # The app's side (VMStalls) is in desktop-tests, the VM's note in
 # app-desktop-recovery.sh. No VM. macOS only.
@@ -60,6 +62,24 @@ expect "only the graphics thread: a warning that names the call" \
 printf 'stalls=0\nlongest_ms=0\nlongest_cause=none\ngpu_stalls=0\ngpu_longest_ms=0\ngpu_last_where=\nmain_stalls=1\nmain_longest_ms=2214\nmain_last_where=close (from qemu_memfd_free)\n' > "$V/logs/vm-stalls"
 expect "QEMU's main loop with the BQL 2.2 s: a warning, not ok" \
   "WARN VM stalls: QEMU's main loop held the VM 1 time(s) (longest 2.2 s, in close (from qemu_memfd_free))" \
+  "$(stallrow "$V")"
+# short stalls of the main loop (from 3.9.0; the files above have no such keys)
+short() {   # N LONGEST_MS MOST WHERE [MAIN_STALLS]
+  printf 'stalls=0\nlongest_ms=0\nlongest_cause=none\ngpu_stalls=0\ngpu_longest_ms=0\ngpu_last_where=\nmain_stalls=%s\nmain_longest_ms=2214\nmain_last_where=\nshort_stalls=%s\nshort_longest_ms=%s\nshort_most_10min=%s\nshort_last_where=%s\n' \
+    "${5:-0}" "$1" "$2" "$3" "$4" > "$V/logs/vm-stalls"
+}
+short 0 0 0 ""
+expect "no short stall: ok as before" "ok VM stalls: no stall seen this run" "$(stallrow "$V")"
+short 40 620 5 "close (from tcp_close)"
+expect "a few short stalls, never 6 in ten minutes: ok, and named" \
+  "ok VM stalls: no long stall seen this run; QEMU's main loop held the VM for a moment 40 time(s) (longest 0.6 s)" "$(stallrow "$V")"
+short 16 1004 16 "close (from tcp_close)"
+expect "#912, 16 of 1 s in 7 minutes: a warning that names the call" \
+  "WARN VM stalls: QEMU's main loop held the VM for a moment 16 time(s), up to 16 in ten minutes (longest 1.0 s, last seen in close (from tcp_close))" \
+  "$(stallrow "$V")"
+short 6 400 6 "" 1
+expect "... beside a long one, no place known" \
+  "WARN VM stalls: QEMU's main loop held the VM 1 time(s) (longest 2.2 s); QEMU's main loop held the VM for a moment 6 time(s), up to 6 in ten minutes (longest 0.4 s)" \
   "$(stallrow "$V")"
 # blocked in macOS's kernel while the Mac did not page: no word of memory, no resources advice
 printf 'stalls=1\nlongest_ms=2390\nlongest_cause=kernel\nlast_ms=2390\nlast_cause=kernel\nmain_stalls=0\n' > "$V/logs/vm-stalls"

@@ -3,6 +3,13 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **Music keeps playing when a recording starts.** When a program in the VM records, sound no longer
+  stops while the Mac's microphone starts up, about half a second with a USB display mic. If a
+  microphone drops out mid-recording, OmacVM picks it up again. `omacvm check` names the error if
+  the microphone does not start.
+
 ## 3.8.1
 
 Screen recording fix. Needs the app update; nothing changes in the VM.

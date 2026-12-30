@@ -8,7 +8,7 @@
  *                                "sent"; non-blocking: -1/EAGAIN at once
  *   UDP_STALL_MODE=always        wait UDP_STALL_SECS on any socket (a stall the
  *                                fix cannot avoid: for the watchdog test)
- *   UDP_STALL_SECS=15            how long a waiting call waits (bounded)
+ *   UDP_STALL_SECS=15            how long a waiting call waits (bounded; 0.6 too)
  *   UDP_STALL_LOG=path           one line per call: "wait" or "eagain"
  *
  * Other destinations go to the real sendto().
@@ -76,7 +76,7 @@ static ssize_t stall_sendto(int fd, const void *buf, size_t len, int flags,
         return -1;
     }
     note("wait\n");
-    sleep(secs ? (unsigned)atoi(secs) : 15);
+    usleep((useconds_t)((secs ? atof(secs) : 15) * 1e6));
     return (ssize_t)len;
 }
 

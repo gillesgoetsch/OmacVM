@@ -1,6 +1,7 @@
 #!/bin/bash
 # A stalled UDP send on the Mac must not freeze the VM (libslirp's sockets are
-# non-blocking), and a main loop stall of any cause is logged with its place.
+# non-blocking), and a main loop stall of any cause is logged with its place,
+# or counted in logs/vm-stalls when it is short.
 # Usage: test-slirp-udp-stall.sh QEMU [--old]
 #   QEMU   a runtime's qemu-system-aarch64 (or OmacVM), signed ad hoc: the test
 #          injects a sendto() stall with DYLD_INSERT_LIBRARIES, which the
@@ -20,4 +21,5 @@ if [[ ${2:-} == --old ]]; then
 else
   run fixed
   run watchdog
+  run short
 fi

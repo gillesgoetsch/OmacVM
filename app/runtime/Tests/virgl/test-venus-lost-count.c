@@ -40,6 +40,7 @@ extern char **environ;
 #define RING_RES 2
 #define RING2_RES 3
 #define BIG_RES 4
+#define SYNC_RES 5
 #define SHM_SIZE 65536
 /* venus-protocol (vn_protocol_renderer_defines.h) */
 #define CMD_CREATE_RING 188        /* VK_COMMAND_TYPE_vkCreateRingMESA_EXT */
@@ -274,6 +275,9 @@ static int run_lost(void)
       return 0;
    create_ring(77, RING_RES);
    create_ring(78, RING2_RES);
+   /* The server answers a blob after the commands before it. Without this wait, the first
+    * ring could end the context (below) before the second one was created. */
+   check(blob(SYNC_RES, SHM_SIZE) != NULL, "both rings are created");
    virgl_renderer_poll();
    check(status_value("lost", NULL, 0) == 0, "before: lost=0");
    ring_command(ring, 0x7fffu);          /* no such command */
