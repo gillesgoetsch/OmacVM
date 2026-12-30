@@ -53,8 +53,8 @@ VM runs, and goes back by itself when a new version does not start
   outside your home folder stay while an update snapshot still holds them:
   OmacVM keeps the last 2 (omarchy-mac 4.0 kept 5).
 - A disk of its own for your home folder, on xfs, for a VM built with one
-  (the setup's Home disk row, `omacvm build --home-gb N`):
-  [Home disk](#home-disk-off-by-default).
+  (experimental; the setup's Home disk row, `omacvm build --home-gb N`):
+  [Home disk](#home-disk-experimental-off-by-default).
 - Where things are: the app in `~/Applications`, the VMs in
   `~/OmacVM/<VM name>/`; moves, other drives, sizes and downloads:
   [where things are](#where-things-are).
@@ -312,7 +312,7 @@ VM runs, and goes back by itself when a new version does not start
 - **The VMs**: `~/OmacVM/<VM name>/`, one folder per VM: `vm.env` (the
   settings), `disk.img` (the disk; sparse: it takes what it holds, not its
   full size; what Omarchy deletes goes back to the Mac within about two
-  minutes), `data.img` (the [home disk](#home-disk-off-by-default) of a VM
+  minutes), `data.img` (the [home disk](#home-disk-experimental-off-by-default) of a VM
   built with one, sparse too), `efi-vars.fd`, `logs/`
   ([disk options](../adr/0039-system-disk-options.md)),
   `ssh-key` (the VM's own SSH key: `omacvm apply` puts it into the VM beside
@@ -1216,7 +1216,7 @@ user can write there; without a share it does nothing (18 ms) and leaves no
 - QEMU cannot save a VM's state while the folder is mounted (9p blocks it):
   matters once instant resume comes.
 
-## Home disk (off by default)
+## Home disk (experimental, off by default)
 
 Omarchy's disk is btrfs, which its update snapshots need. btrfs copies a
 block before it changes it and compresses what it writes, and that costs

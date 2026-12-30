@@ -41,7 +41,7 @@ public enum HomeDisk {
 
     /// The setup row's (i).
     public static let setupHelp = """
-        Your home folder gets a second disk with the xfs file system. Files that change in place are faster: \
+        Experimental. Your home folder gets a second disk with the xfs file system. Files that change in place are faster: \
         databases, build trees, container and VM images. The system stays on btrfs for update snapshots. \
         The disk takes Mac space only as it fills and frees deleted space. Add it only to a new VM. \
         You can grow it later in settings, never shrink or remove it.

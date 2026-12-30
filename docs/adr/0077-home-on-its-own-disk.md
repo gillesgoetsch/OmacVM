@@ -1,6 +1,6 @@
 # 0077: /home on its own disk, on xfs, for a VM built with a home disk
 
-Status: proposed (`home-disk`). Off by default: only a VM built with a home
+Status: accepted, built (`home-disk`, #805, 3.9.0), experimental. Off by default: only a VM built with a home
 disk has it (the setup's Home disk row, `omacvm build --home-gb N`). Every
 other VM starts and runs as before.
 
@@ -150,7 +150,7 @@ branch):
   disk, on xfs, reads, and is mounted with discard.
 - **An existing VM** gets nothing by itself. Moving a home is a copy of a
   person's files while nobody uses them; the steps by hand are in
-  [the app's page](../routes/app.md#home-disk-off-by-default).
+  [the app's page](../routes/app.md#home-disk-experimental-off-by-default).
 
 ## What it leaves alone
 

@@ -12,8 +12,8 @@
 #   --vm-type app (the only one)   --vm-name NAME   --hostname NAME
 #   --resources low|balanced|high|best   --cpus N   --memory-gb N   --disk-gb N
 #   --user NAME   --full-name "NAME"
-#   --home-gb N: a second disk of N GB for /home, on xfs (needs --build; the
-#   questions ask for it under Custom)
+#   --home-gb N: experimental: a second disk of N GB for /home, on xfs (needs
+#   --build; the questions ask for it under Custom)
 #   --feature NAME=on|off, or --FEATURE / --no-FEATURE (omacvm features lists
 #   them: bridge wallpaper gestures scroll-momentum omanotch mac-clock camera battery logo-light external-brightness no-idle-lock autologin thp-kernel
 #   x86-apps; idle-lock, its name before 3.0.1, the other way round)
@@ -273,7 +273,7 @@ if (( ! YES )) && [[ -z $CPUS && -z $MEM_GB && -z $RES ]]; then
   say "    GPU a buffer of $(( mac_mem_gb / 4 > 8 ? mac_mem_gb / 4 : 8 )) GB."
   opts=()
   for t in 0 1 2 3; do tier_values "$t"; rec=""; (( t == 1 )) && rec="  (recommended)"; opts+=("${TIERS[$t]}|$T_CPUS CPUs, $T_MEM GB memory$rec"); done
-  opts+=("Custom|choose CPUs, memory$([[ $SOURCE == build ]] && echo ", the disk size and a home disk" || echo " and the disk size")")
+  opts+=("Custom|choose CPUs, memory$([[ $SOURCE == build ]] && echo ", the disk size and a home disk (experimental)" || echo " and the disk size")")
   ui_select tier "How much of this Mac ($mac_cores CPUs, $mac_mem_gb GB) should the VM get?" 1 "${opts[@]}"
   (( tier == 4 )) && { custom=1; tier=1; }
 fi
@@ -286,7 +286,7 @@ if (( ${custom:-0} )); then
   DISK_GB=$(ask_value "disk size limit in GB (64 or more; it only takes what it holds)" "$DISK_GB" '^[0-9]+$')
   # Only for a VM built here: a prebuilt VM's home is on its system disk.
   if [[ $SOURCE == build ]]; then
-    HOME_GB=$(ask_value "home disk in GB (0: none; your home on a disk of its own, on xfs: it can grow, not shrink)" "${HOME_GB:-0}" '^(0|[1-9][0-9]{0,4})$')
+    HOME_GB=$(ask_value "home disk in GB (experimental; 0: none; your home on a disk of its own, on xfs: it can grow, not shrink)" "${HOME_GB:-0}" '^(0|[1-9][0-9]{0,4})$')
     [[ $HOME_GB != 0 ]] || HOME_GB=""
   fi
 fi
@@ -459,7 +459,7 @@ fi
 APP_LINE="OmacVM.app $( [[ -n $APP ]] && app_version "$APP" || echo "$(cat "$R/src/VERSION"), downloaded first") ($(sed "s|^$HOME|~|" <<<"$VM_DIR/$VM"))"
 box=("OmacVM will build this VM" ""
      "VM         $VM, in $APP_LINE"
-     "resources  $CPUS of $mac_cores CPUs, $MEM_GB of $mac_mem_gb GB memory, $DISK_GB GB disk (expanding)${HOME_GB:+, $HOME_GB GB home disk}"
+     "resources  $CPUS of $mac_cores CPUs, $MEM_GB of $mac_mem_gb GB memory, $DISK_GB GB disk (expanding)${HOME_GB:+, $HOME_GB GB home disk (experimental)}"
      "user       $U ($FULL), hostname $HOST"
      "keyboard   $KB_SHOWN"
      "timezone   $TZ_MAC, language $LANG_VM"

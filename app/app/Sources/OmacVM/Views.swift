@@ -492,7 +492,7 @@ struct SetupView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                SettingRow(title: "Home disk", subtitle: HomeDisk.setupNote(download: download), info: HomeDisk.setupHelp,
+                SettingRow(title: "Home disk", badge: "experimental", subtitle: HomeDisk.setupNote(download: download), info: HomeDisk.setupHelp,
                            probe: "home-disk") {
                     Picker("Home disk", selection: Binding(get: { download ? nil : state.config.homeGB },
                                                            set: { state.config.homeGB = $0 })) {

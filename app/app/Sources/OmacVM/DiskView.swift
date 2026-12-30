@@ -418,7 +418,7 @@ struct DiskRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingRow(title: home ? "Home disk" : "Disk", subtitle: pending.text, subtitleIsError: pending.error,
+            SettingRow(title: home ? "Home disk" : "Disk", badge: home ? "experimental" : nil, subtitle: pending.text, subtitleIsError: pending.error,
                        probe: home ? "home-disk" : "disk") {
                 if let i = info {
                     UsageBar(fraction: Double(i.usedBytes) / Double(max(1, i.maxBytes)))
