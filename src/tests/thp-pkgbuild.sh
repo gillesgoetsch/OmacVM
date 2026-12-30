@@ -2,7 +2,8 @@
 # The memory-optimized kernel's PKGBUILD rewriter (src/kernel/thp-pkgbuild.py) on ALARM's linux-aarch64 in its
 # two shapes: a point release (7.2.12: kernel.org's patch is a source) and a new kernel (7.2, 7.3: that line is
 # commented out inside source=()). On 7.3 the rewriter counted the commented-out line and stopped with "source
-# and md5sums differ in length": every memory-optimized kernel build failed. The written PKGBUILD is read back
+# and md5sums differ in length": every memory-optimized kernel build failed. Since 7.4 ALARM lists sha256sums in
+# place of md5sums, and it stopped with "no md5sums=() in PKGBUILD". The written PKGBUILD is read back
 # by bash, as makepkg reads it. No network: ALARM's PKGBUILD cut down to the lines the rewriter changes.
 #   src/tests/thp-pkgbuild.sh
 set -uo pipefail
@@ -120,20 +121,25 @@ INSTALL = '''post_upgrade() {
 }
 '''
 
-def alarm(name, srcname, pkgver, patch_on):
+def digest(algo, data):
+    return hashlib.new(algo, data.encode()).hexdigest()
+
+def alarm(name, srcname, pkgver, patch_on, algo):
     d = os.path.join(T, name)
     os.makedirs(d)
     p = (PKGBUILD.replace("@SRCNAME@", srcname).replace("@PKGVER@", pkgver)
          .replace("@PATCH@", "" if patch_on else "#")
-         .replace("@PATCHSUM@", "         'eceba523139eef644a6353e85d3e7a01'\n" if patch_on else ""))
+         .replace("@PATCHSUM@", "         'eceba523139eef644a6353e85d3e7a01'\n" if patch_on else "")
+         .replace("md5sums=(", f"{algo}sums=("))
     for f, text in (("PKGBUILD", p), ("linux.preset", PRESET), ("linux-aarch64.install", INSTALL)):
         with open(os.path.join(d, f), "w") as fh:
             fh.write(text)
     return d
 
-def bash_arrays(pkgbuild):   # source=() and md5sums=() as bash (and so makepkg) reads them
+def bash_arrays(pkgbuild, algo):   # source=() and its checksums as bash (and so makepkg) reads them
     out = subprocess.run(["bash", "-c", 'source "$1" >/dev/null 2>&1; printf "%s\\n" "${source[@]}"; echo --; '
-                          'printf "%s\\n" "${md5sums[@]}"', "_", pkgbuild], capture_output=True, text=True).stdout
+                          'declare -n sums=$2; printf "%s\\n" "${sums[@]}"', "_", pkgbuild, f"{algo}sums"],
+                         capture_output=True, text=True).stdout
     src, sums = out.split("--\n")
     return src.split(), sums.split()
 
@@ -142,9 +148,11 @@ PATCH = "https://www.kernel.org/pub/linux/kernel/v7.x/patch-{}.xz"
 LOCAL = ["0001-arm64-dts-rockchip-disable-pwm0-on-rk3399-firefly.patch",
          "0002-pps-Compatibility-hack-should-be-X86-specific.patch", "config", "linux.preset"]
 
-for label, srcname, pkgver, patch_on in (("ALARM 7.3 (patch line commented out)", "linux-7.3", "7.3", False),
-                                         ("ALARM 7.2.12 (a point release)", "linux-7.2", "7.2.12", True)):
-    d = alarm(pkgver, srcname, pkgver, patch_on)
+for label, srcname, pkgver, patch_on, algo in (
+        ("ALARM 7.4 (sha256sums)", "linux-7.4", "7.4", False, "sha256"),
+        ("ALARM 7.3 (patch line commented out)", "linux-7.3", "7.3", False, "md5"),
+        ("ALARM 7.2.12 (a point release)", "linux-7.2", "7.2.12", True, "md5")):
+    d = alarm(pkgver, srcname, pkgver, patch_on, algo)
     r = subprocess.run([sys.executable, "-I", RW, d], capture_output=True, text=True)
     expect(f"{label}: the rewriter writes the PKGBUILD", "linux-aarch64-thp PKGBUILD written",
            (r.stdout + r.stderr).strip())
@@ -152,15 +160,15 @@ for label, srcname, pkgver, patch_on in (("ALARM 7.3 (patch line commented out)"
         continue
     pb = os.path.join(d, "PKGBUILD")
     text = open(pb).read()
-    src, sums = bash_arrays(pb)
+    src, sums = bash_arrays(pb, algo)
     want = [TARBALL.format(srcname[6:])] + ([PATCH.format(pkgver)] if patch_on else []) + LOCAL
     expect("  bash reads its sources: kernel.org's, ALARM's patches, config and preset, no Chromebook files",
            want, src)
-    expect("  as many md5sums as sources", len(src), len(sums))
+    expect(f"  as many {algo}sums as sources", len(src), len(sums))
     preset = open(os.path.join(d, "linux.preset")).read()
-    expect("  the rewritten preset's md5 next to it", hashlib.md5(preset.encode()).hexdigest(),
+    expect(f"  the rewritten preset's {algo} next to it", digest(algo, preset),
            sums[src.index("linux.preset")] if "linux.preset" in src else None)
-    expect("  config keeps ALARM's md5", "95261d0e026bb038cb202ea009a778fa",
+    expect("  config keeps ALARM's checksum", "95261d0e026bb038cb202ea009a778fa",
            sums[src.index("config")] if "config" in src else None)
     expect("  bash -n takes it", 0, subprocess.run(["bash", "-n", pb]).returncode)
     expect("  pkgbase linux-aarch64-thp, THP/MGLRU in prepare(), no Chromebook package", [True] * 4,
