@@ -94,6 +94,9 @@ jobs:
       - name: omacvm check says what the Bridge itself finds (#884)
         run: src/tests/bridge-lookup.sh
 
+      - name: Update VM goes on when the desktop session ends under it
+        run: src/tests/session-end-install.sh
+
       - name: Update parts cover src/
         run: python3 src/release/manifest.py parts > /dev/null
 
