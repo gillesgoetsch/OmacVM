@@ -1107,6 +1107,9 @@ jobs:
           LUA=/tmp/lua-5.5.0/src/lua LUAC=/tmp/lua-5.5.0/src/luac src/gestures/guest/test-install-gestures.sh
           src/tests/trackpad-taps.sh
 
+      - name: Which fingers switch workspaces, as omacvm check says it (Omarchy 4.6 brings swipes of its own)
+        run: src/tests/workspace-swipes.sh
+
       - name: omacvm check's HDR line says what Hyprland's SDR copy does (the check catches code without it)
         run: src/tests/hdr-copy-check.sh
 

@@ -732,12 +732,27 @@ def special_shown(monitor):
     return isinstance(sw, dict) and bool(sw.get("id") or sw.get("name") or sw.get("address"))
 
 
-def workspaces_now(sock=None):
+def free_below(active, monitor, monitors, spaces, sock):
+    """A workspace lower than the active one that Hyprland's "r-1" goes to from here: any number, also one
+    that does not exist yet, but none that is on another display or that a workspace rule binds to one."""
+    others = {m.get("name"): str(m.get("description")) for m in monitors if isinstance(m, dict) and m.get("name") != monitor}
+    taken = {w.get("id") for w in spaces if isinstance(w, dict) and w.get("monitor") != monitor}
+    rules = hypr("j/workspacerules", sock)
+    for rule in rules if isinstance(rules, list) and others else []:
+        if isinstance(rule, dict) and isinstance(rule.get("monitor"), str) and str(rule.get("workspaceString")).isdigit():
+            m = rule["monitor"]
+            if m in others or m.startswith("desc:") and any(d.startswith(m[5:].strip()) for d in others.values()):
+                taken.add(int(rule["workspaceString"]))
+    return any(i not in taken for i in range(1, min(active, len(taken) + 2)))
+
+
+def workspaces_now(sock=None, steps=None):
     """The focused display's workspaces, as the swipe sees them: {"monitor",
     "active", "ids" (its normal workspaces), "empty" (the active one has no
     windows), "special" (a special workspace is open there), "invert",
     "create_new", "overview" (Mission Control's overview is up; False when
-    Hyprland does not say)}; None when Hyprland does not answer."""
+    Hyprland does not say)}, with steps (Omarchy's swipes, Ways) also "below"
+    (free_below); None when Hyprland does not answer."""
     sock = sock or hypr_socket()
     monitors, spaces = hypr("j/monitors", sock), hypr("j/workspaces", sock)
     if not isinstance(monitors, list) or not isinstance(spaces, list):
@@ -751,7 +766,8 @@ def workspaces_now(sock=None):
                  and isinstance(w.get("id"), int) and w["id"] > 0)
     here = next((w for w in spaces if isinstance(w, dict) and
                  (w.get("id") == active if active is not None else name and w.get("name") == name)), {})
-    return {"monitor": m.get("name"), "active": active, "ids": ids,
+    below = bool(steps) and isinstance(active, int) and free_below(active, m.get("name"), monitors, spaces, sock)
+    return {"monitor": m.get("name"), "active": active, "ids": ids, "below": below,
             "empty": here.get("windows", 0) == 0,
             "special": special_shown(m),
             "invert": hypr_option("gestures:workspace_swipe_invert", True, sock),
@@ -759,33 +775,32 @@ def workspaces_now(sock=None):
             "overview": hypr("j/submap", sock) == MISSION_CONTROL_SUBMAP}
 
 
-def edge_sides(state):
+def edge_sides(state, steps=None):
     """Where a swipe would go from the workspaces now, as (fingers to the
     left, fingers to the right): "left"/"right" (out to that macOS Space) or
-    "-" (a workspace swipe here, or Mission Control's overview pages)."""
+    "-" (a workspace swipe here, or Mission Control's overview pages). steps:
+    the way Omarchy's own swipes go ({"l": -1, "r": 1}, Ways); without,
+    Hyprland's swipe, whose way is an option of its."""
     if not state or state.get("special") or state.get("overview") or not isinstance(state.get("active"), int):
         return "-", "-"
     active, ids = state["active"], state.get("ids") or [state["active"]]
-    prev = "left" if not any(i < active for i in ids) else "-"
-    nxt = "right" if not any(i > active for i in ids) and (state.get("empty") or not state.get("create_new", True)) else "-"
+    # Omarchy's (r-1, r+1) go through empty workspaces too, and always make a new one after the last.
+    prev = "left" if not any(i < active for i in ids) and not (steps and state.get("below")) else "-"
+    nxt = "right" if not any(i > active for i in ids) and \
+        (state.get("empty") or not steps and not state.get("create_new", True)) else "-"
+    if steps:
+        return tuple(nxt if steps.get(way, 0) > 0 else prev if steps.get(way, 0) < 0 else "-" for way in "lr")
     return (nxt, prev) if state.get("invert", True) else (prev, nxt)
 
 
-def swipe_out_side(state, dx, dy, width):
+def swipe_out_side(state, dx, dy, width, steps=None):
     """Where a swipe of dx, dy (touchpad units) goes, given the workspaces at
     its start: "left", "right" or None (a workspace swipe as usual, or no
     swipe at all, or Mission Control's overview is up)."""
-    if not state or state.get("special") or state.get("overview") or not isinstance(state.get("active"), int):
-        return None
     if abs(dx) < SWIPE_OUT_MIN * width or abs(dx) < SWIPE_OUT_RATIO * abs(dy):
         return None
-    nxt = dx < 0 if state.get("invert", True) else dx > 0   # toward the next workspace
-    active, ids = state["active"], state.get("ids") or [state["active"]]
-    if not nxt:
-        return "left" if not any(i < active for i in ids) else None
-    if any(i > active for i in ids):
-        return None
-    return "right" if state.get("empty") or not state.get("create_new", True) else None
+    side = edge_sides(state, steps)[0 if dx < 0 else 1]
+    return side if side != "-" else None
 
 
 # ---- which swipes switch workspaces: Hyprland's hl.gesture lines ----
@@ -802,6 +817,12 @@ def swipe_out_side(state, dx, dy, width):
 # would refuse, stays the VM's too: a config can wrap hl.gesture and drop
 # lines (one drops OmacVM's own 3-finger line so 3 fingers snap windows), and
 # taking a swipe the user gave to something else is the worse mistake.
+# Omarchy 4.6 ships its own (default/hypr/gestures.lua), written as functions
+# that run when the fingers lift: 3 fingers left/right go to workspace r-1/r+1
+# (left = the previous one, the other way round than Hyprland's own swipe), 4
+# take the active window there. The first is a workspace swipe too, with its
+# way in Ways.steps; the second never is. Only these exact functions are known.
+OMARCHY_STEP = re.compile(r"""function\(\)hl\.dispatch\(hl\.dsp\.(focus|window\.move)\(\{workspace=(["'])r([-+])1\2,?\}\)\);?end(?=[,;}])""")
 LUA_STRING = r'"(?:[^"\\]|\\.)*"|' + r"'(?:[^'\\]|\\.)*'"
 
 
@@ -849,8 +870,9 @@ def table_at(code, i):
 
 
 def gesture_fields(table):
-    """fingers, direction, action ("other" for a function), mods? of one
-    hl.gesture table: its own fields only (not those of a function inside)."""
+    """fingers, direction, action ("focus-1", "focus+1", "move-1", "move+1" for
+    Omarchy's functions, "other" for another one), mods? of one hl.gesture
+    table: its own fields only (not those of a function inside)."""
     top, depth, i = [], 0, 0
     while i < len(table):   # the table's own level: depth 1 (strings skipped)
         c = table[i]
@@ -872,15 +894,27 @@ def gesture_fields(table):
     fingers = field("fingers", r"(\d+)\b")
     direction = field("direction", r"[\"']([A-Za-z]+)[\"']")
     action = field("action", r"[\"']([A-Za-z_]+)[\"']")
-    if action is None and re.search(r"(?<![\w.])action\s*=", top):
-        action = "other"
+    m = re.search(r"(?<![\w.])action\s*=", top)   # as long as the table: what is blanked out keeps its place
+    if action is None and m:
+        known = OMARCHY_STEP.match(re.sub(r"\s+", "", table[m.end():]))
+        action = f"{'focus' if known[1] == 'focus' else 'move'}{known[3]}1" if known else "other"
     return (int(fingers) if fingers else None, (direction or "").lower(), action,
             bool(re.search(r"(?<![\w.])mods\s*=", top)))
 
 
+OMARCHY_GESTURES = "default.hypr.gestures"
+
+
+def default_gestures(parts):
+    """Omarchy's own gestures are on: no omarchy_default_gestures = false so far."""
+    said = [v for _, code in parts for v in re.findall(r"\bomarchy_default_gestures\s*=\s*(\w+)", code)]
+    return not said or said[-1] != "false"
+
+
 def hypr_lua_files(home, omarchy):
     """(path, code) of Hyprland's config in the order it runs, following
-    require("a.b") and dofile("...") with a plain string."""
+    require("a.b") and dofile("...") with a plain string. Omarchy leaves its
+    gestures out with omarchy_default_gestures = false (its own switch)."""
     roots = [f"{home}/.local/state", f"{home}/.config"] + ([omarchy] if omarchy else [])
     seen, order = set(), []
 
@@ -901,7 +935,7 @@ def hypr_lua_files(home, omarchy):
             name = m[3]
             if m[1] == "dofile":
                 visit(name.replace("~", home, 1))
-            else:
+            elif name != OMARCHY_GESTURES or default_gestures(order):
                 for r in roots:
                     p = f"{r}/{name.replace('.', '/')}.lua"
                     if os.path.isfile(p):
@@ -930,13 +964,13 @@ def omarchy_dir(home):
 
 
 def hypr_gestures(parts):
-    """(fingers, way, action, mods) of each hl.gesture table in these parts."""
-    for _, code in parts:
+    """(fingers, way, action, mods, file) of each hl.gesture table in these parts."""
+    for path, code in parts:
         for m in re.finditer(r"\bhl\s*\.\s*gesture\s*\(\s*(?=\{)", code):
             table = table_at(code, m.end())
             if table:
                 fingers, direction, action, mods = gesture_fields(table)
-                yield fingers, WAY_NAMES.get(direction), action, mods
+                yield fingers, WAY_NAMES.get(direction), action, mods, path
 
 
 def sideways_counts(home):
@@ -953,7 +987,7 @@ def sideways_counts(home):
             except OSError:
                 pass
     counts = set()
-    for fingers, way, action, mods in hypr_gestures(parts):
+    for fingers, way, action, mods, _ in hypr_gestures(parts):
         if mods or action == "unset" or way not in ("horizontal", "left", "right", "swipe"):
             continue
         if fingers is None:
@@ -962,49 +996,122 @@ def sideways_counts(home):
     return counts
 
 
-def workspace_swipes(home=None, omarchy=None):
-    """Which swipes switch workspaces: {fingers: "l", "r" or "lr"} (fingers
-    going left / right), {} for none, None when Hyprland's config cannot be
-    read (or one gesture's fingers are not a plain number)."""
-    if home is None:
-        try:
-            home = pwd.getpwnam(desktop_user() or "").pw_dir
-        except KeyError:
-            return None
-    if omarchy is None:
-        omarchy = omarchy_dir(home)
+class Ways(dict):
+    """{fingers: "l", "r" or "lr"}: fingers going left / right switch workspaces.
+    steps: {} with Hyprland's own swipe; with Omarchy's functions the way each
+    goes, {"l": -1, "r": 1} (-1: the previous workspace)."""
+
+    def __init__(self, ways=(), steps=None):
+        super().__init__(ways)
+        self.steps = steps or {}
+
+
+def sideways_swipes(home, omarchy):
+    """{fingers: {"l": (action, file), "r": ...}}: what Hyprland does with fingers
+    going left / right, no key held ("other": another gesture asks for them
+    too), {} for none; None when Hyprland's config cannot be read (or one
+    gesture's fingers are not a plain number)."""
     parts = hypr_lua_files(home, omarchy)
     if not parts:
         return None
-    gestures = []   # [fingers, direction, action, mods] as Hyprland keeps them
-    others = []     # [fingers, direction, mods] of every gesture for something else
-    for fingers, direction, action, mods in hypr_gestures(parts):
+    gestures = []   # [fingers, direction, mods, action, file] as Hyprland keeps them
+    others = []     # the same, of every gesture for something else
+    for fingers, direction, action, mods, path in hypr_gestures(parts):
         if fingers is None:
             if action in ("workspace", None, "other"):
                 return None   # a count that is not written out: cannot tell
             continue
         if not direction:
             continue
+        g = [fingers, direction, mods, action, path]
         if action == "unset":
-            gestures = [g for g in gestures if not (g[0] == fingers and g[1] == direction and g[3] == mods)]
-            others = [o for o in others if o != [fingers, direction, mods]]
+            gestures = [o for o in gestures if o[:3] != g[:3]]
+            others = [o for o in others if o[:3] != g[:3]]
             continue
-        if action != "workspace":
-            others.append([fingers, direction, mods])
+        if action not in ("workspace", "focus-1", "focus+1"):
+            others.append(g)
         a = WAY_AXIS[direction]
-        if any(g[0] == fingers and g[3] == mods and
-               (g[1] == a or g[1] == direction or (a in ("horizontal", "vertical") and g[1] == "swipe"))
-               for g in gestures):
+        if any(o[0] == fingers and o[2] == mods and
+               (o[1] == a or o[1] == direction or (a in ("horizontal", "vertical") and o[1] == "swipe"))
+               for o in gestures):
             continue   # shadowed: Hyprland refuses it
-        gestures.append([fingers, direction, action, mods])
-    ways = {}
+        gestures.append(g)
+    swipes = {}
     for n in sorted({g[0] for g in gestures}):
         for way, word in (("l", "left"), ("r", "right")):
-            g = next((g for g in gestures if g[0] == n and not g[3] and g[1] in ("horizontal", word, "swipe")), None)
-            if g and g[2] == "workspace" and not any(
-                    o[0] == n and not o[2] and o[1] in ("horizontal", word, "swipe") for o in others):
-                ways[n] = ways.get(n, "") + way
-    return ways
+            def takes(o, n=n, word=word):
+                return o[0] == n and not o[2] and o[1] in ("horizontal", word, "swipe")
+            g = next((g for g in gestures if takes(g)), None)
+            if g:
+                o = next((o for o in others if takes(o)), None)
+                swipes.setdefault(n, {})[way] = (g[3] if o in (None, g) else "other", (o or g)[4])
+    return swipes
+
+
+def workspace_swipes(home=None, omarchy=None):
+    """Which swipes switch workspaces (Ways), {} for none, None when that
+    cannot be told (sideways_swipes)."""
+    if home is None:
+        try:
+            home = pwd.getpwnam(desktop_user() or "").pw_dir
+        except KeyError:
+            return None
+    swipes = sideways_swipes(home, omarchy or omarchy_dir(home))
+    if swipes is None:
+        return None
+    # The Mac hears one way out for every count ("E"). Hyprland's swipe and
+    # Omarchy's go opposite ways: with both, Hyprland's counts (a line someone
+    # added) swipe out, the others stay in the VM; of Omarchy's, the most fingers' way.
+    kinds = {(n, way): action for n, ways in swipes.items() for way, (action, _) in ways.items()}
+    native = "workspace" in kinds.values()
+    steps, out = {}, {}
+    for (n, way), action in sorted(kinds.items(), reverse=True):
+        if native and action == "workspace":
+            out.setdefault(n, []).append(way)
+        elif not native and action in ("focus-1", "focus+1"):
+            step = int(action[5:])
+            if steps.setdefault(way, step) == step:
+                out.setdefault(n, []).append(way)
+    return Ways({n: "".join(sorted(out[n])) for n in sorted(out)}, steps)
+
+
+def swipes_said(home, omarchy=None):
+    """omacvm check's "workspace swipes" line: (status, text), what each finger
+    count does going left / right and whose lines they are."""
+    omarchy = omarchy or omarchy_dir(home)
+    swipes = sideways_swipes(home, omarchy)
+    if swipes is None:
+        return "?", ""
+    try:
+        with open(f"{home}/.config/hypr/input.lua", errors="replace") as f:
+            ours = set(f.read().splitlines())
+    except OSError:
+        ours = set()
+    does = {}   # (what, whose) -> ["3 fingers left/right", ...]
+    for n, ways in swipes.items():
+        said = {}
+        for way, (action, path) in ways.items():
+            what = {"wor": "switch workspaces", "foc": "switch workspaces",
+                    "mov": "take the window to the next workspace"}[action[:3]] \
+                if action in ("workspace", "focus-1", "focus+1", "move-1", "move+1") else "do something else"
+            if omarchy and path.startswith(os.path.realpath(omarchy) + "/"):
+                whose = "Omarchy's own"
+            elif f'hl.gesture({{ fingers = {n}, direction = "horizontal", action = "workspace" }})' in ours and \
+                    action == "workspace" and path == os.path.realpath(f"{home}/.config/hypr/input.lua"):
+                whose = "OmacVM's lines in ~/.config/hypr/input.lua"
+            else:
+                whose = "yours: " + path.replace(os.path.realpath(home) + "/", "~/", 1)
+            said.setdefault((what, whose), []).append({"l": "left", "r": "right"}[way])
+        for key, sides in said.items():
+            does.setdefault(key, {}).setdefault("/".join(sides), []).append(str(n))
+    parts = [(what != "switch workspaces", f"{' and '.join(counts)} fingers {sides} {what} ({whose})")
+             for (what, whose), by in does.items() for sides, counts in by.items()]
+    text = "; ".join(t for _, t in sorted(parts, key=lambda p: p[0]))
+    if any(not other for other, _ in parts):
+        return "ok", text
+    if parts:
+        return "warn", "no sideways swipe switches workspaces: " + text
+    return "bad", "no sideways swipe switches workspaces (no hl.gesture line in ~/.config/hypr): Update VM (omacvm apply)"
 
 
 def swipes_line(ways):
@@ -1135,7 +1242,7 @@ class SwipeOut:
         send = self.send
         if not send or not (self.on and self.version >= 2):
             return
-        line = "E %s %s\n" % edge_sides(state)
+        line = "E %s %s\n" % edge_sides(state, ways.steps if ways else None)
         gline = swipes_line(ways) if ways is not None else None
         try:
             if gline and gline != self.gsaid:
@@ -1189,7 +1296,7 @@ class SwipeOut:
         while self.on and self.version >= 2:
             now = time.monotonic()
             if dirty or now - last >= EDGE_RECHECK:
-                self.tell(workspaces_now(sock), ways)
+                self.tell(workspaces_now(sock, ways.steps if ways else None), ways)
                 dirty, last = False, now
             r, _, _ = select.select([ev, self.waker[0]], [], [], EDGE_RECHECK)
             if self.waker[0] in r:
@@ -1227,8 +1334,8 @@ class SwipeOut:
 
     @staticmethod
     def _read(box):
-        box["state"] = workspaces_now()
-        box["ways"] = workspace_swipes()
+        box["ways"] = ways = workspace_swipes()
+        box["state"] = workspaces_now(steps=ways.steps if ways else None)
 
     def frame(self, contacts):
         if not self.on or self.version >= 2:
@@ -1253,10 +1360,10 @@ class SwipeOut:
         if self.reader:
             self.reader.join(HYPR_WAIT)
         state = self.box.get("state")
-        side = swipe_out_side(state, dx, dy, W)
+        ways = self.box.get("ways")
+        side = swipe_out_side(state, dx, dy, W, ways.steps if ways else None)
         if not side or not self.send:
             return
-        ways = self.box.get("ways")
         if ways is not None and ("l" if dx < 0 else "r") not in ways.get(self.fingers, ""):
             return   # that many fingers do something else here (Hyprland's gestures)
         print(f"omacvm-gestures: swipe out to the {side} (workspace {state['active']} of {state['ids']} "
@@ -1553,5 +1660,7 @@ if __name__ == "__main__":
         # install.sh: which finger counts a sideways gesture already uses ("?": cannot tell).
         counts = sideways_counts(sys.argv[2])
         print("?" if counts is None else " ".join(map(str, sorted(counts))))
+    elif sys.argv[1:2] == ["--swipes"] and len(sys.argv) == 3:
+        print("%s\t%s" % swipes_said(sys.argv[2]))   # omacvm check
     else:
         main()

@@ -276,6 +276,20 @@ taps_line() {
     printf 'warn\t%s\n' "on for the virtual trackpad (your setting): a pinch can start with a right click"
   else printf 'bad\t%s\n' "not set for the virtual trackpad: on Omarchy 4.5 a pinch starts with a right click; Update VM (omacvm apply)"; fi
 }
+# swipes_line HOME DAEMON: the "workspace swipes" line, "status<TAB>detail": which finger
+# counts switch workspaces and whose lines do it, as the gestures daemon reads Hyprland's
+# config (its --swipes; Omarchy 4.6 brings swipes of its own). A daemon without --swipes
+# (an older OmacVM in the VM: any other option starts it) or a config it cannot tell from:
+# is there such a line at all. src/tests/workspace-swipes.sh.
+swipes_line() {
+  local said=""
+  if grep -qsF '"--swipes"' "$2"; then said=$(as_user "$2" --swipes "$1" 2>/dev/null); fi
+  case $said in ok$'\t'*|warn$'\t'*|bad$'\t'*) printf '%s\n' "$said"; return ;; esac
+  if grep -Erqs '^[[:space:]]*hl\.gesture\(.*(action *= *"workspace"|hl\.dsp\.focus\(\{ *workspace *=)' \
+      "$1/.config/hypr/" "$OMARCHY_GESTURES"; then printf 'ok\t%s\n' "workspace gestures configured"
+  else printf 'bad\t%s\n' "no hl.gesture line for workspaces in ~/.config/hypr: Update VM (omacvm apply)"; fi
+}
+OMARCHY_GESTURES=/usr/share/omarchy/default/hypr/gestures.lua
 # dmabuf_alpha_line ANSWER PIECE HYPR-START USER-FILE: the "transparent panels" line
 # (#630), "status<TAB>detail". Hyprland 0.57 turns quirks:skip_non_kms_dmabuf_formats on;
 # on virtio-gpu apps then get no buffer format with alpha, and the shell's panels,
@@ -599,8 +613,8 @@ fi
 FEATURE=gestures
 if [[ $GESTURES == on ]]; then
   check "virtual trackpad" "Magic Trackpad (OmacVM)" ev_device "Apple Inc. Magic Trackpad (OmacVM)"
-  if grep -Erqs '^[[:space:]]*hl\.gesture\(.*action *= *"workspace"' "$H/.config/hypr/"; then ok "workspace swipes" "workspace gestures configured"
-  else bad "workspace swipes" "no hl.gesture line for workspaces in ~/.config/hypr"; fi
+  IFS=$'\t' read -r ts tt < <(swipes_line "$H" /usr/local/bin/omacvm-gestures)
+  case $ts in ok) ok "workspace swipes" "$tt" ;; warn) warn "workspace swipes" "$tt" ;; *) bad "workspace swipes" "$tt" ;; esac
   IFS=$'\t' read -r ts tt < <(taps_line "$H/.config/hypr")
   case $ts in ok) ok "trackpad taps" "$tt" ;; warn) warn "trackpad taps" "$tt" ;; *) bad "trackpad taps" "$tt" ;; esac
 else skip "trackpad gestures" "off (chosen at setup): macOS keeps its swipes"; fi

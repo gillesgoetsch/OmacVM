@@ -269,7 +269,10 @@ swipe is as before. The swipe out uses the fingers your VM switches workspaces
 with (its `hl.gesture` lines; OmacVM sets up 3 and 4): if you give 3 fingers
 to something else, such as moving focus or snapping windows, only 4 fingers
 swipe out. Any other sideways gesture with 3 fingers counts, also one in a file
-of your own. While [Mission Control](#mission-control) is open, Swipe out to
+of your own. Omarchy 4.6 has swipes of its own, and they win over OmacVM's: 3
+fingers switch workspaces when you lift them, left to the previous one, right to
+the next, and 4 take the active window along. There only 3 fingers swipe out.
+`omacvm check` says which fingers switch workspaces. While [Mission Control](#mission-control) is open, Swipe out to
 macOS waits: sideways swipes stay in the VM.
 
 A **Magic Mouse** in the full-screen VM: two fingers sideways swipe
@@ -281,7 +284,8 @@ OmacVM.app shows **Magic Mouse swipe** (in the setup and the VM window):
 fingers*. It counts from the next swipe. The control centre in Omarchy has
 the same row (space switches it), and on the Mac `defaults
 write org.omacvm.gestures MouseSwipeFingers -int 3` (or `4`) sets it. It is one
-setting for the whole Mac, all VMs included.
+setting for the whole Mac, all VMs included. On Omarchy 4.6, 4 fingers take the
+active window along: choose *3 fingers* there.
 
 Media keys while a VM is in front (full screen or in a window): volume and mute change the Mac's
 output, with Omarchy's popup. Volume down to 0 also mutes it, as 0 alone

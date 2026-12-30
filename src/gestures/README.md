@@ -58,7 +58,11 @@ its connection (only after the Mac's `X on`); the Mac takes it only from the VM 
 front while captured, at most once a second, and moves the way ⌃⌥ Esc does
 (`EscapeSwipe`), only to that side: no Space there = nothing at all. Hyprland's own
 swipe may have made a new empty workspace meanwhile: the guest goes back to the one
-the swipe began on. While the Mac Mission Control plugin's overview is up (feature
+the swipe began on. Omarchy 4.6's own swipes (`default/hypr/gestures.lua`: functions
+that run at the lift; 3 fingers left/right = `r-1`/`r+1`) go by their own way, not
+`workspace_swipe_invert`, and through empty workspaces: left of the lowest one only
+when `r-1` has nowhere to go; its 4 fingers take the window along and never swipe
+out. While the Mac Mission Control plugin's overview is up (feature
 `mission-control`: Hyprland's submap is `mac-mission-control`, `j/submap`), sideways
 swipes stay in the VM and none goes out (`E - -`, no `X`), on every display: Hyprland
 has one submap for the session. Tests: `mac/test-escape.c`, `guest/test-swipe-out.py` (a made-up
