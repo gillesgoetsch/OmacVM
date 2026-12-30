@@ -587,6 +587,9 @@ patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libs
 # Host forwards listen with SOMAXCONN: with 1, macOS resets one of two
 # connections that come at once (Tests/net/test-slirp-hostfwd-burst.sh).
 patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-hostfwd-listen-backlog.patch"
+# Closes go off the main loop: with a content filter on the Mac (Little Snitch),
+# close() waits up to 1 s and froze the VM (Tests/net/test-slirp-close-stall.sh).
+patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-deferred-close.patch"
 tar -xzf "$qemu_archive" -C "$source_parent"
 tar -xzf "$virgl_archive" -C "$source_parent"
 tar -xzf "$virgl_tap_archive" -C "$source_parent"
@@ -2264,6 +2267,12 @@ log "Relocating, capability-gating, signing, and publishing the runtime"
 "$native_dir/Tests/net/test-slirp-udp-stall.sh" \
   "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
   die "the slirp UDP stall test failed"
+
+# A close() the Mac holds back (a content filter) must not freeze the VM
+# either (an idle QEMU without guest, a few seconds).
+"$native_dir/Tests/net/test-slirp-close-stall.sh" \
+  "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
+  die "the slirp close stall test failed"
 
 # Two connections at once to a host forward (an ssh port without a window)
 # must both work (an idle QEMU without guest, a few seconds).
