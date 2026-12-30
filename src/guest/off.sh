@@ -68,8 +68,16 @@ plugins_off_at_login() {
 }
 
 # Gestures: the daemon (a system service); it also typed Cmd as Super, which
-# goes with it.
+# goes with it. Omarchy 4.6's own swipes come back: the line that loads
+# omacvm_gestures.lua first, then the file, then one reload (gestures/guest/
+# install.sh). OmacVM's lines in input.lua stay, without effect there.
 gestures_off() {
+  off_lines "$H/.config/hypr/hyprland.lua" \
+    "pcall(function() require(\"hypr.omacvm_gestures\") end)  -- OmacVM: a later gesture line wins over Omarchy's own"
+  if off_any "$H/.config/hypr/omacvm_gestures.lua"; then
+    home_run rm -f -- "$ROOT$H/.config/hypr/omacvm_gestures.lua" < /dev/null
+    in_session timeout 10 hyprctl reload >/dev/null 2>&1 < /dev/null || true
+  fi
   systemctl is-enabled -q omacvm-gestures 2>/dev/null || systemctl is-active -q omacvm-gestures 2>/dev/null || return 0
   log "gestures: off"
   systemctl disable --now omacvm-gestures >/dev/null 2>&1 || true

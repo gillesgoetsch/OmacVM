@@ -270,8 +270,26 @@ swipe is as before. The swipe out uses the fingers your VM switches workspaces
 with (its `hl.gesture` lines; OmacVM sets up 3 and 4): if you give 3 fingers
 to something else, such as moving focus or snapping windows, only 4 fingers
 swipe out. Any other sideways gesture with 3 fingers counts, also one in a file
-of your own. While [Mission Control](#mission-control) is open, Swipe out to
-macOS waits: sideways swipes stay in the VM.
+of your own. `omacvm check` says which fingers switch workspaces. While [Mission
+Control](#mission-control) is open, Swipe out to macOS waits: sideways swipes
+stay in the VM.
+
+**Omarchy 4.6's own gestures**: Omarchy 4.6 has trackpad gestures of its own: 3
+fingers left and right switch workspaces when you lift them, 4 take the active
+window along, 3 up opens the AI console, 3 down the menu, 4 down is full screen.
+
+- On a VM that was new on Omarchy 4.6 (or got Trackpad gestures only then),
+  OmacVM's 3 and 4 fingers left and right win, so they switch workspaces and
+  follow your fingers as on every other VM; Omarchy's up and down stay. A line of
+  your own in `~/.config/hypr` wins over Omarchy's too, for the same fingers and
+  way. To have Omarchy's left and right for a finger count, put `--` in front of
+  OmacVM's line for it in `~/.config/hypr/input.lua`. With Trackpad gestures
+  switched off, all of Omarchy's are as Omarchy ships them.
+- A VM updated from Omarchy 4.5 keeps its 3 and 4 fingers left and right too, but
+  has none of Omarchy's gestures: Omarchy's update switches them all off when it
+  finds gesture lines, and OmacVM's are such lines. To have its up and down
+  as well, take `omarchy_default_gestures = false` out of
+  `~/.config/hypr/hyprland.lua` after Update VM.
 
 A **Magic Mouse** in the full-screen VM: two fingers sideways swipe
 Omarchy's workspaces, as four fingers on a trackpad (macOS's own Space
@@ -487,6 +505,8 @@ takes it with them.
   (`hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })`)
   while it is open, and gives it back after. If you changed or moved that
   line, the plugin leaves it alone and paging is off; `omacvm check` says so.
+- While it is on, Omarchy 4.6's own four fingers down (full screen) give way: they
+  close Mission Control, as on Omarchy 4.5. Switched off, they are Omarchy's again.
 - While it is on, Linux apps no longer get ⌃↑ (Ctrl+Up): the plugin binds
   `CTRL + UP` in Hyprland. The keys setting below changes that.
 - Its settings are the plugin's own (`mac_mission_control_config`, see its

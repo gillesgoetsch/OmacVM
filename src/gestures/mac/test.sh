@@ -362,6 +362,9 @@ grep -E '^(ok|FAIL|skip) ' "$T/retry"
 # ... and install.sh's gesture lines: only for a count with no sideways gesture yet; no taps.
 bash "$HERE/../guest/test-install-gestures.sh" > "$T/install-gestures" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/install-gestures"
+# ... and Omarchy 4.6's own swipes, which give way to a later line (needs a Lua).
+python3 "$HERE/../guest/test-omarchy-swipes.py" > "$T/omarchy-swipes" 2>&1 || fail=1
+grep -E '^(ok|FAIL|skip) ' "$T/omarchy-swipes"
 # 6. Which scrolling scroll momentum takes.
 build test-scroll
 "$T/test-scroll" > "$T/scroll" 2>&1 || fail=1
