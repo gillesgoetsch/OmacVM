@@ -90,7 +90,7 @@ index b749a08..f54ade5 100644
  #include <fcntl.h>
  #include <stdint.h>
  /* Windows: If errno.h is not included, then errno is a preprocessor define
-@@ -544,3 +547,50 @@ void slirp_reset_debug(unsigned int flags)
+@@ -544,3 +547,52 @@ void slirp_reset_debug(unsigned int flags)
  {
    slirp_debug &= ~flags;
  }
@@ -101,8 +101,10 @@ index b749a08..f54ade5 100644
 + * soclose() waits for the filter's verdict, up to net.cfil.close_wait_timeout
 + * (1000 ms), also on a non-blocking socket. The caller is the VM's main loop,
 + * so the wait goes to a few serial queues instead: closes run side by side,
-+ * and a burst of them cannot start an unbounded number of threads. The
-+ * descriptor stays taken until close() returns, so it cannot be reused early.
++ * and a burst of them cannot start an unbounded number of threads. macOS may
++ * give the descriptor's number to a new socket as soon as close() begins, also
++ * while it waits. Nobody uses the number after the hand-over, nor does close()
++ * once it has given it up.
 + */
 +#define CLOSE_QUEUES 32
 +static dispatch_queue_t close_queues[CLOSE_QUEUES];

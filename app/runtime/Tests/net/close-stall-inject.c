@@ -8,7 +8,8 @@
  *   CLOSE_STALL_MS=1000     how long each such close() waits
  *   CLOSE_STALL_LOG=path    "begin" and "end" lines, one pair per close
  *
- * Other descriptors go to the real close() at once.
+ * Other descriptors go to the real close() at once. One that waits here keeps
+ * its number; macOS gives it back when close() begins, before it waits.
  */
 #include <arpa/inet.h>
 #include <fcntl.h>

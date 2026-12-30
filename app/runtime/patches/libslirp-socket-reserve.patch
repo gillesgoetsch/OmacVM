@@ -111,7 +111,7 @@ runtime build).
 +
 +/*
 + * The guest decides how many sockets it opens and how fast, and one that waits
-+ * for its close (slirp_close_deferred()) keeps its descriptor meanwhile. The
++ * in a queue for its close (slirp_close_deferred()) keeps its descriptor. The
 + * process needs descriptors too (files, displays, host forwards): the last
 + * 1024, or a quarter of a small limit, are not for the guest. Fails with
 + * EMFILE then.
