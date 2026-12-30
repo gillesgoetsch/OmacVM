@@ -3,12 +3,39 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## Unreleased
+## 3.9.0 (unreleased)
 
-- **Music keeps playing when a recording starts.** When a program in the VM records, sound no longer
-  stops while the Mac's microphone starts up, about half a second with a USB display mic. If a
-  microphone drops out mid-recording, OmacVM picks it up again. `omacvm check` names the error if
-  the microphone does not start.
+New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
+firewall on the Mac, music that keeps playing when a recording starts, and trackpad fixes. Needs the
+app update; the guest parts come with Update VM.
+
+- **New VMs get everything again** (#910, #911 by @montj2): since Omarchy published its own build of
+  glibc on 29 December 2026, a new VM built on the Mac stopped at the trackpad gestures, a downloaded
+  one came up without its Vulkan driver (OpenGL only), and Update VM refused packages because of an
+  older copy in a second repository. Update VM repairs a downloaded VM. The messages now name what to
+  do on the Mac, and a package you hold back in the VM's pacman.conf when that is the cause.
+- **No more one-second freezes with a firewall on the Mac** (#912, #913 by @mlamoure): with an app
+  like Little Snitch, the whole VM could stand still for about a second when one of its programs
+  closed a network connection, several times a minute. It now runs on. A VM that opens connections by
+  the hundred also no longer uses up the file descriptors the app itself needs.
+- **Music keeps playing when a recording starts** (#908 by @rubas): when a program in the VM records,
+  sound no longer stops while the Mac's microphone starts up, about half a second with a USB
+  display's microphone. A microphone that drops out during a recording is picked up again, and
+  `omacvm check` names the error when one does not start.
+- **Quick two-finger flicks scroll the right way** (#901, #903 by @rubas): a fast flick that macOS
+  also took for a pinch scrolled backwards or much too far. It now stays a scroll. Zooming with small
+  pinches still works, and now also with one finger resting while the other moves.
+- **Scrolling stays right next to dictation and hotkey apps** (#902, #904 by @rubas): some of them
+  pass your input on through a copy of the trackpad, which scrolled the wrong way and at the wrong
+  speed and clicked on a light tap. The copies now get the trackpad's settings.
+- **Natural scrolling switched on the Mac reaches a running VM** (#905 by @rubas) within a couple of
+  seconds. Before, slow scrolling kept the old direction until the VM connected again.
+- **`omacvm check` sees short freezes** (#829, #912): freezes of the VM between 0.3 and 2 seconds were
+  not counted, so it said "no stall seen". It now warns when there were 6 or more in ten minutes, and
+  names what held the VM.
+- For developers: the runtime build takes virglrenderer's source from Buildroot's mirror, else from
+  GitLab, and the pinned checksum decides (#907 by @rubas); CI refreshes its package lists before the
+  guest tests (#906 by @rubas); a build test no longer fails now and then (#909 by @rubas).
 
 ## 3.8.1
 
