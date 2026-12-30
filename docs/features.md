@@ -269,11 +269,26 @@ swipe is as before. The swipe out uses the fingers your VM switches workspaces
 with (its `hl.gesture` lines; OmacVM sets up 3 and 4): if you give 3 fingers
 to something else, such as moving focus or snapping windows, only 4 fingers
 swipe out. Any other sideways gesture with 3 fingers counts, also one in a file
-of your own. Omarchy 4.6 has swipes of its own, and they win over OmacVM's: 3
-fingers switch workspaces when you lift them, left to the previous one, right to
-the next, and 4 take the active window along. There only 3 fingers swipe out.
-`omacvm check` says which fingers switch workspaces. While [Mission Control](#mission-control) is open, Swipe out to
-macOS waits: sideways swipes stay in the VM.
+of your own. `omacvm check` says which fingers switch workspaces. While [Mission
+Control](#mission-control) is open, Swipe out to macOS waits: sideways swipes
+stay in the VM.
+
+**Omarchy 4.6's own gestures**: Omarchy 4.6 has trackpad gestures of its own: 3
+fingers left and right switch workspaces when you lift them, 4 take the active
+window along, 3 up opens the AI console, 3 down the menu, 4 down is full screen.
+
+- On a VM that was new on Omarchy 4.6 (or got Trackpad gestures only then),
+  OmacVM's 3 and 4 fingers left and right win, so they switch workspaces and
+  follow your fingers as on every other VM; Omarchy's up and down stay. A line of
+  your own in `~/.config/hypr` wins over Omarchy's too, for the same fingers and
+  way. To have Omarchy's left and right for a finger count, put `--` in front of
+  OmacVM's line for it in `~/.config/hypr/input.lua`. With Trackpad gestures
+  switched off, all of Omarchy's are as Omarchy ships them.
+- A VM updated from Omarchy 4.5 keeps its 3 and 4 fingers left and right too, but
+  has none of Omarchy's gestures: Omarchy's update switches them all off when it
+  finds gesture lines, and OmacVM's are such lines. To have its up and down
+  as well, take `omarchy_default_gestures = false` out of
+  `~/.config/hypr/hyprland.lua` after Update VM.
 
 A **Magic Mouse** in the full-screen VM: two fingers sideways swipe
 Omarchy's workspaces, as four fingers on a trackpad (macOS's own Space
@@ -284,8 +299,7 @@ OmacVM.app shows **Magic Mouse swipe** (in the setup and the VM window):
 fingers*. It counts from the next swipe. The control centre in Omarchy has
 the same row (space switches it), and on the Mac `defaults
 write org.omacvm.gestures MouseSwipeFingers -int 3` (or `4`) sets it. It is one
-setting for the whole Mac, all VMs included. On Omarchy 4.6, 4 fingers take the
-active window along: choose *3 fingers* there.
+setting for the whole Mac, all VMs included.
 
 Media keys while a VM is in front (full screen or in a window): volume and mute change the Mac's
 output, with Omarchy's popup. Volume down to 0 also mutes it, as 0 alone

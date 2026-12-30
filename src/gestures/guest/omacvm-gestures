@@ -822,6 +822,8 @@ def swipe_out_side(state, dx, dy, width, steps=None):
 # (left = the previous one, the other way round than Hyprland's own swipe), 4
 # take the active window there. The first is a workspace swipe too, with its
 # way in Ways.steps; the second never is. Only these exact functions are known.
+# With OmacVM's omacvm_gestures.lua above Omarchy's defaults, a gesture of
+# Omarchy's goes when a later line asks for the same swipe (gives_way).
 OMARCHY_STEP = re.compile(r"""function\(\)hl\.dispatch\(hl\.dsp\.(focus|window\.move)\(\{workspace=(["'])r([-+])1\2,?\}\)\);?end(?=[,;}])""")
 LUA_STRING = r'"(?:[^"\\]|\\.)*"|' + r"'(?:[^'\\]|\\.)*'"
 
@@ -903,6 +905,7 @@ def gesture_fields(table):
 
 
 OMARCHY_GESTURES = "default.hypr.gestures"
+GIVES_WAY = "/.config/hypr/omacvm_gestures.lua"   # OmacVM's file: Omarchy's own gestures give way to later lines
 
 
 def default_gestures(parts):
@@ -957,6 +960,12 @@ WAY_AXIS = {"left": "horizontal", "right": "horizontal", "horizontal": "horizont
             "pinchout": "pinch"}
 
 
+def same_swipe(a, b):
+    """Two ways that take one swipe: the same, one the other's axis, or any "swipe"."""
+    return a == b or WAY_AXIS[a] == b or WAY_AXIS[b] == a or \
+        ("swipe" in (a, b) and "pinch" not in (WAY_AXIS[a], WAY_AXIS[b]))
+
+
 def omarchy_dir(home):
     """Omarchy's own files (omarchy-mac's or the package's), or None."""
     return next((d for d in (f"{home}/.local/share/omarchy", "/usr/share/omarchy")
@@ -973,11 +982,23 @@ def hypr_gestures(parts):
                 yield fingers, WAY_NAMES.get(direction), action, mods, path
 
 
-def sideways_counts(home):
+def gives_way(parts, omarchy):
+    """Omarchy's own gestures file when omacvm_gestures.lua is loaded before it
+    (a later line then takes Omarchy's gesture on that swipe out), else None."""
+    order = [path for path, _ in parts]
+    theirs = os.path.realpath(f"{omarchy}/default/hypr/gestures.lua")
+    ours = next((i for i, path in enumerate(order) if path.endswith(GIVES_WAY)), None)
+    return theirs if ours is not None and theirs in order[ours:] else None
+
+
+def sideways_counts(home, omarchy=None):
     """For install.sh: the finger counts a sideways gesture (any action, no
     key held) already uses, in Hyprland's config or any file in
-    ~/.config/hypr; None when a count is not written out."""
-    parts = hypr_lua_files(home, omarchy_dir(home))
+    ~/.config/hypr; None when a count is not written out. Not Omarchy's own
+    ones that give way (gives_way)."""
+    omarchy = omarchy or omarchy_dir(home)
+    parts = hypr_lua_files(home, omarchy)
+    given = gives_way(parts, omarchy)
     seen = {path for path, _ in parts}
     for path in sorted(glob.glob(f"{home}/.config/hypr/*.lua")):
         if os.path.realpath(path) not in seen:
@@ -987,8 +1008,8 @@ def sideways_counts(home):
             except OSError:
                 pass
     counts = set()
-    for fingers, way, action, mods, _ in hypr_gestures(parts):
-        if mods or action == "unset" or way not in ("horizontal", "left", "right", "swipe"):
+    for fingers, way, action, mods, path in hypr_gestures(parts):
+        if path == given or mods or action == "unset" or way not in ("horizontal", "left", "right", "swipe"):
             continue
         if fingers is None:
             return None
@@ -1016,6 +1037,7 @@ def sideways_swipes(home, omarchy):
         return None
     gestures = []   # [fingers, direction, mods, action, file] as Hyprland keeps them
     others = []     # the same, of every gesture for something else
+    given = gives_way(parts, omarchy)
     for fingers, direction, action, mods, path in hypr_gestures(parts):
         if fingers is None:
             if action in ("workspace", None, "other"):
@@ -1028,6 +1050,9 @@ def sideways_swipes(home, omarchy):
             gestures = [o for o in gestures if o[:3] != g[:3]]
             others = [o for o in others if o[:3] != g[:3]]
             continue
+        if given and path != given:
+            gestures, others = ([o for o in l if o[4] != given or o[0] != fingers or o[2] != mods or not same_swipe(o[1], direction)]
+                                for l in (gestures, others))
         if action not in ("workspace", "focus-1", "focus+1"):
             others.append(g)
         a = WAY_AXIS[direction]
@@ -1075,6 +1100,9 @@ def workspace_swipes(home=None, omarchy=None):
     return Ways({n: "".join(sorted(out[n])) for n in sorted(out)}, steps)
 
 
+CANNOT_TELL = "do something OmacVM cannot read"   # a function of Omarchy's written another way than OMARCHY_STEP
+
+
 def swipes_said(home, omarchy=None):
     """omacvm check's "workspace swipes" line: (status, text), what each finger
     count does going left / right and whose lines they are."""
@@ -1096,6 +1124,8 @@ def swipes_said(home, omarchy=None):
                 if action in ("workspace", "focus-1", "focus+1", "move-1", "move+1") else "do something else"
             if omarchy and path.startswith(os.path.realpath(omarchy) + "/"):
                 whose = "Omarchy's own"
+                if action == "other":
+                    what = CANNOT_TELL
             elif f'hl.gesture({{ fingers = {n}, direction = "horizontal", action = "workspace" }})' in ours and \
                     action == "workspace" and path == os.path.realpath(f"{home}/.config/hypr/input.lua"):
                 whose = "OmacVM's lines in ~/.config/hypr/input.lua"
@@ -1104,7 +1134,7 @@ def swipes_said(home, omarchy=None):
             said.setdefault((what, whose), []).append({"l": "left", "r": "right"}[way])
         for key, sides in said.items():
             does.setdefault(key, {}).setdefault("/".join(sides), []).append(str(n))
-    parts = [(what != "switch workspaces", f"{' and '.join(counts)} fingers {sides} {what} ({whose})")
+    parts = [(what not in ("switch workspaces", CANNOT_TELL), f"{' and '.join(counts)} fingers {sides} {what} ({whose})")
              for (what, whose), by in does.items() for sides, counts in by.items()]
     text = "; ".join(t for _, t in sorted(parts, key=lambda p: p[0]))
     if any(not other for other, _ in parts):

@@ -10,7 +10,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0
 check() { if eval "$1"; then echo "ok   $2"; else echo "FAIL $2" >&2; fail=1; fi; }
 mkdir -p "$T/src/gestures/guest" "$T/src/guest" "$T/bin" "$T/home/u/.config/hypr"
-cp "$HERE/install.sh" "$HERE/omacvm-gestures" "$T/src/gestures/guest/"
+cp "$HERE/install.sh" "$HERE/omacvm-gestures" "$HERE/omacvm_gestures.lua" "$T/src/gestures/guest/"
 cp "$HERE/../../guest/home-files.sh" "$T/src/guest/"   # install.sh writes the home through it
 # python-evdev stands in for itself: the daemon reads the gestures (--sideways).
 mkdir -p "$T/py"
@@ -54,6 +54,30 @@ check '[[ $(lines 3) == 0 && $(lines 4) == 1 ]]' "3 fingers snap windows (a tabl
 : > "$I"
 PATH="$T/bin:$PATH" bash "$T/src/gestures/guest/install.sh" u > /dev/null   # no python-evdev: the one-line check
 check '[[ $(lines 3) == 1 && $(lines 4) == 1 ]]' "... without the daemon's reader: the one-line check (misses that table)"
+
+# Omarchy 4.6's own 3 and 4 fingers sideways (its real files, in the home as a checkout):
+# OmacVM's lines are added all the same, and omacvm_gestures.lua, loaded above Omarchy's
+# defaults, lets Omarchy's give way (what then happens: test-omarchy-swipes.py).
+O46=$HERE/../../tests/omarchy-shell/omarchy-1b37ae97; HY=$T/home/u/.config/hypr
+mkdir -p "$T/home/u/.local/share"; cp -R "$O46" "$T/home/u/.local/share/omarchy"
+fresh() { rm -f "$HY"/*.lua; cp "$O46/config/hypr/hyprland.lua" "$O46/config/hypr/input.lua" "$HY/"; }
+above() { grep -B1 -xF 'require("default.hypr.omarchy")' "$HY/hyprland.lua" | head -1; }
+fresh; rm -f "$T/hyprctl"; run
+check '[[ $(lines 3) == 1 && $(lines 4) == 1 ]]' "Omarchy 4.6 as it ships: 3 and 4-finger workspace swipes added"
+check '[[ $(above) == "pcall(function() require(\"hypr.omacvm_gestures\") end)"* ]] && cmp -s "$HY/omacvm_gestures.lua" "$HERE/omacvm_gestures.lua"' \
+  "... omacvm_gestures.lua there, loaded in the line above Omarchy's defaults"
+check 'cmp -s <(grep -v omacvm_gestures "$HY/hyprland.lua") "$O46/config/hypr/hyprland.lua"' "... the rest of hyprland.lua as it was"
+cp "$HY/input.lua" "$T/i"; cp "$HY/hyprland.lua" "$T/h"; touch -t 202601010000 "$HY/"*.lua; run
+check 'cmp -s "$HY/input.lua" "$T/i" && cmp -s "$HY/hyprland.lua" "$T/h" && [[ -z $(find "$HY" -name "*.lua" -newer "$T/i") && $(reloads) == 1 ]]' "... run again: nothing written, no reload"
+sed 's/^\(hl.gesture({ fingers = 4, direction = "horizontal"\)/-- \1/' "$T/i" > "$HY/input.lua"; run
+check '[[ $(lines 3) == 1 && $(lines 4) == 0 ]]' "OmacVM's 4-finger line commented out: stays out (Omarchy's 4 fingers)"
+sed 's/^pcall(.*omacvm_gestures.*/  &  mine/' "$T/h" > "$HY/hyprland.lua"; run
+check '[[ $(grep -c omacvm_gestures "$HY/hyprland.lua") == 1 ]]' "the load line edited by the user: no second one"
+fresh; sed 's/^-- \(hl.gesture\)/\1/' "$O46/config/hypr/input.lua" > "$HY/input.lua"; run
+check '[[ $(lines 3) == 0 && $(lines 4) == 1 ]]' "Omarchy's suggested edit (3 fingers move the focus): only the 4-finger swipe added"
+fresh; grep -v 'require("default.hypr.omarchy")' "$O46/config/hypr/hyprland.lua" > "$HY/hyprland.lua"; cp "$HY/hyprland.lua" "$T/h"; run
+check 'cmp -s "$HY/hyprland.lua" "$T/h" && [[ ! -e $HY/omacvm_gestures.lua ]]' "no line that loads Omarchy's defaults: hyprland.lua left as it is"
+rm -rf "$T/home/u/.local"
 
 # No tap-to-click on the virtual trackpad (Omarchy 4.5 leaves Hyprland's default on:
 # the start of a pinch was a two-finger tap, a right click). Once; the user's own kept.

@@ -48,6 +48,12 @@ expect "Omarchy 4.6 as it ships: ok, its 3 fingers" ok "3 fingers left/right swi
 expect "... an older daemon in the VM: ok" ok "workspace gestures configured" older
 printf '%s\n' "$OURS" >> "$D/input.lua"
 expect "... under OmacVM's lines from before 4.6: what really happens" ok "3 fingers left/right switch workspaces (Omarchy's own)"
+cp "$SRC/gestures/guest/omacvm_gestures.lua" "$D/"
+awk '/^require\("default.hypr.omarchy"\)/ { print "pcall(function() require(\"hypr.omacvm_gestures\") end)" } { print }' "$O46/config/hypr/hyprland.lua" > "$D/hyprland.lua"
+expect "... with omacvm_gestures.lua: OmacVM's 3 and 4" ok "3 and 4 fingers left/right switch workspaces (OmacVM's lines"
+omarchy 4.6
+sed -i.bak 's/hl\.dsp\.focus/hl.dsp.go/; s/hl\.dsp\.window\.move/hl.dsp.window.go/' "$OMARCHY_GESTURES"
+expect "Omarchy writes its functions another way: ok, no claim about them" ok "3 and 4 fingers left/right do something OmacVM cannot read (Omarchy's own)"
 omarchy 4.5
 printf '%s\n' "$OURS" >> "$D/input.lua"
 expect "Omarchy 4.5 with OmacVM's lines: ok, 3 and 4" ok "3 and 4 fingers left/right switch workspaces (OmacVM's lines"

@@ -19,6 +19,24 @@ I=$H/.config/hypr/input.lua
 RUN=/run/user/$(id -u "$U" 2>/dev/null || true)
 config() { home_run cat -- "$H"/.config/hypr/*.lua 2>/dev/null | cksum || true; }
 before=$(config)
+# Omarchy 4.6 sets gestures of its own before the files in ~/.config/hypr, and
+# Hyprland keeps the first for a swipe: omacvm_gestures.lua (it says how) lets
+# Omarchy's go where a later line asks for the same swipe. The file first, then
+# the line that loads it, above the one that loads Omarchy's defaults (as
+# Omarchy's own migration finds that one; none: nothing added, Omarchy's swipes
+# stay). In a pcall: without the file the rest of hyprland.lua still loads. A
+# line for it that is there already, commented out too, stays as it is.
+G=$H/.config/hypr/omacvm_gestures.lua; B=$H/.config/hypr/hyprland.lua
+DEFAULTS="^[[:space:]]*require[[:space:]]*[(]?[[:space:]]*[\"']default[.]hypr[.]omarchy[\"']"
+LOADS="pcall(function() require(\"hypr.omacvm_gestures\") end)  -- OmacVM: a later gesture line wins over Omarchy's own"
+if home_grep "$B" -Eq "$DEFAULTS"; then
+  home_same "$G" omacvm_gestures.lua || home_put "$G" < omacvm_gestures.lua
+  if ! home_grep "$B" -qF 'hypr.omacvm_gestures'; then
+    t=$(mktemp)
+    awk -v re="$DEFAULTS" -v add="$LOADS" '!done && $0 ~ re { print add; done = 1 } { print }' < <(home_cat "$B") > "$t"
+    home_write "$B" < "$t"; rm -f "$t"
+  fi
+fi
 # Each swipe only when no active sideways gesture with that many fingers is
 # there yet: Hyprland refuses a second one (a config error on screen), and a
 # count given to something else stays so (Omarchy's example moves focus with
@@ -26,7 +44,8 @@ before=$(config)
 # Omarchy ships the 3-finger workspace line commented out as an example.
 # The daemon reads the gestures as the swipe out does (tables over several
 # lines too); "?" (a count it cannot tell): nothing added; without it, a
-# one-line check.
+# one-line check. Omarchy's own that give way do not count, and a line of
+# OmacVM's you commented out stays out (that count is Omarchy's again).
 missing=()
 if taken=$(home_run python3 "$PWD/omacvm-gestures" --sideways "$H" 2>/dev/null); then
   [[ $taken == *"?"* ]] || for n in 3 4; do [[ " $taken " == *" $n "* ]] || missing+=("$n"); done
@@ -36,6 +55,10 @@ else
       < <(home_run cat -- "$H"/.config/hypr/*.lua 2>/dev/null) || missing+=("$n")
   done
 fi
+for i in "${!missing[@]}"; do   # below OmacVM's header: Omarchy 4.5's commented example is the same line
+  if grep -Eq "^[[:space:]]*--[-[:space:]]*hl\.gesture\(\{ fingers = ${missing[i]}, direction = \"horizontal\", action = \"workspace\" \}\)" \
+      < <(home_cat "$I" | sed -n '/^-- OmacVM trackpad: the Mac/,$p'); then unset "missing[i]"; fi
+done
 if (( ${#missing[@]} )); then
   {
     home_grep "$I" -q "^-- OmacVM trackpad: the Mac's multi-finger" || printf '\n%s\n%s\n' \

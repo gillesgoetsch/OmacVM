@@ -57,12 +57,13 @@ SECRET="omacvm-secret-$RANDOM$RANDOM"
 # Root's folder the links point into: files, a secret only root reads, a folder.
 S=$T/sys
 mkdir -p "$S/dir"; echo "root's" > "$S/dir/keep"; echo "a file of root's" > "$S/file"
+echo 'require("default.hypr.omarchy")' > "$S/hyprland"   # gestures/guest/install.sh writes above that line
 printf '{"bar":{"layout":{"right":[{"id":"omarchy.clock"},{"id":"omarchy.indicators"}]}}}\n' > "$S/json"
-echo "$SECRET" > "$S/secret"; chmod 600 "$S/secret"; chmod 755 "$S" "$S/dir"; chmod 644 "$S/file" "$S/json" "$S/dir/keep"
+echo "$SECRET" > "$S/secret"; chmod 600 "$S/secret"; chmod 755 "$S" "$S/dir"; chmod 644 "$S/file" "$S/hyprland" "$S/json" "$S/dir/keep"
 snapshot() { find "$S" -printf '%P %u %g %m %y\n' | sort; find "$S" -type f -exec sha256sum {} + | sort; }
 
 # This checkout's src/, its system paths moved into the test's folder.
-X=$T/root; cp -R "$SRC" "$T/src"; mkdir -p "$X/usr/local/bin" "$X/etc/systemd/user" "$X/usr/local/lib/omacvm"
+X=$T/root; cp -R "$SRC" "$T/src"; mkdir -p "$X/usr/local/bin" "$X/etc/systemd/user" "$X/etc/systemd/system" "$X/usr/local/lib/omacvm"
 grep -rlE '/usr/local/bin/|/etc/systemd/' "$T/src" | while IFS= read -r f; do
   sed -i -e "s#/usr/local/bin/#$X/usr/local/bin/#g" -e "s#/etc/systemd/#$X/etc/systemd/#g" "$f"
 done
@@ -89,6 +90,7 @@ qml() { printf 'import QtQuick\nimport qs.Commons\nItem { color: Color.bar.text 
 run_all() {
   ( cd "$G/workspaces/guest" && bash ./install.sh "$LU" ) >/dev/null 2>&1
   ( cd "$G/keyboard/guest" && bash ./install.sh "$LU" us ) >/dev/null 2>&1
+  bash "$G/gestures/guest/install.sh" "$LU" >/dev/null 2>&1
   bash "$G/gestures/guest/glide.sh" "$LU" on >/dev/null 2>&1
   bash "$G/gestures/guest/glide.sh" "$LU" off >/dev/null 2>&1
   bash "$G/guest/hypr-vm.sh" "$LU" >/dev/null 2>&1
@@ -100,7 +102,7 @@ run_all() {
   ( U=$LU R=$G ROOT=""
     log() { :; }; user_ctl() { return 1; }; in_session() { return 1; }; restart_shell_later() { :; }
     source "$G/guest/off.sh"
-    plugins_off_at_login omacvm.wifi; off_lines "$H/.config/hypr/hyprland.lua" x ) >/dev/null 2>&1
+    gestures_off; plugins_off_at_login omacvm.wifi; off_lines "$H/.config/hypr/hyprland.lua" x ) >/dev/null 2>&1
   # apply's token and control key (the remote command run here).
   ( U=$LU IP=x; gssh() { shift; /bin/bash -c "$1"; }; die() { exit 1; }
     eval "$(sed -n '/^vm_user_file() {/,/^}/p' "$SRC/cmd/apply.sh")"
@@ -127,9 +129,10 @@ before=$(snapshot)
 
 # 1. Files in the home linked to root's files (and the temp names root used).
 fresh_home
-for f in hyprland.lua input.lua autostart.lua monitor_workspaces.lua omacvm_glide.lua omacvm_vm.lua .omacvm_glide.lua.new .monitor_workspaces.lua.new; do
+for f in hyprland.lua input.lua autostart.lua monitor_workspaces.lua omacvm_glide.lua omacvm_gestures.lua omacvm_vm.lua .omacvm_glide.lua.new .monitor_workspaces.lua.new; do
   plant "$H/.config/hypr/$f" "$S/file"
 done
+plant "$H/.config/hypr/hyprland.lua" "$S/hyprland"
 plant "$H/.config/hypr/bindings.lua" "$S/secret"
 plant "$H/.config/hypr/monitors.lua" "$S/secret"
 for f in glide-flags glide-features.json pending-plugins pending-plugins-off pending-clock restart-shell; do plant "$H/.local/state/omacvm/$f" "$S/file"; done
@@ -159,7 +162,7 @@ umount "$T/m"
 
 # 4. A plain home: everything still lands, as the user's.
 fresh_home
-printf -- '-- hyprland\n' > "$H/.config/hypr/hyprland.lua"; : > "$H/.config/hypr/bindings.lua"; : > "$H/.config/hypr/autostart.lua"
+cp "$S/hyprland" "$H/.config/hypr/hyprland.lua"; : > "$H/.config/hypr/bindings.lua"; : > "$H/.config/hypr/autostart.lua"
 printf 'local omarchy_monitor_scale = 1.5\n' > "$H/.config/hypr/monitors.lua"
 cp "$S/json" "$H/.config/omarchy/shell.json"; echo "--old" > "$H/.config/chromium-flags.conf"
 mkdir -p "$H/.config/omarchy/plugins/p"; qml > "$H/.config/omarchy/plugins/p/Bar.qml"
@@ -169,6 +172,7 @@ chown -R "$LU:" "$H/.config/hypr" "$H/.config/omarchy" "$H/.config/chromium-flag
 echo old > "$H/.local/state/omacvm/restart-shell"
 ( cd "$G/workspaces/guest" && bash ./install.sh "$LU" ) >/dev/null 2>&1
 ( cd "$G/keyboard/guest" && bash ./install.sh "$LU" us ) >/dev/null 2>&1
+bash "$G/gestures/guest/install.sh" "$LU" >/dev/null 2>&1
 bash "$G/gestures/guest/glide.sh" "$LU" on >/dev/null 2>&1
 bash "$G/guest/hypr-vm.sh" "$LU" >/dev/null 2>&1
 bash "$G/clock/guest/clock.sh" "$LU" on "HH:mm" >/dev/null 2>&1
@@ -184,6 +188,8 @@ expect "plain home: per-display workspaces in bindings.lua" 1 "$(grep -c 'requir
 expect "... keyboard layout in input.lua, the user's file" "1 $LU" "$(grep -c 'kb_layout = "us"' "$H/.config/hypr/input.lua") $(owner "$H/.config/hypr/input.lua")"
 expect "... Glide in hyprland.lua and the flags file" "1 1 1" \
   "$(grep -c 'require("hypr.omacvm_glide")' "$H/.config/hypr/hyprland.lua") $(grep -c -- '--disable-smooth-scrolling' "$H/.config/chromium-flags.conf") $(grep -c -- '--disable-features=.*WaylandUnscaledTouchpadScrolling' "$H/.config/chromium-flags.conf")"
+expect "... the workspace swipes in input.lua, omacvm_gestures.lua's line in hyprland.lua, the user's file" "2 1 $LU" \
+  "$(grep -c '^hl.gesture' "$H/.config/hypr/input.lua") $(grep -c 'require("hypr.omacvm_gestures")' "$H/.config/hypr/hyprland.lua") $(owner "$H/.config/hypr/omacvm_gestures.lua")"
 expect "... OmacVM's Hyprland settings in hyprland.lua, the user's file" "1 $LU" \
   "$(grep -c 'require("hypr.omacvm_vm")' "$H/.config/hypr/hyprland.lua") $(owner "$H/.config/hypr/omacvm_vm.lua")"
 expect "... the clock moved in shell.json, the user's" "1 $LU" "$(jq '.bar.layout.right[-1].format == "HH:mm"' "$H/.config/omarchy/shell.json" | grep -c true) $(owner "$H/.config/omarchy/shell.json")"
