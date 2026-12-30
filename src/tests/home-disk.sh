@@ -43,6 +43,7 @@ expect "no HOME_GB: the system disk is the last device, as before" \
   "-device nvme,serial=omacvm,drive=disk,bootindex=0" "$(tail -n 2 <<<"$plain" | paste -sd' ' -)"
 expect "no HOME_GB: nothing of a home disk" "" "$(grep -E 'data\.img|omacvm-home' <<<"$plain")"
 expect "HOME_GB only in the environment: not this VM's" "$plain" "$(start HOME_GB=8)"
+touch "$V/data.img"
 env_file $'HOME_GB=8\n'; home=$(start)
 expect "HOME_GB=8: the same arguments, then the home disk" "$plain
 -drive
@@ -51,6 +52,38 @@ if=none,id=home,file=$T/a,,b/data.img,format=raw,cache=writeback,discard=unmap
 nvme,serial=omacvm-home,drive=home" "$home"
 env_file $'HOME_GB=big\n'
 expect "HOME_GB that is no number: no start" "ERROR: HOME_GB in vm.env is not a number" "$(start)"
+# data.img deleted or left behind when the folder was copied: every headless start (Update VM,
+# omacvm apply, the move) says which file is missing, as the app does, and starts nothing.
+env_file $'HOME_GB=8\n'; mv "$V/data.img" "$T/away.img"
+expect "HOME_GB, but no data.img: no start, and it says what is missing" \
+  "ERROR: T has a home disk, but data.img is missing in $V: put the file back, then start again" "$(start)"
+mv "$T/away.img" "$V/data.img"
+
+echo "== vm-common.sh: the disks of a new VM (disks_create)"
+make_disks() {   # vm.env's lines after the usual ones -> the disks' sizes in bytes, "-" for none
+  env_file "$1"
+  ( export OMACVM_KEY=$T/key
+    source "$A/scripts/vm-common.sh"
+    vm_load "$V" >/dev/null
+    disks_create ) 2>&1
+  for f in disk.img data.img; do printf '%s=%s ' "$f" "$(stat -f %z "$V/$f" 2>/dev/null || stat -c %s "$V/$f" 2>/dev/null || echo -)"; done
+}
+G=$((1 << 30))
+rm -f "$V/disk.img" "$V/data.img"
+expect "no home disk: disk.img only" "disk.img=$G data.img=- " "$(make_disks "")"
+expect "a home disk: data.img beside it" "disk.img=$G data.img=$((8 * G)) " "$(make_disks $'HOME_GB=8\n')"
+expect "built again after a stop with another size: that size" "disk.img=$G data.img=$((2 * G)) " "$(make_disks $'HOME_GB=2\n')"
+expect "built again after a stop without a home disk: the old data.img goes" "disk.img=$G data.img=- " "$(make_disks "")"
+: > "$V/ready"; echo mine > "$V/data.img"
+expect "a finished VM's data.img is never deleted" "disk.img=$G data.img=5 " "$(make_disks "")"
+rm -f "$V/ready" "$V/data.img"
+
+echo "== prebuilt-vm.sh with a home disk"
+env_file $'HOME_GB=8\n'; rm -f "$V/disk.img"
+cp "$R/app/scripts/prebuilt-vm.sh" "$A/scripts/"
+got=$(OMACVM_KEY=$T/key OMACVM_CACHE=$T/cache OMACVM_PREBUILT_SOURCE=$T/no-image /bin/bash "$A/scripts/prebuilt-vm.sh" "$V" 2>&1 <<<pw)
+expect "refused before anything is downloaded" \
+  "ERROR: a ready made VM has no home disk (HOME_GB in vm.env): build it here, or without one" "$got"
 
 echo "== omacvm build --home-gb"
 if [[ $(uname -s) == Darwin ]]; then
@@ -67,7 +100,6 @@ awk '/^home_disk_line\(\) \{/ {on=1} on {print} on && /^}$/ {exit}' "$R/src/gues
 if grep -q '^home_disk_line()' "$T/fn.sh" && bash -n "$T/fn.sh"; then
   # shellcheck source=/dev/null
   source "$T/fn.sh"
-  G=$((1 << 30))
   expect "/home on the disk, xfs, discard: ok" "ok	/home on xfs on nvme1n1 (data.img), 187.5 of 200.0 GiB free; discard" \
     "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,attr2,discard,inode64 1 $((375 * G / 2)) $((200 * G)))"
   expect "the disk attached, /home still in @home: fail, says where the steps are" \

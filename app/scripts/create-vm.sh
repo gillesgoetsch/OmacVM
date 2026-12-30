@@ -40,9 +40,7 @@ live_fetch                         # sets LIVE_KERNEL LIVE_INITRD LIVE_ROOTFS
 LIVE_IMG=$VM_DIR/live.img
 cp -c "$LIVE_ROOTFS" "$LIVE_IMG" 2>/dev/null || cp "$LIVE_ROOTFS" "$LIVE_IMG"
 truncate_file "$LIVE_IMG" $((16 * 1024 * 1024 * 1024))   # the live system grows into it
-[[ -f $VM_DIR/disk.img ]] || truncate_file "$VM_DIR/disk.img" $((DISK_GB * 1024 * 1024 * 1024))
-# The home disk at the size asked for, also over one a build that stopped left (it is made new below).
-[[ -z $HOME_GB ]] || truncate_file "$VM_DIR/data.img" $((10#$HOME_GB * 1024 * 1024 * 1024))
+disks_create
 efi_vars_create
 proxy_setup                        # the Mac's proxy, if it has one (#122)
 

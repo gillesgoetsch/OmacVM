@@ -147,6 +147,21 @@ tools_ok() {
 # Grow (or create) a sparse file to SIZE bytes.
 truncate_file() { dd if=/dev/null of="$1" bs=1 seek="$2" 2>/dev/null; }
 
+# disks_create: a new VM's disks, sparse. disk.img stays as a build that
+# stopped left it (the installer partitions it anew). The home disk gets the
+# size asked for (its file system is made new too); without one, the data.img
+# of a stopped build that had one goes, else it would lie in the VM's folder
+# for good. Never a finished VM's.
+disks_create() {
+  [[ -f $VM_DIR/disk.img ]] || truncate_file "$VM_DIR/disk.img" $((DISK_GB * 1024 * 1024 * 1024))
+  if [[ -n $HOME_GB ]]; then
+    truncate_file "$VM_DIR/data.img" $((10#$HOME_GB * 1024 * 1024 * 1024)) ||
+      die "could not make the home disk ($HOME_GB GB) in $VM_DIR: a drive without sparse files needs all of it free"
+  elif [[ ! -e $VM_DIR/ready ]]; then
+    rm -f "$VM_DIR/data.img"
+  fi
+}
+
 efi_vars_create() { [[ -f $VM_DIR/efi-vars.fd ]] || mkfile -n 64m "$VM_DIR/efi-vars.fd"; }
 
 # try-omarchy's release: kernel, initramfs and its Arch Linux ARM root file
@@ -290,6 +305,9 @@ live_reuse() {
 # logs/NAME-console.log, SSH on 127.0.0.1:SSH_PORT.
 qemu_headless() {
   local name=$1; shift
+  # As the app before its start (VMConfig.filesProblem): the VM would stop at boot without its /home.
+  [[ -z $HOME_GB || -f $VM_DIR/data.img ]] ||
+    die "$NAME has a home disk, but data.img is missing in $VM_DIR: put the file back, then start again"
   rm -f "$QMP"
   # Always QEMU's user network here (SSH on 127.0.0.1): say so for app_ip (src/lib/app.sh).
   echo "slirp headless" > "$LOG/network"
