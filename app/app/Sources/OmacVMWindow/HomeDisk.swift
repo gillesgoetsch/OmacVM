@@ -11,13 +11,18 @@ public enum HomeDisk {
     /// The VM finds the disk by it, wherever it is (src/vm/base-install.sh).
     public static let serial = "omacvm-home"
 
+    /// Its queues at most. Linux asks for one per vCPU, and each takes one of
+    /// the machine's few interrupt vectors: from 16 vCPUs on the graphics card
+    /// then had to share an old-style line. 2 are as fast (docs/adr/0077).
+    public static let queues = 2
+
     /// QEMU's arguments for a start: an NVMe disk with the system disk's
     /// options (docs/adr/0039), never a boot device. `path` is data.img with
     /// QEMU's commas doubled; nil (no home disk): nothing.
     public static func arguments(path: String?) -> [String] {
         guard let path else { return [] }
         return ["-drive", "if=none,id=home,file=\(path),format=raw,cache=writeback,discard=unmap",
-                "-device", "nvme,serial=\(serial),drive=home"]
+                "-device", "nvme,serial=\(serial),drive=home,max_ioqpairs=\(queues)"]
     }
 
     /// Why Disk › Change… only makes it larger (DiskSize.bounds' unknownWhy).

@@ -506,7 +506,8 @@ OmacVM.app (launcher, macOS's Now Playing): ◀───▶ omacvm-media (user) 
   ADR 0077): `HOME_GB` in vm.env,
   `data.img` in the VM's folder as a second NVMe disk (serial `omacvm-home`, the system
   disk's options, no boot index; the last disk in `Runner.arguments` and in every
-  `qemu_headless`: `HomeDisk.swift`, `vm-common.sh`'s `HOME_DISK`), xfs on the whole disk with
+  `qemu_headless`: `HomeDisk.swift`, `vm-common.sh`'s `HOME_DISK`; 2 queues at most, as each takes one of the
+  VM's about 50 interrupt vectors and graphics lost its own from 16 vCPUs on), xfs on the whole disk with
   the label `omacvm-home`, fstab `LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs`
   (`src/vm/base-install.sh`; no `@home` then). Larger only: the window's Home disk row
   (`DiskRow(home:)`, `VMDisk.growHome`), and systemd grows xfs at the mount. Check line

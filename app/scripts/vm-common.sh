@@ -107,13 +107,14 @@ vm_load() {
   DISK_OPT="if=none,id=disk,file=$(qe "$VM_DIR/disk.img"),format=raw,cache=writeback,discard=unmap"
   # The home disk (HOME_GB, from omacvm build --home-gb; docs/adr/0077):
   # data.img with the same options, in every start (qemu_headless), never a
-  # boot device. The VM finds it by its serial and has /home on it.
+  # boot device. The VM finds it by its serial and has /home on it. 2 queues at most: each takes
+  # an interrupt, and with one per vCPU the graphics card got none of its own from 16 vCPUs on.
   HOME_DISK=()
   [[ -z $HOME_GB || $HOME_GB =~ ^[0-9]{1,5}$ ]] || die "HOME_GB in vm.env is not a number"
   [[ $HOME_GB =~ [1-9] ]] || HOME_GB=   # 0, as someone may write "none"
   if [[ -n $HOME_GB ]]; then
     HOME_DISK=(-drive "if=none,id=home,file=$(qe "$VM_DIR/data.img"),format=raw,cache=writeback,discard=unmap"
-               -device nvme,serial=omacvm-home,drive=home)
+               -device nvme,serial=omacvm-home,drive=home,max_ioqpairs=2)
   fi
   if [[ ! -f $KEY ]]; then
     mkdir -p "$(dirname "$KEY")"; chmod 700 "$(dirname "$KEY")"

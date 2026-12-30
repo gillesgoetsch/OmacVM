@@ -51,7 +51,7 @@ expect "HOME_GB=8: the same arguments, then the home disk" "$plain
 -drive
 if=none,id=home,file=$T/a,,b/data.img,format=raw,cache=writeback,discard=unmap
 -device
-nvme,serial=omacvm-home,drive=home" "$home"
+nvme,serial=omacvm-home,drive=home,max_ioqpairs=2" "$home"
 env_file $'HOME_GB=0\n'
 expect "HOME_GB=0: no home disk, as without the line" "$plain" "$(start)"
 env_file $'HOME_GB=big\n'

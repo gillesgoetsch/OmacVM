@@ -151,7 +151,7 @@ expect(DiskSize.checkScript.contains("scrub start -B -r") && DiskSize.checkScrip
 expect(HomeDisk.arguments(path: nil).isEmpty, "no home disk: no argument, the VM starts as before")
 expect(HomeDisk.arguments(path: "/v/a,,b/data.img")
        == ["-drive", "if=none,id=home,file=/v/a,,b/data.img,format=raw,cache=writeback,discard=unmap",
-           "-device", "nvme,serial=omacvm-home,drive=home"], "home disk: an NVMe disk with the system disk's options, no boot index")
+           "-device", "nvme,serial=omacvm-home,drive=home,max_ioqpairs=2"], "home disk: an NVMe disk with the system disk's options, no boot index")
 expect(HomeDisk.envLine(gb: nil) == "" && HomeDisk.envLine(gb: 128) == "HOME_GB=128\n",
        "home disk: vm.env has HOME_GB only for a VM with one")
 expect(HomeDisk.setupNote(download: true).contains("Build Here") && !HomeDisk.setupNote(download: false).contains("Build Here"),

@@ -78,10 +78,27 @@ The home disk itself, in a VM built with `--home-gb 16` (the same Mac,
 macOS 27.2.1, 6 vCPUs, 8 GB, Omarchy 4.5, Linux 7.2.11, a build of this
 branch):
 
-- **Interrupts**: each NVMe disk takes one MSI-X vector per vCPU and one
-  more. The machine has 64 (GICv2m). Started by the app with 6 vCPUs, 31
-  were in use, 7 of them the home disk's; both disks had 6 queues. With 14
-  vCPUs that is 47.
+- **Interrupts**: each NVMe disk takes one MSI-X vector per queue and one
+  more, and Linux makes a queue per vCPU. A VM got 49 to 50 such vectors at
+  most; a device that gets none falls back to an old interrupt line it
+  shares with others. The VM still works, graphics included, but not as
+  meant. So the home disk has at most 2 queues (`max_ioqpairs=2`). Which
+  devices were without vectors of their own, every device of an app start in
+  a headless VM (Mac mini M4, Omarchy 4.6, Linux 7.3.7):
+
+  | vCPUs | no home disk | a queue per vCPU | at most 4 | at most 2 |
+  |---|---|---|---|---|
+  | up to 10 | none | none | none | none |
+  | 14 | none | none (graphics has 2 of 3) | none | none |
+  | 16 | none | graphics, 2 input | none | none |
+  | 20 | none | + network, balloon | none | none |
+  | 24 | none | + random numbers | graphics | none |
+  | 32 | graphics, 1 input | not measured | not measured | not measured |
+
+  Fewer queues cost nothing measurable at 8 vCPUs with 8 programs at once
+  (at most 2, 4 and 8 queues, medians): 69,000, 71,000 and 65,000 random
+  4 KiB reads/s; 690, 550 and 550 synced 4 KiB writes/s. QEMU works all of a
+  disk's queues off in one thread.
 - **Space back to the Mac**: 2 GiB written to `/home` took data.img from
   156 to 2204 MiB; deleted, it was back at 156 MiB within 5 s.
 - **Larger**: data.img made 24 GB in the VM window; at the next start
