@@ -93,7 +93,10 @@ branch):
   | 16 | none | graphics, 2 input | none | none |
   | 20 | none | + network, balloon | none | none |
   | 24 | none | + random numbers | graphics | none |
-  | 32 | graphics, 1 input | not measured | not measured | not measured |
+  | 32 | graphics, 1 input | not measured | not measured | graphics, 2 input |
+
+  So at 32 vCPUs graphics shares its line without a home disk too: there the
+  system disk's own 32 queues take the vectors.
 
   Fewer queues cost nothing measurable at 8 vCPUs with 8 programs at once
   (at most 2, 4 and 8 queues, medians): 69,000, 71,000 and 65,000 random
