@@ -2310,6 +2310,13 @@ log "Relocating, capability-gating, signing, and publishing the runtime"
   "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
   die "the slirp host forward burst test failed"
 
+# Recording from the Mac's microphone: the VM paused, a microphone that is
+# gone, stops or fails, a voice that ends during a start (a made-up microphone,
+# no guest system, ten seconds).
+"$native_dir/Tests/audio/test-mac-mic-qemu.sh" \
+  "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
+  die "the microphone test failed"
+
 # A guest's Vulkan calls never reach the Mac's driver with what Metal ends QEMU on, and what
 # ended QEMU's process in vkr now ends only the app's context (ADR 0065): each case through
 # vkr's own dispatch on the staged runtime's real drivers (KosmicKrisp and MoltenVK), one process

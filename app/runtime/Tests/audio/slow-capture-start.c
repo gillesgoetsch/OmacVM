@@ -12,6 +12,8 @@
 //   s  the IO of a running microphone stops, and nobody is told; from "1" on,
 //      the next start works again
 //
+// mac-mic-qemu.py does this without a VM (test-mac-mic-qemu.sh). By hand:
+//
 //   clang -dynamiclib -o slowmic.dylib slow-capture-start.c \
 //     -framework CoreAudio -framework CoreFoundation
 //   codesign -s - -f slowmic.dylib
@@ -74,6 +76,7 @@ __attribute__((constructor)) static void rate(void)
     const char *hz = getenv("SLOWMIC_RATE");
 
     fake_mic_rate = hz ? atoi(hz) : fake_mic_rate;
+    fprintf(stderr, "slowmic: loaded\n");
 }
 
 // 1 kHz, with an offset so that no sample is 0 for long.

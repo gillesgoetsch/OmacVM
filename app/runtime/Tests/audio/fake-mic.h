@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -157,6 +158,7 @@ static OSStatus fake_mic_device_stop(AudioObjectID device,
     }
     if (atomic_exchange(&mic->running, false)) {
         pthread_join(mic->thread, NULL);
+        fprintf(stderr, "fake mic: microphone %d stopped\n", mic->n + 1);
     }
     return noErr;
 }

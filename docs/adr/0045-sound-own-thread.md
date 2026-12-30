@@ -122,7 +122,7 @@ screen, the browser blend (an AV1 video with sound, a chat page, typing),
 frames within the run-to-run spread (3-89 vs 37-189 per 2 minutes; earlier
 1 ms rows 106-222).
 
-## After 3.8.1: the microphone straight from CoreAudio
+## 3.9.0: the microphone straight from CoreAudio
 
 SDL played and recorded through AudioQueues. AudioToolbox runs all of a
 process's AudioQueues on one serial queue. Calling `AudioQueueStart()` for

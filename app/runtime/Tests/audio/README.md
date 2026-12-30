@@ -97,7 +97,7 @@ Breaks are QEMU's mixer / what SDL got. The second pair's extra breaks
 other work ran on the mini), which empties the 32 ms ring with either
 tick; with the order reversed the third pair was clean.
 
-## A recording and the playback (after 3.8.1, `qemu-mac-mic.patch`)
+## A recording and the playback (3.9.0, `qemu-mac-mic.patch`)
 
 A headless Debian guest (4 vCPUs) plays silence and records 30 times, two
 seconds each, from a made-up microphone whose start takes 0.4 s plus the start
@@ -112,6 +112,11 @@ sound card took no playback data during each recording:
 
 A recording still begins with silence for as long as the microphone takes to
 start.
+
+`test-mac-mic-qemu.sh QEMU` (part of the runtime build) needs no guest system
+and no microphone: a real QEMU records from the same made-up one while the VM
+is paused, the microphone is gone, stops, fails or changes, and a voice ends
+during a start.
 
 ## Results (MacBook Pro M4 Max, 8 vCPUs, 10 minutes each, bench lock held)
 
