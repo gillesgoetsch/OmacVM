@@ -1679,7 +1679,9 @@ after a stall of 10 s or more for memory the VM shows a note ("The VM stood
 still for 58 s", at most once per 30 minutes; Update VM puts the note in).
 No new timer, so short stalls can be missed: a vCPU blocked in macOS's
 kernel under about 2.25 s (3.25 s if it was nearly idle before), one
-without a Mac core under about 4 s. What helps: less
+without a Mac core under about 4 s. From 3.9.0 QEMU's main loop counts its
+own stalls of 0.3 s to 2 s (`short_stalls`), and `omacvm check` warns when
+there were 6 or more in ten minutes. What helps: less
 VM memory (`omacvm resources --vm NAME`), or fewer big apps on the Mac. The
 app's give-back of the VM's cold file cache while macOS compresses it is on
 from 3.2.12 (QEMU's free page reclaim, ADR 0062); 3.2.11 had it off. That a

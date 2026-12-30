@@ -556,9 +556,11 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
   # 0060): its vCPUs blocked in macOS's kernel waiting for memory (the Mac
   # paged then), blocked there while the Mac did not page, or waiting for a
   # Mac core; QEMU's main loop with the BQL (the VM waited); QEMU's graphics
-  # thread in a call to the Mac. A warning, never a failure. Short stalls can
-  # be missed (ADR 0060), so ok says only that none was seen. A runtime
-  # without the note writes no file: no line.
+  # thread in a call to the Mac. Stalls of the main loop of 0.3 s to 2 s
+  # (short_*) are ordinary now and then, so ok only names them; 6 or more in
+  # ten minutes is a VM that hangs again and again (#912). A warning, never a
+  # failure. Short stalls of a vCPU can be missed (ADR 0060), so ok says only
+  # that none was seen. A runtime without the note writes no file: no line.
   vs="$(dirname "$miclog")/vm-stalls"
   if [[ -f $vs && ! -L $vs ]]; then
     vsv() { v=$(sed -n "s/^$1=//p" "$vs" 2>/dev/null | head -1); [[ $v =~ ^[0-9]{1,12}$ ]] && echo "$v" || echo 0; }
@@ -567,9 +569,11 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
     n=$(vsv stalls) longest=$(vsv longest_ms) gn=$(vsv gpu_stalls) gl=$(vsv gpu_longest_ms)
     mn=$(vsv main_stalls) ml=$(vsv main_longest_ms)
     cause=$(sed -n 's/^longest_cause=//p' "$vs" | head -1)
-    where=$(vsw gpu_last_where) mwhere=$(vsw main_last_where)
+    sn=$(vsv short_stalls) sl=$(vsv short_longest_ms) sm=$(vsv short_most_10min)
+    where=$(vsw gpu_last_where) mwhere=$(vsw main_last_where) swhere=$(vsw short_last_where)
     more=""
-    (( mn > 0 )) && more="QEMU's main loop held the VM $mn time(s) (longest $(secs "$ml")${mwhere:+, in $mwhere})"
+    (( sm >= 6 )) && more="QEMU's main loop held the VM for a moment $sn time(s), up to $sm in ten minutes (longest $(secs "$sl")${swhere:+, last seen in $swhere})"
+    (( mn > 0 )) && more="QEMU's main loop held the VM $mn time(s) (longest $(secs "$ml")${mwhere:+, in $mwhere})${more:+; $more}"
     (( gn > 0 )) && more="${more:+$more; }QEMU's graphics thread stood still $gn time(s) (longest $(secs "$gl")${where:+, in $where})"
     if (( n > 0 )) && [[ $cause == cpu ]]; then
       warn "VM stalls" "waited for the Mac's CPUs $n time(s) this run (longest $(secs "$longest"))${more:+; $more}"
@@ -580,6 +584,8 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
       warn "VM stalls" "stood still $n time(s) this run (longest $(secs "$longest")): the Mac ran out of memory (${vmm:+VM memory $(gb "$vmm"), }${peak:+graphics peak $(gb "$peak"), }Mac ${mac:-?}); give the VM less: omacvm resources --vm \"$VM\"${more:+; $more}"
     elif [[ -n $more ]]; then
       warn "VM stalls" "$more"
+    elif (( sn > 0 )); then
+      ok "VM stalls" "no long stall seen this run; QEMU's main loop held the VM for a moment $sn time(s) (longest $(secs "$sl"))"
     else ok "VM stalls" "no stall seen this run"; fi
   fi
 fi

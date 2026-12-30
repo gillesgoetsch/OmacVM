@@ -1156,6 +1156,10 @@ patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-hvf-vcpu-stall-note.p
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-vm-stalls-menu.patch"
 grep -q 'omacvm_stall_menu_line(&st, stall, sizeof(stall))' "$source_dir/ui/cocoa.m" || \
   die "ui/cocoa.m: the app menu's stall line is missing (cocoa-vm-stalls-menu patch)"
+# OmacVM: stalls of 0.3 s to 2 s are counted too (logs/vm-stalls, omacvm check).
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-main-loop-short-stalls.patch"
+[[ $(grep -c 'stall_held_until(' "$source_dir/util/main-loop.c") == 3 ]] || \
+  die "util/main-loop.c: the short stalls are not counted (main-loop-short-stalls patch)"
 "$native_dir/Tests/vcpu/test-vcpu-stall.sh"
 # OmacVM: "USB Devices…" in the app menu under Features… while the VM's USB
 # switch is on: the launcher's list over the VM (USBRun.showList). After the

@@ -57,7 +57,8 @@ the guest, under a call-like load, found:
    BQL (`main_stalls`: the VM waited). Only the watchdog's thread writes the
    file; the main loop, which may hold the BQL, records in memory. The app
    menu, `omacvm check` and, after 10 s or more for memory, a note in the VM
-   (once per 30 minutes) say the same in their words.
+   (once per 30 minutes) say the same in their words. From 3.9.0 the main
+   loop's shorter stalls are counted too (the addendum below).
 2. **Keep the GPU thread off the Mac's video service.** Each decoder's
    VideoToolbox session is made, changed, made again and ended on the
    decoder's own serial queue, in order with its pictures; the codec is
@@ -136,3 +137,32 @@ the guest, under a call-like load, found:
   pictures late (given up after 250 ms each), and other apps' frames wait up
   to those 250 ms, instead of the VM's whole display freezing for the time
   the Mac's video service needs.
+
+## Addendum, 3.9.0: the main loop's short stalls
+
+With a firewall on the Mac that holds up `close()` (a content filter: Little
+Snitch), the VM froze for about 1 s several times a minute, 16 times in 7
+minutes on the reporter's Mac (#912), and `omacvm check` said "no stall seen
+this run": the watchdog logs the main loop from 2 s on.
+
+The main loop now counts its own stretches with the BQL, held or waited for,
+of 0.3 s or more that the watchdog did not log
+(`qemu-main-loop-short-stalls.patch`), and `logs/vm-stalls` has four more
+lines at its end: `short_stalls`, `short_longest_ms`, `short_most_10min` (the
+most in ten minutes) and `short_last_where`. A GPU run without the BQL is not
+one: the vCPUs run on, and a shader's first compile can take that long.
+
+- **Only `omacvm check` says so**, as a warning from 6 in ten minutes on;
+  fewer are named in the line that is ok. One or two come with a VM's start or
+  a new display and nobody notices them. The VM's note, the app's menu and
+  `qemu.log` stay as they were, so no app needs the new lines, and an older
+  app or `omacvm` reads the file as before.
+- **No cost while nothing stalls.** Each turn of the main loop reads the clock
+  twice instead of once, but `CLOCK_UPTIME_RAW` (8 ns on an M4) instead of
+  `get_clock()` (17 ns). There is no new wake-up: where a stall is can only be
+  seen while it lasts, so the watchdog looks every 250 ms, and only for a
+  minute after one was counted. The first of a series has no place, a stall
+  of 1 s after it always does.
+- That clock stands still while the Mac sleeps, so a Mac that falls asleep in
+  the middle of a turn no longer logs a main loop stall.
+- Not counted: a vCPU that stands still for less than the times in 1.
