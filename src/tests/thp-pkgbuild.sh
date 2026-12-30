@@ -138,8 +138,7 @@ def alarm(name, srcname, pkgver, patch_on, algo):
 
 def bash_arrays(pkgbuild, algo):   # source=() and its checksums as bash (and so makepkg) reads them
     out = subprocess.run(["bash", "-c", 'source "$1" >/dev/null 2>&1; printf "%s\\n" "${source[@]}"; echo --; '
-                          'declare -n sums=$2; printf "%s\\n" "${sums[@]}"', "_", pkgbuild, f"{algo}sums"],
-                         capture_output=True, text=True).stdout
+                          f'printf "%s\\n" "${{{algo}sums[@]}}"', "_", pkgbuild], capture_output=True, text=True).stdout
     src, sums = out.split("--\n")
     return src.split(), sums.split()
 
