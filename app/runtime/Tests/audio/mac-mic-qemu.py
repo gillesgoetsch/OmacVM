@@ -61,7 +61,7 @@ class Failed(Exception):
 
 
 class Machine:
-    def __init__(self, qemu, dylib, work, voices):
+    def __init__(self, qemu, dylib, work, start_ms, voices):
         self.work, self.seq = work, 0
         self.state("1")
         stub, ram = os.path.join(work, "stub.bin"), os.path.join(work, "ram")
@@ -72,7 +72,7 @@ class Machine:
         self.log = os.path.join(work, "qemu.log")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OMACVM_", "OMARCHY_SDL_"))}
         env.update(DYLD_INSERT_LIBRARIES=dylib, SLOWMIC_STATE=os.path.join(work, "state"),
-                   SLOWMIC_MS="100", SDL_AUDIODRIVER="dummy", SDL_AUDIO_DRIVER="dummy", OMACVM_LOGS=work)
+                   SLOWMIC_MS=str(start_ms), SDL_AUDIODRIVER="dummy", SDL_AUDIO_DRIVER="dummy", OMACVM_LOGS=work)
         self.proc = subprocess.Popen(
             [qemu, "-nodefaults", "-display", "none", "-machine", "virt,highmem=off,memory-backend=ram", "-accel", "hvf",
              "-cpu", "host", "-m", "16M", "-object", "memory-backend-file,id=ram,size=16M,share=on,mem-path=" + ram,
@@ -195,7 +195,7 @@ def run(m):
     if m.count("starts"):
         raise Failed("a microphone started before the guest records")
     m.record(True)
-    m.silent(0.2, "until the microphone runs")
+    m.silent(0.3, "until the microphone runs")          # its start takes 0.5 s
     m.tone(2, "a recording")
     print("ok: a recording: silence until the microphone runs, then its sound")
 
@@ -227,6 +227,7 @@ def run(m):
     m.state("s")
     m.silent(2, "the microphone's IO stopped")
     m.until(STARTS, before + 1, 4, "the microphone's IO stopped")
+    time.sleep(1)                   # this start gives no sound: QEMU's next one comes after 5 s
     m.state("1")
     m.tone(9, "the microphone's IO again")
     if m.count(GONE) != 2:          # the start under "s" gave no sound: not said again
@@ -309,11 +310,11 @@ def main():
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--mic", required=True, help="slow-capture-start.c, built")
     args = ap.parse_args()
-    for case, voices in ((run, ""), (run_closing, ",in.fixed-settings=off")):
+    for case, start_ms, voices in ((run, 500, ""), (run_closing, 100, ",in.fixed-settings=off")):
         with tempfile.TemporaryDirectory(prefix="mac-mic-", dir="/tmp") as work:
             m, problem = None, None
             try:
-                m = Machine(args.qemu, args.mic, work, voices)
+                m = Machine(args.qemu, args.mic, work, start_ms, voices)
                 case(m)
             except (Failed, OSError) as error:
                 problem = str(error)

@@ -4,7 +4,7 @@
 # fails, one that refuses again and again, and a voice that ends during a start.
 # Usage: test-mac-mic-qemu.sh QEMU
 #   QEMU  a runtime's qemu-system-aarch64 (ad hoc, without the hardened runtime)
-# No guest system, no real microphone, no permission, no sound. About 35 s.
+# No guest system, no real microphone, no permission, no sound. About a minute.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 qemu=${1:?usage: test-mac-mic-qemu.sh QEMU}
