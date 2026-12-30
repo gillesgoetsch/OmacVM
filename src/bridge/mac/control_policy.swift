@@ -184,7 +184,6 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
 // Mouse is 3 or 4 fingers on the VM's trackpad. A Mac-wide setting, as in
 // OmacVM.app (MouseSwipeSetting.swift); the control centre shows it only
 // while the Mac has a Magic Mouse.
-let mouseSwipeChoices = [3, 4]
 
 /// A JSON 3 or 4: no bool, no 3.0, no "3".
 func strictFingers(_ v: Any?) -> Int? { strictInt(v, in: 3...4) }

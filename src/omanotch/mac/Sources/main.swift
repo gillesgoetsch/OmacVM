@@ -40,10 +40,6 @@ struct Settings {
     }
 }
 
-extension UInt16 {
-    var nonZero: UInt16? { self == 0 ? nil : self }
-}
-
 /// What the controller keeps of each connected guest.
 final class GuestInfo {
     let id: Int

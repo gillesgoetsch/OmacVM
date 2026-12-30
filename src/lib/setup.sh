@@ -93,8 +93,6 @@ tier_values() {
   return 0
 }
 
-tier_info() { tier_values "$1"; printf '%s CPUs, %s GB memory' "$T_CPUS" "$T_MEM"; }
-
 # mem_warning TYPE MEMORY_MB VM [GRAPHICS_PEAK_MB]: what a VM memory above this
 # Mac's Best tier means, one line (nothing at or below it). As OmacVM.app's
 # warning (ResourceLimits.warning): OmacVM.app takes the VM's graphics from the
