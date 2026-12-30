@@ -116,7 +116,9 @@ start.
 `test-mac-mic-qemu.sh QEMU` (part of the runtime build) needs no guest system
 and no microphone: a real QEMU records from the same made-up one while the VM
 is paused, the microphone is gone, stops, fails or changes, and a voice ends
-during a start.
+during a start. One that goes on refusing to start is started again after 1, 2,
+4, 8, then 16 s, and nothing else waits for it. `test-mac-mic.sh` runs the
+recorder alone, with a made-up clock.
 
 ## Results (MacBook Pro M4 Max, 8 vCPUs, 10 minutes each, bench lock held)
 
