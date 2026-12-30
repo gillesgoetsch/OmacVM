@@ -34,6 +34,7 @@ source "$R/src/lib/features.sh"
 source "$R/src/lib/graphics.sh"
 source "$R/src/lib/notch.sh"
 source "$R/src/lib/mac-setup.sh"
+source "$R/src/lib/bridge-lookup.sh"
 source "$R/src/lib/setup.sh"   # tier_best_mem, mem_warning (the Best tier)
 export OMA_KEY=$KEY
 # stop RC MESSAGE: no VM to check. With --json also the JSON, one failed check.
@@ -385,6 +386,22 @@ if [[ $BRIDGE == on ]]; then
   fi
   FEATURE=bridge
 else skip "Bridge" "off (chosen at setup)"; fi
+# What the Bridge itself gets when it looks this VM up (src/lib/bridge-lookup.sh):
+# this command finding the VM says nothing about it (#884: all ok here while the
+# Bridge refused every request). The control centre, Graphics and Touch ID ask
+# through it, also with the feature bridge off.
+FEATURE=control-centre
+[[ $(feat control_centre on) == on ]] || FEATURE=touch-id
+if [[ $FEATURE == control-centre || $(feat touch_id off) == on ]]; then
+  if ! running "$L_BRIDGE"; then skip "Bridge finds this VM" "not asked: OmacVM Bridge is not running"
+  else
+    # --mac-only is also what the Bridge runs for the VM's control centre: its
+    # log, which can name files on the Mac, stays out of that.
+    bl=$BRIDGE_LOG; [[ -z $BRIDGE_OLD ]] && (( ! MAC_ONLY )) || bl=""
+    IFS=$'\t' read -r st d <<<"$(bridge_lookup "${VM:-}" "$bl")"
+    case $st in ok) ok "Bridge finds this VM" "$d" ;; warn) warn "Bridge finds this VM" "$d" ;; skip) skip "Bridge finds this VM" "$d" ;; *) bad "Bridge finds this VM" "$d" ;; esac
+  fi
+fi
 FEATURE=camera
 [[ $(feat camera off) == off ]] && skip "camera" "off for this VM (chosen at setup)"
 # The microphone: the VM's app records only with macOS's permission, and its

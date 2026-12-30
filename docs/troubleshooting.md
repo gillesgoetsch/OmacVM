@@ -16,6 +16,14 @@ reviews, measuring pitfalls, how the VM apps work inside) are in
   their space at once; system files stay in the 2 update snapshots until
   newer ones replace them), or give the VM a larger disk: shut it down, then
   Disk › Change… in its window. The VM grows into it at its next start.
+- **A VM with a [home disk](routes/app.md#home-disk-experimental-off-by-default) stops at
+  boot in emergency mode**: it started without its `data.img`. Its `/home`
+  line in `/etc/fstab` has no `nofail`, so the boot waits for that disk. The
+  app refuses such a start ("Missing in …: data.img", or "The home disk is cut
+  short"), so this happens only to a VM started another way, or by an OmacVM
+  older than 3.9.0 (on another Mac, or after going back), which does not know
+  the home disk. Put `data.img` back into the VM's folder, or update the app;
+  the files in your home are not touched by such a start.
 - **The move to Omarchy 4.5 stops at its last step, or `omarchy update` says
   "OMARCHY_PATH does not match this Omarchy command."**: a line in your
   shell's startup files sets `OMARCHY_PATH`. See
@@ -1357,6 +1365,25 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   session (GL programs started from that Ghostty's shell draw on the CPU too;
   Chromium drops the variable). A driver set by hand (`LIBGL_ALWAYS_SOFTWARE`,
   `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER`) wins over OmacVM's.
+- **Fewer drawing threads (`LP_NUM_THREADS`), measured and not set:** llvmpipe
+  starts one thread per vCPU. A cap saves CPU, but fast output then shows
+  about a quarter fewer frames, and in a large window keys can show later, so
+  OmacVM sets none (Mac mini M4, Ghostty 1.4.0, Mesa 26.3.1, one window
+  filling the display; Ghostty's CPU-seconds over the run, typing = 60 keys,
+  the time from the key to Ghostty's next frame, median):
+
+  | VM, display | Threads | 5 s of fast output | Typing |
+  |---|---|---|---|
+  | 4 vCPUs, 1920x1080 | 4 (no cap) | 18.3 s, 230 frames | 13.9 s, 35 ms |
+  | | 2 | 10.5 s, 139 frames | 11.6 s, 52 ms |
+  | 8 vCPUs, 1920x1080 | 8 (no cap) | 33.8 s, 321 frames | 22.7 s, 33 ms |
+  | | 4 | 19.6 s, 249 frames | 14.2 s, 34 ms |
+  | 8 vCPUs, 3840x2160, scale 2 | 8 (no cap) | 38.7 s, 100 frames | 51.9 s, 76 ms |
+  | | 4 | 21.1 s, 74 frames | 36.6 s, 42 to 114 ms |
+
+  To save CPU at that price yourself: `LP_NUM_THREADS=4 ghostty` with
+  Ghostty closed before (a running one opens the new window itself). The
+  switch below saves far more and shows keys sooner.
 - **On the Mac's GPU (3.2.18, experimental):** the VM window's switch
   Ghostty on the Mac's GPU (General) starts Ghostty alone on Zink over the
   VM's Vulkan with a forced OpenGL 4.3, on macOS 26 and newer (KosmicKrisp)

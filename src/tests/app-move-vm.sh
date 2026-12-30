@@ -293,6 +293,14 @@ mv_run ok run; rc=$?
 expect "run: refused by the Mac's check, step 1" "1 failed 1" "$rc $(jget state) $(jget failed_step)"
 expect "run: ... no backup made" "none" "$([[ -d $V/before-omarchy-4.5 ]] && echo made || echo none)"
 rm -f "$V/disk-jobs" "$V/move-4.5"
+# A home disk (docs/adr/0077): the backup has no data.img, so Undo could not bring the home back.
+cp "$V/vm.env" "$T/vm.env.keep"; echo "HOME_GB=8" >> "$V/vm.env"; : > "$V/data.img"
+mv_run ok plan; rc=$?
+expect "plan: a VM with a home disk: refused (exit 3), says why" "3 yes" "$rc $(grep -q '^problem=This VM has a home disk' "$T/out" && echo yes)"
+mv_run ok run; rc=$?
+expect "run: a VM with a home disk: refused at step 1, no backup made" "1 failed 1 none" \
+  "$rc $(jget state) $(jget failed_step) $([[ -d $V/before-omarchy-4.5 ]] && echo made || echo none)"
+mv "$T/vm.env.keep" "$V/vm.env"; rm -f "$V/data.img" "$V/move-4.5"
 
 # ---------- a move to the end, then Delete the backup ----------
 sum0=$(shasum "$V/disk.img" | cut -c1-40)

@@ -112,6 +112,7 @@ for i in 0 1; do
   expect "fresh $n: Prefer VP9 on YouTube off" false "$(val vms.$i.youtubeVP9)"
   expect "fresh $n: Fewer animations off" false "$(val vms.$i.fewerAnimations)"
   expect "fresh $n: resources as built" "4 8 64" "$(val vms.$i.cpus) $(val vms.$i.memoryGB) $(val vms.$i.diskGB)"
+  expect "fresh $n: no home disk" 0 "$(val vms.$i.homeGB)"
 done
 # The ways back while both graphics switches are on by default: GPU safe mode turns both off,
 # gpuMainLoop the lock one, vkWindowsCopy the copy one.
@@ -131,8 +132,10 @@ for kv in "resources 6:12" "graphics vulkan" "notchMode fullpanel" "notchSkip tr
           "usbRemember STLink" "macIME true"; do
   run set $kv Alpha || { echo "FAIL set $kv Alpha"; fail=1; }
 done
+printf 'HOME_GB=200\n' >> "$V/Alpha/vm.env"; dd if=/dev/null of="$V/Alpha/data.img" bs=1 seek=$((200 << 30)) 2>/dev/null   # built with a home disk
 for launch in 1 2; do
   dump
+  expect "launch $launch: Alpha's home disk, not Beta's" "200 0" "$(val vms.0.homeGB) $(val vms.1.homeGB)"
   expect "launch $launch: Start in a window" false "$(val app.startFullScreen)"
   expect "launch $launch: Keep the Dock away off" false "$(val app.keepDockAway)"
   expect "launch $launch: Sound on its own thread off" false "$(val app.audioThread)"

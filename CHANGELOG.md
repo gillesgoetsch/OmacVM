@@ -33,6 +33,15 @@ app update; the guest parts come with Update VM.
 - **`omacvm check` sees short freezes** (#829, #912): freezes of the VM between 0.3 and 2 seconds were
   not counted, so it said "no stall seen". It now warns when there were 6 or more in ten minutes, and
   names what held the VM.
+- **A disk of its own for your home folder** (experimental, off by default; #805 by @rubas): **Home
+  disk** in the app's setup, or `omacvm build --home-gb N`, builds a VM whose `/home` is a second disk
+  on xfs. The system stays on btrfs with its update snapshots. Work that changes files in place is
+  faster there; git clone and compiles take the same. The home disk only takes what it holds, gives
+  back what you delete, and can grow in the VM window (Home disk › Change…), not shrink. Only for new
+  VMs built on this Mac; nothing changes for your other VMs.
+- **`omacvm check` asks the Bridge whether it finds the VM** (#884, reported by @gabriel-wilkes): a new
+  line, "Bridge finds this VM", gives the Bridge's reason when it does not. Before, everything was ok
+  while Graphics, Touch ID and the control centre in the VM said "needs the Mac".
 - For developers: the runtime build takes virglrenderer's source from Buildroot's mirror, else from
   GitLab, and the pinned checksum decides (#907 by @rubas); CI refreshes its package lists before the
   guest tests (#906 by @rubas); a build test no longer fails now and then (#909 by @rubas).

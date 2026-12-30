@@ -171,6 +171,12 @@ struct VMConfig: Equatable {
     var cpus = 4
     var memoryMB = 8192
     var diskGB = 64
+    /// The home disk's size (vm.env's HOME_GB, from the setup's Home disk row
+    /// or `omacvm build --home-gb`);
+    /// nil: /home is on disk.img, as in every VM without it (docs/adr/0077).
+    var homeGB: Int?
+    /// vm.env's HOME_GB is no size: no start (HomeDisk.problem).
+    var homeProblem: String?
     var sshPort = 52222
     var user = ""
     var fullName = ""
@@ -212,13 +218,23 @@ struct VMConfig: Equatable {
         guard fm.fileExists(atPath: folder.path) else {
             return "\(name)'s folder is gone: \(Storage.short(folder)). Put it back there, or into the VMs folder."
         }
-        let missing = ["vm.env", "disk.img", "efi-vars.fd"].filter {
+        let missing = (["vm.env", "disk.img", "efi-vars.fd"] + (homeGB == nil ? [] : [HomeDisk.file])).filter {
             !fm.fileExists(atPath: folder.appendingPathComponent($0).path)
         }
-        guard isReady, !missing.isEmpty else { return nil }
+        guard isReady else { return nil }
+        if let homeProblem { return homeProblem }
+        if missing.isEmpty { return homeCutShort }
         return "Missing in \(Storage.short(folder)): \(missing.joined(separator: ", ")). Put the files back, then start again."
     }
+    /// data.img shorter than HOME_GB (HomeDisk.cutShort); nil: whole, none, or not there.
+    var homeCutShort: String? {
+        guard let homeGB, let homeDisk,
+              let a = try? FileManager.default.attributesOfItem(atPath: homeDisk.resolvingSymlinksInPath().path),   // it may be a link to another drive
+              let bytes = (a[.size] as? NSNumber)?.int64Value else { return nil }
+        return HomeDisk.cutShort(bytes: bytes, gb: homeGB, folder: Storage.short(folder))
+    }
     var disk: URL { folder.appendingPathComponent("disk.img") }
+    var homeDisk: URL? { homeGB == nil ? nil : folder.appendingPathComponent(HomeDisk.file) }
     var efiVars: URL { folder.appendingPathComponent("efi-vars.fd") }
     var readyMarker: URL { folder.appendingPathComponent("ready") }
     var isReady: Bool { FileManager.default.fileExists(atPath: readyMarker.path) }
@@ -273,7 +289,7 @@ struct VMConfig: Equatable {
         CPUS=\(cpus)
         MEM_MB=\(memoryMB)
         DISK_GB=\(diskGB)
-        SSH_PORT=\(sshPort)
+        \(HomeDisk.envLine(gb: homeGB))SSH_PORT=\(sshPort)
         VM_USER=\(q(user))
         VM_FULLNAME=\(q(fullName))
         VM_HOSTNAME=\(q(hostname))
@@ -324,6 +340,8 @@ struct VMConfig: Equatable {
         c.cpus = Int(values["CPUS"] ?? "") ?? c.cpus
         c.memoryMB = Int(values["MEM_MB"] ?? "") ?? c.memoryMB
         c.diskGB = Int(values["DISK_GB"] ?? "") ?? c.diskGB
+        c.homeGB = HomeDisk.gb(env: values["HOME_GB"])
+        c.homeProblem = HomeDisk.problem(env: values["HOME_GB"])
         c.sshPort = Int(values["SSH_PORT"] ?? "") ?? c.sshPort
         c.user = values["VM_USER"] ?? ""
         c.fullName = values["VM_FULLNAME"] ?? ""

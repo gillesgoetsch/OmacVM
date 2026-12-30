@@ -52,6 +52,9 @@ VM runs, and goes back by itself when a new version does not start
   [disk options](../adr/0039-system-disk-options.md)). Files deleted
   outside your home folder stay while an update snapshot still holds them:
   OmacVM keeps the last 2 (omarchy-mac 4.0 kept 5).
+- A disk of its own for your home folder, on xfs, for a VM built with one
+  (experimental; the setup's Home disk row, `omacvm build --home-gb N`):
+  [Home disk](#home-disk-experimental-off-by-default).
 - Where things are: the app in `~/Applications`, the VMs in
   `~/OmacVM/<VM name>/`; moves, other drives, sizes and downloads:
   [where things are](#where-things-are).
@@ -309,7 +312,8 @@ VM runs, and goes back by itself when a new version does not start
 - **The VMs**: `~/OmacVM/<VM name>/`, one folder per VM: `vm.env` (the
   settings), `disk.img` (the disk; sparse: it takes what it holds, not its
   full size; what Omarchy deletes goes back to the Mac within about two
-  minutes), `efi-vars.fd`, `logs/`
+  minutes), `data.img` (the [home disk](#home-disk-experimental-off-by-default) of a VM
+  built with one, sparse too), `efi-vars.fd`, `logs/`
   ([disk options](../adr/0039-system-disk-options.md)),
   `ssh-key` (the VM's own SSH key: `omacvm apply` puts it into the VM beside
   the Mac's `~/.ssh/omacvm`, so the VM is reached on any Mac its folder goes to).
@@ -1211,6 +1215,44 @@ user can write there; without a share it does nothing (18 ms) and leaves no
 - It changes only at the VM's next start.
 - QEMU cannot save a VM's state while the folder is mounted (9p blocks it):
   matters once instant resume comes.
+
+## Home disk (experimental, off by default)
+
+Omarchy's disk is btrfs, which its update snapshots need. btrfs copies a
+block before it changes it and compresses what it writes, and that costs
+most where files change in place: databases, build trees, container and VM
+images. A VM built with a home disk keeps the system on btrfs and has
+`/home` on a second disk, on xfs: in our tests about 2.7 times the synced
+writes a second, 1.5 to 2.2 times the transactions of a PostgreSQL benchmark, and a
+file rewritten at random stays in 2 pieces instead of 885,849
+([ADR 0077](../adr/0077-home-on-its-own-disk.md) has the numbers). Work
+that waits on the CPU (git clone, a compile) is the same on both.
+
+In the app's setup: **Home disk** under Disk, Off or a size. From the
+command line:
+
+```bash
+omacvm build --home-gb 200     # with the other options of omacvm build
+```
+
+`omacvm build`'s questions ask for it under Custom, after the disk's size
+(0: none).
+
+- The build makes `data.img` beside `disk.img` in the VM's folder, sparse
+  like it: it takes what your home holds, not its size. What you delete in
+  your home goes back to the Mac at once (xfs `discard`).
+- Only for a VM built here. A prebuilt VM has its home on its system disk:
+  `--home-gb` with `--prebuilt` is refused, and the setup's row is off
+  while Download is chosen.
+- Only for a new VM: a VM you already have cannot get one, and no switch
+  turns it off later.
+- Larger: Home disk › Change… in the VM window, with the VM shut down.
+  Omarchy grows into it at the next start. xfs cannot shrink, so the home
+  disk never gets smaller: start with what you need and grow.
+- Update snapshots never held your home (snapper's only config is `root`),
+  so nothing is lost there. `omacvm check` has a "home disk" line.
+- The VM does not start without `data.img`: the app says which file is
+  missing. Copy or move the VM as before, the folder as a whole.
 
 ## Every Mac display
 

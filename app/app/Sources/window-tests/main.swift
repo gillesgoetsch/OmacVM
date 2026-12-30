@@ -1,6 +1,6 @@
 // The VM window's rules (OmacVMWindow), without a VM or the app:
 //   cd app/app && swift run window-tests
-// Custom resources, the disk's size (slider bounds, smaller in steps), "omacvm in Terminal", the window's
+// Custom resources, the disk's size (slider bounds, smaller in steps), the home disk, "omacvm in Terminal", the window's
 // height, the keyboard note, the SSH repair. Exit 0 when all pass. CI runs it on every pull request.
 import Darwin
 import AppKit
@@ -145,6 +145,37 @@ expect(DiskSize.shrinkScript(fsBytes: 66_551_971_840).contains("btrfs filesystem
        && !DiskSize.shrinkScript(fsBytes: 1).contains("mkfs"), "shrink script: btrfs to the planned bytes, nothing else")
 expect(DiskSize.checkScript.contains("scrub start -B -r") && DiskSize.checkScript.contains("sfdisk --verify"),
        "check script: read-only scrub and the partition table")
+
+// MARK: The home disk (data.img, docs/adr/0077)
+
+expect(HomeDisk.arguments(path: nil).isEmpty, "no home disk: no argument, the VM starts as before")
+expect(HomeDisk.arguments(path: "/v/a,,b/data.img")
+       == ["-drive", "if=none,id=home,file=/v/a,,b/data.img,format=raw,cache=writeback,discard=unmap",
+           "-device", "nvme,serial=omacvm-home,drive=home,max_ioqpairs=2"], "home disk: an NVMe disk with the system disk's options, no boot index")
+expect(HomeDisk.envLine(gb: nil) == "" && HomeDisk.envLine(gb: 128) == "HOME_GB=128\n",
+       "home disk: vm.env has HOME_GB only for a VM with one")
+expect(HomeDisk.setupNote(download: true).contains("Build Here") && !HomeDisk.setupNote(download: false).contains("Build Here"),
+       "home disk: the setup row says it is only for a VM built here while Download is chosen")
+expect(HomeDisk.gb(env: nil) == nil && HomeDisk.problem(env: nil) == nil && HomeDisk.gb(env: "") == nil && HomeDisk.problem(env: "") == nil,
+       "home disk: no HOME_GB, or an empty one: a VM without a home disk")
+expect(HomeDisk.gb(env: "0") == nil && HomeDisk.problem(env: "0") == nil && HomeDisk.gb(env: "00") == nil && HomeDisk.problem(env: "00") == nil,
+       "home disk: HOME_GB=0 is none, as no HOME_GB")
+expect(HomeDisk.gb(env: "200") == 200 && HomeDisk.problem(env: "200") == nil && HomeDisk.gb(env: "008") == 8, "home disk: HOME_GB=200")
+for bad in ["\"200\"", "200 # mine", "big", "-8", "200000"] {
+    expect(HomeDisk.gb(env: bad) == nil && HomeDisk.problem(env: bad)?.contains("HOME_GB=200") == true,
+           "home disk: HOME_GB=\(bad): no start without the home, the reason names the line")
+}
+expect(HomeDisk.cutShort(bytes: 64 * gb, gb: 64, folder: "~/OmacVM/A") == nil && HomeDisk.cutShort(bytes: 65 * gb, gb: 64, folder: "~/OmacVM/A") == nil,
+       "home disk: data.img as long as HOME_GB, or longer (made larger, HOME_GB not yet): it starts")
+expect(HomeDisk.cutShort(bytes: 64 * gb - 1, gb: 64, folder: "~/OmacVM/A")
+       == "The home disk is cut short: data.img in ~/OmacVM/A is shorter than HOME_GB=64 in vm.env says. Put the whole file back, then start again.",
+       "home disk: a shorter data.img (a copy that stopped): no start, and why")
+expect(HomeDisk.choices(current: nil) == [64, 128, 256, 512] && HomeDisk.choices(current: 128) == [64, 128, 256, 512]
+       && HomeDisk.choices(current: 200) == [64, 128, 200, 256, 512],
+       "home disk: the setup's menu also has the size of a stopped omacvm build")
+let homeBounds = DiskSize.bounds(currentGB: 200, need: nil, unknownWhy: HomeDisk.onlyLarger, freeBytes: 110 * gb)
+expect(homeBounds.minGB == 200 && homeBounds.maxGB == 300 && homeBounds.why.hasSuffix(HomeDisk.onlyLarger),
+       "home disk: only larger, up to the Mac's free space less its reserve (\(homeBounds.why))")
 
 // MARK: Disk smaller: disk.img's GPT and btrfs, on a made-up disk
 
@@ -1174,6 +1205,8 @@ do {
            "check: a disk grow not done yet: refused")
     expect(M.problem(apfs: true, freeBytes: 900 * gb, allocated: gb, diskJobPending: false, resizePending: true, otherCopy: nil)?.contains("not finished") == true,
            "check: a shrink not done: refused")
+    expect(M.problem(apfs: true, freeBytes: 900 * gb, allocated: gb, diskJobPending: false, resizePending: false, otherCopy: nil, homeDisk: true)?
+        .hasPrefix("This VM has a home disk") == true, "check: a home disk: not covered by the backup, so no move")
     expect(M.problem(apfs: false, freeBytes: 0, allocated: gb, diskJobPending: true, resizePending: true, otherCopy: "a test build") == "a test build",
            "check: a test build and a person's VM: that first")
     expect(M.sizeText((12 * gb, true)) == "about 12 GB" && M.sizeText((30 * gb, false)) == "up to 30 GB" && M.sizeText((1 << 20, true)) == "less than 50 MB",

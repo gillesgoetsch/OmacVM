@@ -56,6 +56,7 @@ enum SettingsDump {
             "cpus": c.cpus,
             "memoryGB": c.memoryMB / 1024,
             "diskGB": c.diskGB,
+            "homeGB": c.homeGB ?? 0,   // the home disk (0: none)
             "graphics": Graphics.read(folder: f).rawValue,
             "notchMode": mode.rawValue,
             "notchSkip": NotchSkip.read(folder: f),
