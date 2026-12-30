@@ -805,7 +805,8 @@ disk_sched_line() {
 # for a VM with one (OmacVM.app's data.img: the disk with the serial omacvm-home, docs/adr/0077).
 # DISK is that disk (e.g. /dev/nvme1n1); SOURCE, FSTYPE and OPTIONS are what is mounted at /home
 # (findmnt), READS is 1 when /home lists (xfs that stopped after an error still shows as mounted and
-# answers every read with an error), FREE and SIZE are df's bytes. src/vm/base-install.sh makes
+# answers every read with an error), FREE and SIZE are df's bytes (0 0: df said nothing). Under
+# 5 GiB free it warns: the "free space" line is about / only. src/vm/base-install.sh makes
 # the file system and its fstab line; discard gives what is deleted back to the Mac at once.
 home_disk_line() {
   local d=${1#/dev/} src=$2 fs=$3 opt=$4 reads=$5 free=$6 size=$7
@@ -813,6 +814,8 @@ home_disk_line() {
     printf 'fail\t%s\n' "the home disk ($d) is attached, but /home is on ${src:-nothing}${fs:+ ($fs)}: /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)"
   elif [[ $reads != 1 ]]; then
     printf 'fail\t%s\n' "/home on $d does not read: xfs stopped after an error (journalctl -k -g XFS)"
+  elif (( size > 0 && free < 5 * 1024 * 1024 * 1024 )); then
+    printf 'warn\t%s\n' "only $(awk -v f="$free" -v s="$size" 'BEGIN { printf "%.1f of %.1f GiB", f / 1073741824, s / 1073741824 }') free on the home disk ($d): make it larger (VM window, Home disk › Change… with the VM shut down), or delete files in your home"
   elif [[ ,$opt, != *,discard,* ]]; then
     printf 'warn\t%s\n' "/home on xfs on $d, mounted without discard: what is deleted there keeps its space on the Mac until the weekly trim"
   else
@@ -1371,7 +1374,8 @@ if [[ -n $hd ]]; then
   r=$(home_disk_line "$hd" "$hsrc" "$hfs" "$hopt" "$(ls /home >/dev/null 2>&1 && echo 1)" "${hf:-0}" "${hs:-0}")
   case ${r%%$'\t'*} in
     ok) ok "home disk" "${r#*$'\t'}" ;;
-    warn) warn "home disk" "${r#*$'\t'}" ;;
+    warn) h=""; [[ $r == *"Home disk ›"* ]] && h=human   # only the person can make it larger
+      warn "home disk" "${r#*$'\t'}" "$h" ;;
     *) bad "home disk" "${r#*$'\t'}" ;;
   esac
 fi

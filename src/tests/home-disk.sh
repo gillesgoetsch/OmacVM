@@ -108,7 +108,13 @@ if grep -q '^home_disk_line()' "$T/fn.sh" && bash -n "$T/fn.sh"; then
   expect "xfs that stopped after an error: fail" fail "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard "" 1 1 | cut -f1)"
   expect "mounted without discard: warn" \
     "warn	/home on xfs on nvme1n1, mounted without discard: what is deleted there keeps its space on the Mac until the weekly trim" \
-    "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime 1 1 1)"
+    "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime 1 $((9 * G)) $((64 * G)))"
+  room="make it larger (VM window, Home disk › Change… with the VM shut down), or delete files in your home"
+  expect "nearly full: warn, with the way out" "warn	only 4.9 of 64.0 GiB free on the home disk (nvme1n1): $room" \
+    "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard 1 $((49 * G / 10)) $((64 * G)))"
+  expect "full: warn" "warn	only 0.0 of 64.0 GiB free on the home disk (nvme1n1): $room" \
+    "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard 1 0 $((64 * G)))"
+  expect "5 GiB free: ok" ok "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard 1 $((5 * G)) $((64 * G)) | cut -f1)"
 else
   echo "FAIL check.sh has no home_disk_line, or it does not parse"; fail=1
 fi
