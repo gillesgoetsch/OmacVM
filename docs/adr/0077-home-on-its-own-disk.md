@@ -102,6 +102,20 @@ branch):
   (at most 2, 4 and 8 queues, medians): 69,000, 71,000 and 65,000 random
   4 KiB reads/s; 690, 550 and 550 synced 4 KiB writes/s. QEMU works all of a
   disk's queues off in one thread.
+- **As it ships, against btrfs on `/` in the same VM** (a VM built with
+  `--home-gb 16` on a Mac mini M4, macOS 27, 4 vCPUs, 4 GB, Omarchy 4.6,
+  Linux 7.3.7, the home disk with 2 queues; 6 rounds in 2 boots, each
+  measured on both in turn; median, lowest to highest):
+
+  | | btrfs `/` | xfs home disk | a round's gain |
+  |---|---|---|---|
+  | 4k write in place + fsync, QD1 | 297/s (278 to 394) | 444/s (434 to 476) | 1.1 to 1.7 times |
+  | 4k append + fsync, QD1 | 316/s (281 to 335) | 415/s (396 to 425) | 1.2 to 1.5 times |
+  | pgbench, scale 30, 8 clients, 20 s | 897 tps (721 to 1,044) | 1,394 tps (1,297 to 1,442) | 1.4 to 1.8 times |
+  | the 512 MB file after the writes in place | 13,040 and 26,651 extents | 1 extent | |
+
+  Each sync takes longer on this Mac than on the M4 Pro above, on both file
+  systems, and the home disk gains less.
 - **Space back to the Mac**: 2 GiB written to `/home` took data.img from
   156 to 2204 MiB; deleted, it was back at 156 MiB within 5 s.
 - **Larger**: data.img made 24 GB in the VM window; at the next start

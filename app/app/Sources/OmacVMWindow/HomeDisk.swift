@@ -4,7 +4,7 @@ import Foundation
 /// folder, data.img, for a VM whose vm.env has HOME_GB (the setup's Home
 /// disk row, `omacvm build --home-gb`). Omarchy has /home on it, on xfs: the
 /// system disk's btrfs copies on write and compresses, which costs most
-/// where a home's files change in place (databases, build trees, VM images).
+/// where a home's files change in place (databases, VM images).
 /// Every other VM keeps /home on disk.img and starts as before.
 public enum HomeDisk {
     public static let file = "data.img"
@@ -75,13 +75,13 @@ public enum HomeDisk {
     /// home on its system disk: the row is for a VM built here.
     public static func setupNote(download: Bool) -> String {
         download ? "Only for a VM built here: choose Build Here above."
-                 : "A second disk for your home folder, faster for databases and builds."
+                 : "A second disk for your home folder, faster for databases and VM images."
     }
 
     /// The setup row's (i).
     public static let setupHelp = """
         Experimental. Your home folder gets a second disk with the xfs file system. Files that change in place are faster: \
-        databases, build trees, container and VM images. The system stays on btrfs for update snapshots. \
+        databases, container and VM images. Compiling takes the same. The system stays on btrfs for update snapshots. \
         The disk takes Mac space only as it fills and frees deleted space. Add it only to a new VM. \
         You can grow it later in settings, never shrink or remove it.
         """

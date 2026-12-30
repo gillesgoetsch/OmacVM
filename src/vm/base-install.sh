@@ -10,7 +10,7 @@
 # omarchy-mac's snapshot restore/reset tooling expects it.
 # With a home disk (OmacVM.app's data.img: a second NVMe disk, serial
 # omacvm-home; docs/adr/0077) /home is that whole disk, on xfs, and there is
-# no @home: files that change in place (databases, build trees) cost btrfs
+# no @home: files that change in place (databases, VM images) cost btrfs
 # its copies on write and its compression. noatime, discard (what is deleted
 # goes back to the Mac as it does from btrfs), and systemd grows it into a
 # longer disk when it mounts it.
