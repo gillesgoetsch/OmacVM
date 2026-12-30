@@ -19,8 +19,11 @@ reviews, measuring pitfalls, how the VM apps work inside) are in
 - **A VM with a [home disk](routes/app.md#home-disk-experimental-off-by-default) stops at
   boot in emergency mode**: it started without its `data.img`. Its `/home`
   line in `/etc/fstab` has no `nofail`, so the boot waits for that disk. The
-  app refuses such a start ("Missing in …: data.img"), so this happens only
-  to a VM started another way; put `data.img` back into the VM's folder.
+  app refuses such a start ("Missing in …: data.img", or "The home disk is cut
+  short"), so this happens only to a VM started another way, or by an OmacVM
+  older than 3.9.0 (on another Mac, or after going back), which does not know
+  the home disk. Put `data.img` back into the VM's folder, or update the app;
+  the files in your home are not touched by such a start.
 - **The move to Omarchy 4.5 stops at its last step, or `omarchy update` says
   "OMARCHY_PATH does not match this Omarchy command."**: a line in your
   shell's startup files sets `OMARCHY_PATH`. See
