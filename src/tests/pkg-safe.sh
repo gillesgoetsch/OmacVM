@@ -37,8 +37,9 @@ case $1 in
           line=$(awk -v n="$p" '$1 == n' "$sync"); [[ -n $line ]] || { echo "error: target not found: $p" >&2; exit 1; }
           set -- $line; echo "$1 $2"; shift 2
           for d in "$@"; do [[ $d == ~* ]] && continue; s=$(ver "$d" "$sync"); [[ -n $s ]] || continue; i=$(ver "$d" "$db"); [[ -z $i || $(vercmp "$s" "$i") == 1 ]] || continue
-            if [[ -n $i ]] && grep -qxs "$d" "$T/held"; then   # as pacman 7.1 says it
-              { echo "warning: ignoring package $d-$s"; echo "warning: cannot resolve \"$d>=$s\", a dependency of \"$p\""; echo ":: unable to satisfy dependency '$d>=$s' required by $p"; } | loc >&2; exit 1
+            if [[ -n $i ]] && grep -qxs "$d" "$T/held"; then   # pacman 7.1's words, the second line on stdout
+              echo "error: failed to prepare transaction (could not satisfy dependencies)" >&2
+              echo ":: unable to satisfy dependency '$d>=$s' required by $p"; exit 1
             fi
             echo "$d $s"; done
         done
@@ -158,6 +159,25 @@ out=$("$P" newpkg 2>&1); rc=$?
 [[ $rc == 3 && ! -s $T/calls && $out == *"llvm-libs 22.1.8-2 -> 23.1.1-1"* && $out != *expat* ]] &&
   pass "an older copy beside a waiting update: refused for the waiting one only (#910)" ||
   fail "#910 mixed: rc $rc, calls '$(cat "$T/calls")', said '$out'"
+
+# A package held back in pacman.conf (IgnorePkg): pacman -Qu lists it with
+# "[ignored]" at the end. Still a partial update, but no omarchy update clears
+# it: exit 1 (not 3, which runs one), and it names the package to let go.
+vm; printf '%s\n' "expat 2.10.0-1" >> "$T/db"; printf '%s\n' "expat" > "$T/held"
+printf '%s\n' "expat 2.11.0-1" "newpkg 1.0-1 ~expat" >> "$T/sync"
+out=$("$P" newpkg 2>&1); rc=$?
+[[ $rc == 1 && ! -s $T/calls && $out == *"(expat 2.10.0-1 -> 2.11.0-1), and expat is held back"*"IgnorePkg"* && $out != *"[ignored]"* ]] &&
+  pass "it uses a package held back with IgnorePkg: refused, names it, no 'full update first'" ||
+  fail "held package: rc $rc, calls '$(cat "$T/calls")', said '$out'"
+vm; printf '%s\n' "llvm-libs" > "$T/held"
+out=$("$P" opencl-mesa 2>&1); rc=$?
+[[ $rc == 1 && ! -s $T/calls && $out == *"it needs a newer version of llvm-libs, which is held back"*"IgnorePkg"* && $out != *"does not find"* ]] &&
+  pass "it needs a newer version of one held back: says that, not 'pacman does not find them'" ||
+  fail "newer held package: rc $rc, calls '$(cat "$T/calls")', said '$out'"
+vm; printf '%s\n' "mesa" > "$T/held"
+out=$("$P" lldb 2>&1); rc=$?
+[[ $rc == 3 && $out == *"$WAY" && $out != *"held back"* ]] && pass "... another package held back: nothing to do with it" ||
+  fail "another package held: rc $rc, said '$out'"
 
 # --why (omacvm check's rows): the same answer, nothing installed, marked or logged.
 vm; printf 'log\n' > "$T/pacman.log"; cp "$T/db" "$T/db.before"

@@ -101,6 +101,10 @@ expect "a partial update refused: omarchy update first too" \
   "vulkan|WebGPU and GPU compute was not set up: its packages need newer versions of what the VM has (omarchy update first)" \
   "$(failed vulkan "OmacVM: libclc not installed: it goes with newer versions of what the VM has (llvm-libs 22.1.8-1 -> 23.1.0-1); alone it would be a partial update, which can break the desktop. Update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)" \
      "guest/install.sh: vulkan was not set up (see above)")"
+held="OmacVM: lldb not installed: it goes with newer versions of what the VM has (llvm-libs 22.1.8-2 -> 23.1.1-1), and llvm-libs is held back in the VM's /etc/pacman.conf (IgnorePkg or the like). Take that out, update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)"
+expect "a package held back in pacman.conf: its own line, not 'update first' (an update does not clear it)" \
+  "vulkan|WebGPU and GPU compute was not set up: ${held#OmacVM: }" \
+  "$(failed vulkan "$held" "guest/install.sh: vulkan was not set up (see above)")"
 expect "another reason of a switched part: its own line" \
   "vulkan|WebGPU and GPU compute was not set up: curl: (6) Could not resolve host: archive.mesa3d.org" \
   "$(failed vulkan "OmacVM: curl: (6) Could not resolve host: archive.mesa3d.org" "guest/install.sh: vulkan was not set up (see above)")"

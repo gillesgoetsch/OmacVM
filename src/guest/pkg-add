@@ -25,7 +25,8 @@
 # refused): guest/system-update, then try again. pacman's own output goes to
 # /var/log/omacvm-pacman.log. Exit 3's line ends with $WAY: cmd/apply.sh
 # gives that as the reason a part was not set up (the control centre then
-# offers omarchy update).
+# offers omarchy update). A package held back in pacman.conf (IgnorePkg) that
+# would have to change is exit 1: no update clears that.
 # Tests: src/tests/pkg-safe.sh.
 set -uo pipefail
 # pacman's English words below ("Depends On"): with the VM's locale (German,
@@ -57,8 +58,20 @@ missing=$(pacman -T "$@") || true
 read -r -d '' -a want <<<"$missing" || true
 names=${want[*]}
 upgrades=$(pacman -Qu 2>/dev/null) || true
+# held NAMES (one per line): those with a newer version that pacman.conf holds
+# back (IgnorePkg, IgnoreGroup, a repo without Usage = Upgrade: pacman -Qu ends
+# the line with "[ignored]"), ", "-joined. No system update brings those.
+held() { awk 'NR == FNR { if ($NF == "[ignored]") h[$1]; next } $1 in h && !s[$1]++ { printf "%s%s", c, $1; c = ", " }' <(echo "$upgrades") <(echo "$1"); }
+FREE="held back in the VM's /etc/pacman.conf (IgnorePkg or the like). Take that out, update the system with omarchy update, $AGAIN"
 # What pacman would install for them, dependencies included.
 if ! targets=$(pacman -S --print --print-format '%n %v' --noconfirm "${want[@]}" 2>>"$LOG"); then
+  # One of them needs a newer version of a package that is held back (pacman
+  # says so on stdout).
+  h=$(held "$(sed -nE "s/^:: unable to satisfy dependency '([^<>=']+).*/\1/p" <<<"$targets")")
+  if [[ -n $h ]]; then
+    echo "OmacVM: $names not installed: it needs a newer version of $h, which is $FREE" >&2
+    exit 1
+  fi
   echo "OmacVM: $names not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, $AGAIN)" >&2
   exit 1
 fi
@@ -79,9 +92,15 @@ if [[ -n $waiting && -z $change ]]; then
   deps=$(pacman -Si $(awk '{ print $1 }' <<<"$targets") 2>/dev/null |
     awk '/^Depends On/ { f = 1; sub(/^Depends On *: */, ""); print; next } f && /^ / { print; next } { f = 0 }' |
     tr ' ' '\n' | sed 's/[<>=].*//' | grep -v '^None$' | grep -v '^$' | sort -u)
-  for d in $(grep -Fxf <(echo "$waiting") <<<"$deps"); do
+  behind=$(grep -Fxf <(echo "$waiting") <<<"$deps")
+  for d in $behind; do
     change+=", $d $(pacman -Q "$d" 2>/dev/null | awk '{ print $2 }') -> $(awk -v n="$d" '$1 == n { print $4; exit }' <<<"$upgrades")"
   done
+fi
+h=$(held "${behind:-}")
+if [[ -n $h ]]; then
+  echo "OmacVM: $names not installed: it goes with newer versions of what the VM has (${change#, }), and $h is $FREE" >&2
+  exit 1
 fi
 if [[ -n $change ]]; then
   echo "OmacVM: $names not installed: it goes with newer versions of what the VM has (${change#, }); alone it would be a partial update, which can break the desktop. $WAY" >&2
