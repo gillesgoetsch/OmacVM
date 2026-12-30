@@ -8,6 +8,7 @@
 #  - the sound's own thread: patch pinned and placed, launcher switch, log lines and check.sh agree
 #  - playback buffers the Mac's output takes (#548): the size rules pass, patches placed, the
 #    launcher's size file, log lines and check.sh's "sound buffers" line agree, the stub builds
+#  - the microphone straight from CoreAudio: the recorder passes its test, patches placed, the stub builds
 #  - the guest: RTKit's drop-in without the canary is installed, and omacvm check tells a
 #    real-time PipeWire from a demoted one
 # Exit 0 when every check passes.
@@ -175,6 +176,38 @@ lacks() { ! grep -q "$1" <<<"$2"; }
 check "check.sh: ... and not the restart of a wired start" lacks "restart the VM while" "$(buffers "$WLS" "$ALL")"
 check "check.sh: playing again after that is ok" grep -q "^ok:512" <<<"$(buffers "$ALL" "$GOT")"
 check "check.sh: a run without the lines prints nothing" test -z "$(buffers "OmacVM: HDA sound pacing on")"
+# The microphone straight from CoreAudio (qemu-mac-mic*.patch): a recording's start does not stop the sound.
+for f in qemu-mac-mic-logic.patch qemu-mac-mic.patch; do
+  check "$f is pinned in SHA256SUMS" grep -q " $f\$" "$R/app/runtime/patches/SHA256SUMS"
+done
+mic_line=$(grep -n 'patches/qemu-mac-mic.patch"' "$BUILD" | cut -d: -f1)
+mic_logic_line=$(grep -n 'patches/qemu-mac-mic-logic.patch"' "$BUILD" | cut -d: -f1)
+check "runtime build applies the recorder, then its wiring, after the tick-follows-stream patch" \
+  test -n "$mic_line" -a "${mic_logic_line:-0}" -gt "${follow_line:-0}" -a "${mic_line:-0}" -gt "${mic_logic_line:-0}"
+check "the recorder passes its test" "$R/app/runtime/Tests/audio/test-mac-mic.sh"
+MP=$R/app/runtime/patches/qemu-mac-mic.patch
+for line in "did not start (%s: %d)" "works again"; do
+  check "it logs 'the Mac's microphone $line'" grep -qF "OmacVM: sound: the Mac's microphone ${line%% (*}" "$MP"
+done
+microphone() {   # LOG_LINE... -> the status check.sh prints
+  local miclog micapp=OmacVM out
+  miclog=$(mktemp); printf '%s\n' "$@" > "$miclog"
+  ok() { echo "ok:$2"; }; bad() { echo "bad:$2"; }
+  out=$(eval "$(sed -n '/^if .*-f \$miclog ]]; then$/,/^fi$/p' "$CHECK" | sed '/^fi$/q')")
+  rm -f "$miclog"; echo "$out"
+}
+REFUSED="OmacVM: OmacVM: sound: the Mac's microphone did not start (AudioDeviceStart: 268451843); trying again every second"
+WORKS="OmacVM: info: OmacVM: sound: the Mac's microphone works again"
+check "check.sh: a microphone that did not start is named with its error" \
+  grep -q "^bad:the Mac's microphone did not start (AudioDeviceStart: 268451843): allow" <<<"$(microphone "$WORKS" "$REFUSED")"
+check "check.sh: one that works again is ok" grep -q "^ok:" <<<"$(microphone "$REFUSED" "$WORKS")"
+check "check.sh: no permission stays its own line" \
+  grep -q "^bad:macOS does not let OmacVM record" <<<"$(microphone "OmacVM: no microphone permission yet: the VM records nothing until its next start")"
+check "check.sh: a log without a refusal is ok" grep -q "^ok:" <<<"$(microphone "$OWN")"
+stub=$(mktemp -d)
+check "the slow microphone's test stub builds" clang -dynamiclib -Wall -Werror -o "$stub/slowmic.dylib" \
+  "$R/app/runtime/Tests/audio/slow-capture-start.c" -framework CoreAudio
+rm -rf "$stub"
 # The guest: RTKit keeps PipeWire real-time after the VM was stopped (src/guest/sound/rtkit-no-canary.conf).
 NC=$R/src/guest/sound/rtkit-no-canary.conf
 GI=$R/src/guest/install.sh
