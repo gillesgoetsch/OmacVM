@@ -504,6 +504,8 @@ takes it with them.
   (`hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })`)
   while it is open, and gives it back after. If you changed or moved that
   line, the plugin leaves it alone and paging is off; `omacvm check` says so.
+- While it is on, Omarchy 4.6's own four fingers down (full screen) give way: they
+  close Mission Control, as on Omarchy 4.5. Switched off, they are Omarchy's again.
 - While it is on, Linux apps no longer get ⌃↑ (Ctrl+Up): the plugin binds
   `CTRL + UP` in Hyprland. The keys setting below changes that.
 - Its settings are the plugin's own (`mac_mission_control_config`, see its

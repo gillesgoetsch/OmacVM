@@ -138,16 +138,22 @@ paging() {
     hypr_lua 'if not (type(mac_mission_control_config) == "table" and mac_mission_control_config.sideways == true) then error("no") end'
 }
 
+# Omarchy 4.6's own four fingers (down: full screen; sideways: the window to the next
+# workspace) give way to the plugin's gesture and OmacVM's line only with
+# gestures/guest/omacvm_gestures.lua loaded (it says how).
+omarchys_first() { ! hypr_lua 'if package.loaded["default.hypr.gestures"] and not omacvm_gestures then error("no") end'; }
+
 # A four-finger up or down (or any-way) swipe of the user's own in
 # ~/.config/hypr, one hl.gesture line without mods (one with a modifier is
 # another gesture), read as the user: Hyprland keeps it
 # over the plugin's without a config error (0.56.2: the swipe switched
-# workspaces and the overview stayed shut). Prints FILE:LINE.
+# workspaces and the overview stayed shut). An "unset" of Omarchy's is none.
+# Prints FILE:LINE.
 own_vertical() {
   home_run grep -rnE --include='*.lua' '^[[:space:]]*hl\.gesture[[:space:]]*\(' "$H/.config/hypr" < /dev/null 2>/dev/null |
     grep -E 'fingers[[:space:]]*=[[:space:]]*4([^0-9]|$)' |
     grep -E 'direction[[:space:]]*=[[:space:]]*"(vertical|vert|up|u|down|d|swipe)"' |
-    grep -vE 'mods[[:space:]]*=' | head -n 1 | cut -d: -f1,2 |
+    grep -vE 'mods[[:space:]]*=|action[[:space:]]*=[[:space:]]*"unset"' | head -n 1 | cut -d: -f1,2 |
     sed "s|^$H/|~/|"
 }
 
@@ -321,6 +327,8 @@ status() {   # on|off: the switch
   v=$(own_vertical)
   if [[ -n $v ]]; then
     echo "warn a four-finger up or down gesture of your own ($v) takes the swipe; ⌃↑ still opens it$own"
+  elif omarchys_first; then
+    echo "warn four fingers up open it, but down and sideways stay Omarchy's own: ~/.config/hypr/hyprland.lua does not load omacvm_gestures.lua (omacvm apply adds the line, unless it is commented out there)$own"
   elif ! paging; then
     echo "warn four fingers up open it; sideways paging is off: ~/.config/hypr/input.lua has no 4-finger workspace swipe$own"
   else
