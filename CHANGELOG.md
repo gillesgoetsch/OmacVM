@@ -3,7 +3,7 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## 3.9.0 (unreleased)
+## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
 firewall on the Mac, music that keeps playing when a recording starts, and trackpad fixes. Needs the
