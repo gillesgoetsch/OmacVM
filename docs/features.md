@@ -434,7 +434,8 @@ VM gets the real thing instead:
   fingers, so apps add no fling of their own. Measured side by side with macOS,
   the glide after a flick lands within 5–10 % of macOS's distance, with the
   same decay;
-- **pinch** whenever macOS recognizes one.
+- **pinch** when macOS recognizes one and your fingers really moved apart or
+  together, not along: a quick two-finger flick stays a scroll.
 
 It is tuned against a MacBook Pro 16" and scales itself to yours: the
 trackpad's size, your scrolling direction and speed setting, and Omarchy's

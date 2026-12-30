@@ -200,7 +200,7 @@ if (( rc == 3 )); then
   missing=$(pacman -T "${deps[@]}" || true)
   rc=0; add_tools || rc=$?
   if (( rc )); then
-    # Not pkg-add's "omarchy update, then omacvm apply": that just ran.
+    # Not pkg-add's "omarchy update, then Update VM": that just ran.
     cat "$B/pkg-add.err" >>"$LOG"
     fail "the build tools are not installed even after the update (the mirrors may be behind: try again in a few hours)"
   fi

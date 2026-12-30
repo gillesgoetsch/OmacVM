@@ -481,7 +481,10 @@ OmacVM.app (launcher, macOS's Now Playing): ◀───▶ omacvm-media (user) 
   between; after the lift the virtual fingers stay down and macOS's momentum
   (`W`) drains with τ = 25 ms, capped at 1000 mm/s (libinput's touch-jump
   limit), lifting 0.5 s after the last movement; `P` (macOS saw a magnify)
-  restarts the touch as raw fingers. Frames ≥ 3 ms apart; a lift and a new
+  restarts the touch as raw fingers once their spacing has changed by 5.5 mm and
+  1.3 times what their centre moved (a flick can get a `P` too, #901; `test-glide.py`),
+  beginning with the spacing from before the pinch: libinput wants 1.5 mm more from each
+  finger, or small pinches and one with a resting finger are lost. Frames ≥ 3 ms apart; a lift and a new
   touch never share a frame. Virtual pad 1 × 1 m, the real trackpad in its
   middle. `omacvm_glide.lua`: `scroll_factor = 0.328 × 3.3 × 2 / scale` for the
   virtual trackpad, `scroll_touchpad = 1/3.3` for Chromium/Electron windows.
@@ -737,6 +740,9 @@ The less obvious ones, with causes and where the fix lives, are in
   `apple-inc.-magic-trackpad-(omacvm)`, gestures/guest/install.sh). Omarchy 4.5
   keeps Hyprland's default (on): scroll momentum lifts the two still fingers when
   macOS calls a pinch, a two-finger tap, so every pinch began with a right click.
+- An `hl.device` setting for the virtual trackpad goes to its copies too
+  (`…-(omacvm)-1`, `-2`): an app that takes every input device for itself
+  makes them, and Hyprland matches the whole name (#902).
 - Do not count on `/usr/local/bin` to replace an Omarchy command: Omarchy's
   `envs.lua` puts `$OMARCHY_PATH/bin` first on the session's PATH (`hl.env`,
   4.0 and 4.5), so the menu, the keys and the shell run Omarchy's. Link the

@@ -1,6 +1,8 @@
 #!/bin/bash
 # pkg-add [--asdeps] PACKAGE...: installs the PACKAGEs this VM does not have
 # yet, and nothing else. Every OmacVM guest script installs through this.
+# pkg-add --why PACKAGE...: what is in the way of that now (the same line and
+# exit status, 0: nothing); changes nothing (omacvm check's rows).
 # Without --asdeps (what OmacVM keeps using), a PACKAGE the VM has only as a
 # dependency is marked as installed on purpose: Omarchy 4.5 removes orphans
 # on every update, and one of OmacVM's must not go with the package that
@@ -16,29 +18,36 @@
 # A package counts as there in any version. When installing the missing ones
 # would also change a package the VM has (pacman's package list is newer than
 # the system, or a dependency needs a newer version), nothing is installed and
-# one line on stderr says so: update the whole system first, then
-# `omacvm apply`. Never runs `pacman -Sy`.
+# one line on stderr says so: update the whole system first, then Update VM.
+# Never runs `pacman -Sy`.
 # Exit: 0 all there now, 1 not (one line on stderr), 3 not because the VM
 # needs a full system update first (an old package list, or a partial update
 # refused): guest/system-update, then try again. pacman's own output goes to
-# /var/log/omacvm-pacman.log. Exit 3's line ends "Update the system with
-# omarchy update, then omacvm apply": cmd/apply.sh gives that as the reason
-# a part was not set up (the control centre then offers omarchy update).
+# /var/log/omacvm-pacman.log. Exit 3's line ends with $WAY: cmd/apply.sh
+# gives that as the reason a part was not set up (the control centre then
+# offers omarchy update). A package held back in pacman.conf (IgnorePkg) that
+# would have to change is exit 1: no update clears that.
 # Tests: src/tests/pkg-safe.sh.
 set -uo pipefail
-# pacman's English words below ("Depends On", "[installed: "): with the
-# VM's locale (German, say) the checks would find nothing and let it in.
+# pacman's English words below ("Depends On"): with the VM's locale (German,
+# say) the check would find nothing and let it in.
 export LC_ALL=C
 LOG=${OMACVM_PKG_LOG:-/var/log/omacvm-pacman.log}
-asdeps=()
-[[ ${1:-} == --asdeps ]] && { asdeps=(--asdeps); shift; }
+# omacvm apply runs on the Mac: the VM's own omacvm has no such command (#910).
+AGAIN="then Update VM in OmacVM.app (or omacvm apply on the Mac)"
+WAY="Update the system with omarchy update, $AGAIN"
+asdeps=() why_only=0
+case ${1:-} in
+  --asdeps) asdeps=(--asdeps); shift ;;
+  --why) why_only=1 LOG=/dev/null; shift ;;
+esac
 (( $# )) || exit 0
 # A move to Omarchy 4.5 stopped before its package switch was done: no
 # package changes (guest/omarchy-move.sh pending says why).
 if why=$("$(dirname "$0")/omarchy-move.sh" pending 2>/dev/null); then
   echo "OmacVM: $* not installed: $why" >&2; exit 1
 fi
-if (( ! ${#asdeps[@]} )); then
+if (( ! ${#asdeps[@]} && ! why_only )); then
   dep=$(pacman -Qqd "$@" 2>/dev/null) || true
   # shellcheck disable=SC2086 # one package per word
   [[ -z $dep ]] || pacman -D --asexplicit $dep >/dev/null 2>&1 || true
@@ -48,9 +57,22 @@ missing=$(pacman -T "$@") || true
 [[ -n $missing ]] || exit 0
 read -r -d '' -a want <<<"$missing" || true
 names=${want[*]}
+upgrades=$(pacman -Qu 2>/dev/null) || true
+# held NAMES (one per line): those with a newer version that pacman.conf holds
+# back (IgnorePkg, IgnoreGroup, a repo without Usage = Upgrade: pacman -Qu ends
+# the line with "[ignored]"), ", "-joined. No system update brings those.
+held() { awk 'NR == FNR { if ($NF == "[ignored]") h[$1]; next } $1 in h && !s[$1]++ { printf "%s%s", c, $1; c = ", " }' <(echo "$upgrades") <(echo "$1"); }
+FREE="held back in the VM's /etc/pacman.conf (IgnorePkg or the like). Take that out, update the system with omarchy update, $AGAIN"
 # What pacman would install for them, dependencies included.
 if ! targets=$(pacman -S --print --print-format '%n %v' --noconfirm "${want[@]}" 2>>"$LOG"); then
-  echo "OmacVM: $names not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, then omacvm apply)" >&2
+  # One of them needs a newer version of a package that is held back (pacman
+  # says so on stdout).
+  h=$(held "$(sed -nE "s/^:: unable to satisfy dependency '([^<>=']+).*/\1/p" <<<"$targets")")
+  if [[ -n $h ]]; then
+    echo "OmacVM: $names not installed: it needs a newer version of $h, which is $FREE" >&2
+    exit 1
+  fi
+  echo "OmacVM: $names not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, $AGAIN)" >&2
   exit 1
 fi
 change=""
@@ -62,21 +84,29 @@ done <<<"$targets"
 # A new package built against newer libraries than the VM has is a partial
 # update too, though pacman lets it in (unversioned dependencies: lldb 23
 # beside LLVM 22). So: none of the new packages may depend on an installed
-# package that has a newer version waiting in the package list.
-waiting=$(pacman -Sl 2>/dev/null | awk '/\[installed: / { print $2 }')
+# package that has a newer version waiting in the package list. pacman -Qu
+# lists those only: an older copy in a lower-priority repo is no update (#910).
+waiting=$(awk 'NF { print $1 }' <<<"$upgrades")
 if [[ -n $waiting && -z $change ]]; then
   # shellcheck disable=SC2046 # one package per word
   deps=$(pacman -Si $(awk '{ print $1 }' <<<"$targets") 2>/dev/null |
     awk '/^Depends On/ { f = 1; sub(/^Depends On *: */, ""); print; next } f && /^ / { print; next } { f = 0 }' |
     tr ' ' '\n' | sed 's/[<>=].*//' | grep -v '^None$' | grep -v '^$' | sort -u)
-  for d in $(grep -Fxf <(echo "$waiting") <<<"$deps"); do
-    change+=", $d $(pacman -Q "$d" 2>/dev/null | awk '{ print $2 }') -> $(pacman -Sl 2>/dev/null | awk -v n="$d" '$2 == n { print $3; exit }')"
+  behind=$(grep -Fxf <(echo "$waiting") <<<"$deps")
+  for d in $behind; do
+    change+=", $d $(pacman -Q "$d" 2>/dev/null | awk '{ print $2 }') -> $(awk -v n="$d" '$1 == n { print $4; exit }' <<<"$upgrades")"
   done
 fi
+h=$(held "${behind:-}")
+if [[ -n $h ]]; then
+  echo "OmacVM: $names not installed: it goes with newer versions of what the VM has (${change#, }), and $h is $FREE" >&2
+  exit 1
+fi
 if [[ -n $change ]]; then
-  echo "OmacVM: $names not installed: it goes with newer versions of what the VM has (${change#, }); alone it would be a partial update, which can break the desktop. Update the system with omarchy update, then omacvm apply" >&2
+  echo "OmacVM: $names not installed: it goes with newer versions of what the VM has (${change#, }); alone it would be a partial update, which can break the desktop. $WAY" >&2
   exit 3
 fi
+(( ! why_only )) || exit 0
 { echo "== $(date '+%F %T') pkg-add ${asdeps[*]-} $names"; } >>"$LOG" 2>/dev/null || true
 out=$(mktemp) || out=/dev/null
 if ! pacman -S --noconfirm ${asdeps[@]+"${asdeps[@]}"} "${want[@]}" >"$out" 2>&1; then
@@ -84,7 +114,7 @@ if ! pacman -S --noconfirm ${asdeps[@]+"${asdeps[@]}"} "${want[@]}" >"$out" 2>&1
   # The package list names versions the mirrors no longer have (a VM, often a
   # fresh prebuilt one, not updated for a while): every download is a 404.
   if grep -q "failed retrieving file .* error: 404" "$out" 2>/dev/null; then
-    echo "OmacVM: $names not installed: the VM's package list is older than the mirrors (they no longer have those versions). Update the system with omarchy update, then omacvm apply" >&2
+    echo "OmacVM: $names not installed: the VM's package list is older than the mirrors (they no longer have those versions). $WAY" >&2
     [[ $out == /dev/null ]] || rm -f "$out"
     exit 3
   else

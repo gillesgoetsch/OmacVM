@@ -168,3 +168,16 @@ def test_without_pacman_textual_the_control_centre_opens(tmp_path):
     finally:
         mac.stop()
         checks.stop()
+
+
+def test_apply_says_where_it_runs(tmp_path):
+    """"omacvm apply" stands in check lines and logs; in the VM it said "no command 'apply' here" (#910)."""
+    def run(*args):
+        return subprocess.run([sys.executable, ENTRY, *args], capture_output=True, text=True, timeout=20,
+                              env=dict(os.environ, HOME=str(tmp_path)))
+    r = run("apply")
+    assert r.returncode == 2 and "no command" not in r.stderr
+    assert "Update VM in OmacVM.app" in r.stderr and "omacvm apply in the Mac's Terminal" in r.stderr
+    assert "r on the row" in r.stderr
+    r = run("resources")
+    assert r.returncode == 2 and "no command 'resources' here" in r.stderr

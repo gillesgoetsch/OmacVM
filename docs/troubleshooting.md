@@ -691,7 +691,9 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   not pin Mesa with `IgnorePkg`: the next `omarchy update` then brings LLVM
   23 and keeps the old Mesa, which needs LLVM 22 (`libLLVM.so.22.1`): the
   same black screen. If you pinned it, remove the pin in the same sitting
-  as the full update.
+  as the full update. From 3.9.0 the message names a pinned package that is
+  in the way of one OmacVM needs: no update clears that, taking it off
+  `IgnorePkg` in `/etc/pacman.conf` does.
 - **3.0.1:** Graphics -> Vulkan on a VM whose package list is older than
   the mirrors (a prebuilt VM a day later) runs the whole update first
   (`src/guest/system-update`: `omarchy update -y` as the desktop user, then

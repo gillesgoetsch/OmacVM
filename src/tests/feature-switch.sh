@@ -150,6 +150,8 @@ if sed --version >/dev/null 2>&1; then   # GNU sed (the VM's): the off path's se
   expect "glide off: runs" 0 "$(glide off)"
   expect "glide off: Hyprland reloaded" 2 "$(reloads)"
   expect "glide off: the line is gone" 0 "$(grep -cxF 'require("hypr.omacvm_glide")' "$T/home/.config/hypr/hyprland.lua")"
+  expect "glide off: hyprland.lua as before, the trackpad's settings gone, its copies' too (#902)" "-- hyprland|no file" \
+    "$(grep -v '^$' "$T/home/.config/hypr/hyprland.lua")|$(ls "$T/home/.config/hypr/omacvm_glide.lua" 2>/dev/null || echo no file)"
   expect "glide off again: no reload" 2 "$(glide off >/dev/null; reloads)"
   expect "glide off: Chromium's line goes again, /etc's list with it" "" "$(grep -- '--disable-features' "$C/chromium-flags.conf")"
   expect "glide off: Chrome's flags as they were, but for the smooth scrolling flag" "$chrome_before" \

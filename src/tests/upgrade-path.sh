@@ -84,11 +84,32 @@ grep -q 'pacman -Q python-textual' "$R/src/guest/check.sh" && { echo "FAIL check
 fn2=$(awk '/^missing_pkgs\(\) \{/ {on = 1} on {print} on && /^}$/ {exit}' "$R/src/guest/check.sh")
 [[ $fn2 == *missing_pkgs* ]] || { echo "FAIL check.sh missing_pkgs() not found"; exit 1; }
 mkdir -p "$T/bin2"; printf '#!/bin/bash\nexit 0\n' > "$T/bin2/pacman"; chmod +x "$T/bin2/pacman"
-mp() ( PATH="$1:$PATH"; shift; eval "$fn2"; missing_pkgs "$@" )
-expect "packages missing: named, with the way out" \
-  "dkms v4l2loopback-dkms not installed (an old package list?): update the system with omarchy update, then r on this row (omacvm apply)" \
-  "$(mp "$T/bin" dkms v4l2loopback-dkms)"
-expect "packages there: nothing" "" "$(mp "$T/bin2" dkms make gcc)"
+mp() ( PATH="$1:$PATH" PKG_ADD=$2; shift 2; eval "$fn2"; missing_pkgs "$@" )
+again="dkms v4l2loopback-dkms not installed: r on this row installs them (omacvm apply on the Mac); if it cannot, omarchy update first, then r again"
+expect "packages missing, no pkg-add to ask: named, with the way out" "$again" "$(mp "$T/bin" "$T/none" dkms v4l2loopback-dkms)"
+expect "packages there: nothing" "" "$(mp "$T/bin2" "$T/none" dkms make gcc)"
+# guest/pkg-add says what is in the way now (#910: "an old package list?" on a VM just updated).
+cat > "$T/bin3-pacman" <<'EOP'
+#!/bin/bash
+case $1 in
+  -T) shift; printf '%s\n' "$@"; exit 127 ;;
+  -S) [[ $2 == --print ]] || { echo "CHANGED $*" >> "$CALLS"; exit 1; }; echo "dkms 3.2-1" ;;
+  -Si) echo "Depends On      : python" ;;
+  -Q) [[ $2 == python ]] && echo "python 3.14.0-1" ;;
+  -Qu) [[ -z ${WAITING:-} ]] || echo "$WAITING" ;;
+  *) echo "CHANGED $*" >> "$CALLS" ;;
+esac
+EOP
+mkdir -p "$T/bin3"; mv "$T/bin3-pacman" "$T/bin3/pacman"; chmod +x "$T/bin3/pacman"
+export CALLS=$T/pkg-calls; : > "$CALLS"
+real=$R/src/guest/pkg-add
+expect "nothing in the way: no word of an old package list" "$again" "$(mp "$T/bin3" "$real" dkms v4l2loopback-dkms)"
+expect "a real update waiting: pkg-add's own line" \
+  "dkms not installed: it goes with newer versions of what the VM has (python 3.14.0-1 -> 3.15.0-1); alone it would be a partial update, which can break the desktop. Update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)" \
+  "$(WAITING="python 3.14.0-1 -> 3.15.0-1" mp "$T/bin3" "$real" dkms)"
+printf '#!/bin/bash\n# an older OmacVM: every argument is a package\necho "CHANGED $*" >> "$CALLS"\n' > "$T/old-pkg-add"; chmod +x "$T/old-pkg-add"
+expect "an older pkg-add in the VM (no --why): not run" "${again/ v4l2loopback-dkms/}" "$(mp "$T/bin3" "$T/old-pkg-add" dkms)"
+expect "  the check changed nothing" "" "$(cat "$CALLS")"
 for w in 'campkg=$(missing_pkgs dkms v4l2loopback-dkms)' 'vpkg=$(missing_pkgs dkms make gcc)'; do
   grep -qF "$w" "$R/src/guest/check.sh" || { echo "FAIL check.sh: $w"; fail=1; }
 done
