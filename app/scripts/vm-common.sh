@@ -109,8 +109,9 @@ vm_load() {
   # data.img with the same options, in every start (qemu_headless), never a
   # boot device. The VM finds it by its serial and has /home on it.
   HOME_DISK=()
+  [[ -z $HOME_GB || $HOME_GB =~ ^[0-9]{1,5}$ ]] || die "HOME_GB in vm.env is not a number"
+  [[ $HOME_GB =~ [1-9] ]] || HOME_GB=   # 0, as someone may write "none"
   if [[ -n $HOME_GB ]]; then
-    [[ $HOME_GB =~ ^[0-9]{1,5}$ ]] || die "HOME_GB in vm.env is not a number"
     HOME_DISK=(-drive "if=none,id=home,file=$(qe "$VM_DIR/data.img"),format=raw,cache=writeback,discard=unmap"
                -device nvme,serial=omacvm-home,drive=home)
   fi

@@ -31,9 +31,13 @@ public enum HomeDisk {
         return (usual + [current]).sorted()
     }
 
-    /// vm.env's HOME_GB: the home disk's size; nil without one. The VM's
-    /// scripts take the same (vm-common.sh: 1 to 5 digits).
+    /// vm.env's HOME_GB: the home disk's size; nil without one, also for 0.
+    /// The VM's scripts take the same (vm-common.sh: 1 to 5 digits).
     public static func gb(env value: String?) -> Int? {
+        digits(value).flatMap { $0 == 0 ? nil : $0 }
+    }
+
+    private static func digits(_ value: String?) -> Int? {
         guard let value, (1...5).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         return Int(value)
     }
@@ -41,7 +45,7 @@ public enum HomeDisk {
     /// A HOME_GB that is no size (vm.env edited by hand): why the VM does
     /// not start. Without the home disk it would only stop at boot.
     public static func problem(env value: String?) -> String? {
-        guard let value, !value.isEmpty, gb(env: value) == nil else { return nil }
+        guard let value, !value.isEmpty, digits(value) == nil else { return nil }
         return "HOME_GB in vm.env is not a size in GB. Write it as HOME_GB=200, with nothing after it, then start again."
     }
 

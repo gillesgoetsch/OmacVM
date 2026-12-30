@@ -50,6 +50,8 @@ expect "HOME_GB=8: the same arguments, then the home disk" "$plain
 if=none,id=home,file=$T/a,,b/data.img,format=raw,cache=writeback,discard=unmap
 -device
 nvme,serial=omacvm-home,drive=home" "$home"
+env_file $'HOME_GB=0\n'
+expect "HOME_GB=0: no home disk, as without the line" "$plain" "$(start)"
 env_file $'HOME_GB=big\n'
 expect "HOME_GB that is no number: no start" "ERROR: HOME_GB in vm.env is not a number" "$(start)"
 # data.img deleted or left behind when the folder was copied: every headless start (Update VM,

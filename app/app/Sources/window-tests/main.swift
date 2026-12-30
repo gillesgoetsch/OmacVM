@@ -158,6 +158,8 @@ expect(HomeDisk.setupNote(download: true).contains("Build Here") && !HomeDisk.se
        "home disk: the setup row says it is only for a VM built here while Download is chosen")
 expect(HomeDisk.gb(env: nil) == nil && HomeDisk.problem(env: nil) == nil && HomeDisk.gb(env: "") == nil && HomeDisk.problem(env: "") == nil,
        "home disk: no HOME_GB, or an empty one: a VM without a home disk")
+expect(HomeDisk.gb(env: "0") == nil && HomeDisk.problem(env: "0") == nil && HomeDisk.gb(env: "00") == nil && HomeDisk.problem(env: "00") == nil,
+       "home disk: HOME_GB=0 is none, as no HOME_GB")
 expect(HomeDisk.gb(env: "200") == 200 && HomeDisk.problem(env: "200") == nil && HomeDisk.gb(env: "008") == 8, "home disk: HOME_GB=200")
 for bad in ["\"200\"", "200 # mine", "big", "-8", "200000"] {
     expect(HomeDisk.gb(env: bad) == nil && HomeDisk.problem(env: bad)?.contains("HOME_GB=200") == true,
