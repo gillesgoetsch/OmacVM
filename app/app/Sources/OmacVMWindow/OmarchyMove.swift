@@ -261,9 +261,13 @@ public enum OmarchyMove {
 
     /// Why the move cannot start now, with its fix; nil: it can.
     /// apfs: the VMs folder's volume makes clones (nil: unknown, treated as yes).
+    /// homeDisk: the VM has one (data.img, docs/adr/0077): the backup holds disk.img only.
     public static func problem(apfs: Bool?, freeBytes: Int64?, allocated: Int64, diskJobPending: Bool,
-                               resizePending: Bool, otherCopy: String?, backupExists: Bool = false) -> String? {
+                               resizePending: Bool, otherCopy: String?, backupExists: Bool = false, homeDisk: Bool = false) -> String? {
         if let o = otherCopy { return o }
+        if homeDisk {
+            return "This VM has a home disk, which the move's backup and Undo do not cover. Build a new VM on Omarchy 4.5 instead."
+        }
         if apfs == false {
             return "The backup needs the VM on a Mac-formatted (APFS) drive. Move the VM in Storage & Updates first."
         }

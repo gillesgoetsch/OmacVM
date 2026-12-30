@@ -1198,6 +1198,8 @@ do {
            "check: a disk grow not done yet: refused")
     expect(M.problem(apfs: true, freeBytes: 900 * gb, allocated: gb, diskJobPending: false, resizePending: true, otherCopy: nil)?.contains("not finished") == true,
            "check: a shrink not done: refused")
+    expect(M.problem(apfs: true, freeBytes: 900 * gb, allocated: gb, diskJobPending: false, resizePending: false, otherCopy: nil, homeDisk: true)?
+        .hasPrefix("This VM has a home disk") == true, "check: a home disk: not covered by the backup, so no move")
     expect(M.problem(apfs: false, freeBytes: 0, allocated: gb, diskJobPending: true, resizePending: true, otherCopy: "a test build") == "a test build",
            "check: a test build and a person's VM: that first")
     expect(M.sizeText((12 * gb, true)) == "about 12 GB" && M.sizeText((30 * gb, false)) == "up to 30 GB" && M.sizeText((1 << 20, true)) == "less than 50 MB",

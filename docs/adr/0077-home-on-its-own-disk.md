@@ -177,5 +177,6 @@ branch):
 - **Copies of the VM folder** (a move to another drive, a copy to another
   Mac, Storage's sizes, Time Machine's exclusion) take the folder, so
   data.img goes with it. The backup of the move to Omarchy 4.5 clones
-  disk.img only: a VM with a home disk is built on 4.5 and never gets that
-  move.
+  disk.img only: a VM with a home disk is built on 4.5 and does not need
+  that move, and the move refuses one (Undo would leave the home as 4.5
+  changed it).

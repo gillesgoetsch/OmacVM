@@ -88,7 +88,8 @@ enum MoveFiles {
         let apfs = (try? c.folder.resourceValues(forKeys: [.volumeSupportsFileCloningKey]))?.volumeSupportsFileCloning
         return OmarchyMove.problem(apfs: apfs, freeBytes: VMDisk.info(c)?.freeBytes, allocated: allocated,
                                    diskJobPending: VMDisk.jobs(c).contains(.grow), resizePending: VMDisk.resize(c) != nil,
-                                   otherCopy: Paths.startProblem(c.folder), backupExists: backupExists(c))
+                                   otherCopy: Paths.startProblem(c.folder), backupExists: backupExists(c),
+                                   homeDisk: c.homeGB != nil)
     }
 
     static func need(_ c: VMConfig) -> Int64 {
