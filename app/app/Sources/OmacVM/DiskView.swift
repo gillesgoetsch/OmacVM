@@ -69,6 +69,8 @@ enum VMDisk {
         if let why = MoveFiles.openWhy(c) { throw HelperError.io(why) }
         let newBytes = Int64(newGB) * DiskSize.gib
         guard let disk = c.homeDisk, let now = info(c, home: true) else { throw HelperError.io("No \(HomeDisk.file) in \(c.folder.path).") }
+        // Longer again, a file cut short would pass the check at the next start, with its end empty.
+        if let why = c.homeCutShort { throw HelperError.io(why) }
         guard newBytes > now.maxBytes else { throw HelperError.io("The home disk is already \(DiskSize.text(now.maxBytes)).") }
         // QEMU has both disks open or neither.
         if inUse(c) { throw HelperError.io("\(HomeDisk.file) is in use (the VM runs?): shut the VM down first.") }

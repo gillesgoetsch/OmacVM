@@ -302,6 +302,17 @@ live_reuse() {
   return $found
 }
 
+# home_disk_whole: data.img is as long as HOME_GB says, or there is none. A copy that stopped half
+# way is shorter: the VM would only stop at boot, in emergency mode. No path of OmacVM's leaves it
+# so: a build and a larger size make the file long first (disks_create, VMDisk.growHome), a move to
+# another drive copies beside it and renames the whole folder. -L: it may be a link to another drive.
+home_disk_whole() {
+  local b
+  [[ -n $HOME_GB ]] || return 0
+  b=$(stat -L -f %z "$VM_DIR/data.img" 2>/dev/null) || b=0
+  (( b >= 10#$HOME_GB * 1024 * 1024 * 1024 ))
+}
+
 # qemu_headless NAME ARGS...: QEMU without a window, serial console in
 # logs/NAME-console.log, SSH on 127.0.0.1:SSH_PORT.
 qemu_headless() {
@@ -309,6 +320,7 @@ qemu_headless() {
   # As the app before its start (VMConfig.filesProblem): the VM would stop at boot without its /home.
   [[ -z $HOME_GB || -f $VM_DIR/data.img ]] ||
     die "$NAME has a home disk, but data.img is missing in $VM_DIR: put the file back, then start again"
+  home_disk_whole || die "$NAME's home disk is cut short: data.img in $VM_DIR is shorter than HOME_GB=$HOME_GB in vm.env says: put the whole file back, then start again"
   rm -f "$QMP"
   # Always QEMU's user network here (SSH on 127.0.0.1): say so for app_ip (src/lib/app.sh).
   echo "slirp headless" > "$LOG/network"

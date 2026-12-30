@@ -132,7 +132,7 @@ for kv in "resources 6:12" "graphics vulkan" "notchMode fullpanel" "notchSkip tr
           "usbRemember STLink" "macIME true"; do
   run set $kv Alpha || { echo "FAIL set $kv Alpha"; fail=1; }
 done
-printf 'HOME_GB=200\n' >> "$V/Alpha/vm.env"; : > "$V/Alpha/data.img"   # built with a home disk
+printf 'HOME_GB=200\n' >> "$V/Alpha/vm.env"; dd if=/dev/null of="$V/Alpha/data.img" bs=1 seek=$((200 << 30)) 2>/dev/null   # built with a home disk
 for launch in 1 2; do
   dump
   expect "launch $launch: Alpha's home disk, not Beta's" "200 0" "$(val vms.0.homeGB) $(val vms.1.homeGB)"

@@ -43,7 +43,9 @@ expect "no HOME_GB: the system disk is the last device, as before" \
   "-device nvme,serial=omacvm,drive=disk,bootindex=0" "$(tail -n 2 <<<"$plain" | paste -sd' ' -)"
 expect "no HOME_GB: nothing of a home disk" "" "$(grep -E 'data\.img|omacvm-home' <<<"$plain")"
 expect "HOME_GB only in the environment: not this VM's" "$plain" "$(start HOME_GB=8)"
-touch "$V/data.img"
+G=$((1 << 30))
+long() { rm -f "$1"; dd if=/dev/null of="$1" bs=1 seek="$2" 2>/dev/null; }   # a sparse file
+long "$V/data.img" $((8 * G))
 env_file $'HOME_GB=8\n'; home=$(start)
 expect "HOME_GB=8: the same arguments, then the home disk" "$plain
 -drive
@@ -60,6 +62,15 @@ env_file $'HOME_GB=8\n'; mv "$V/data.img" "$T/away.img"
 expect "HOME_GB, but no data.img: no start, and it says what is missing" \
   "ERROR: T has a home disk, but data.img is missing in $V: put the file back, then start again" "$(start)"
 mv "$T/away.img" "$V/data.img"
+# A copy that stopped half way.
+long "$V/data.img" $((8 * G - 4096))
+expect "data.img shorter than HOME_GB: no start, and it says so" \
+  "ERROR: T's home disk is cut short: data.img in $V is shorter than HOME_GB=8 in vm.env says: put the whole file back, then start again" "$(start)"
+long "$V/data.img" $((9 * G))
+expect "data.img longer (made larger, HOME_GB not written yet): it starts" "$home" "$(start)"
+long "$T/other-drive.img" $((8 * G)); rm -f "$V/data.img"; ln -s "$T/other-drive.img" "$V/data.img"
+expect "data.img a link to a whole one on another drive: it starts" "$home" "$(start)"
+rm -f "$V/data.img"
 
 echo "== vm-common.sh: the disks of a new VM (disks_create)"
 make_disks() {   # vm.env's lines after the usual ones -> the disks' sizes in bytes, "-" for none
@@ -70,7 +81,6 @@ make_disks() {   # vm.env's lines after the usual ones -> the disks' sizes in by
     disks_create ) 2>&1
   for f in disk.img data.img; do printf '%s=%s ' "$f" "$(stat -f %z "$V/$f" 2>/dev/null || stat -c %s "$V/$f" 2>/dev/null || echo -)"; done
 }
-G=$((1 << 30))
 rm -f "$V/disk.img" "$V/data.img"
 expect "no home disk: disk.img only" "disk.img=$G data.img=- " "$(make_disks "")"
 expect "a home disk: data.img beside it" "disk.img=$G data.img=$((8 * G)) " "$(make_disks $'HOME_GB=8\n')"

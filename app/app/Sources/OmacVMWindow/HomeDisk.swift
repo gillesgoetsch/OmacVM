@@ -49,6 +49,17 @@ public enum HomeDisk {
         return "HOME_GB in vm.env is not a size in GB. Write it as HOME_GB=200, with nothing after it, then start again."
     }
 
+    /// data.img shorter than HOME_GB says (`bytes`: its length): a copy that
+    /// stopped half way. Why the VM does not start; it would only stop at
+    /// boot. The app and its scripts make the file long before anything
+    /// reads HOME_GB, so a whole one is never refused (vm-common.sh's
+    /// home_disk_whole says the same).
+    public static func cutShort(bytes: Int64, gb: Int, folder: String) -> String? {
+        guard bytes < Int64(gb) * DiskSize.gib else { return nil }
+        return "The home disk is cut short: \(file) in \(folder) is shorter than HOME_GB=\(gb) in vm.env says. "
+            + "Put the whole file back, then start again."
+    }
+
     /// vm.env's line for a new VM: none without a home disk, so such a VM's
     /// vm.env is as it always was.
     public static func envLine(gb: Int?) -> String {

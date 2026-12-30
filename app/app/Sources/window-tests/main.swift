@@ -165,6 +165,11 @@ for bad in ["\"200\"", "200 # mine", "big", "-8", "200000"] {
     expect(HomeDisk.gb(env: bad) == nil && HomeDisk.problem(env: bad)?.contains("HOME_GB=200") == true,
            "home disk: HOME_GB=\(bad): no start without the home, the reason names the line")
 }
+expect(HomeDisk.cutShort(bytes: 64 * gb, gb: 64, folder: "~/OmacVM/A") == nil && HomeDisk.cutShort(bytes: 65 * gb, gb: 64, folder: "~/OmacVM/A") == nil,
+       "home disk: data.img as long as HOME_GB, or longer (made larger, HOME_GB not yet): it starts")
+expect(HomeDisk.cutShort(bytes: 64 * gb - 1, gb: 64, folder: "~/OmacVM/A")
+       == "The home disk is cut short: data.img in ~/OmacVM/A is shorter than HOME_GB=64 in vm.env says. Put the whole file back, then start again.",
+       "home disk: a shorter data.img (a copy that stopped): no start, and why")
 expect(HomeDisk.choices(current: nil) == [64, 128, 256, 512] && HomeDisk.choices(current: 128) == [64, 128, 256, 512]
        && HomeDisk.choices(current: 200) == [64, 128, 200, 256, 512],
        "home disk: the setup's menu also has the size of a stopped omacvm build")

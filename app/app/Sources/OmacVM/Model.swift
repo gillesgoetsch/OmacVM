@@ -223,8 +223,15 @@ struct VMConfig: Equatable {
         }
         guard isReady else { return nil }
         if let homeProblem { return homeProblem }
-        guard !missing.isEmpty else { return nil }
+        if missing.isEmpty { return homeCutShort }
         return "Missing in \(Storage.short(folder)): \(missing.joined(separator: ", ")). Put the files back, then start again."
+    }
+    /// data.img shorter than HOME_GB (HomeDisk.cutShort); nil: whole, none, or not there.
+    var homeCutShort: String? {
+        guard let homeGB, let homeDisk,
+              let a = try? FileManager.default.attributesOfItem(atPath: homeDisk.resolvingSymlinksInPath().path),   // it may be a link to another drive
+              let bytes = (a[.size] as? NSNumber)?.int64Value else { return nil }
+        return HomeDisk.cutShort(bytes: bytes, gb: homeGB, folder: Storage.short(folder))
     }
     var disk: URL { folder.appendingPathComponent("disk.img") }
     var homeDisk: URL? { homeGB == nil ? nil : folder.appendingPathComponent(HomeDisk.file) }
