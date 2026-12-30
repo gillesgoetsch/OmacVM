@@ -482,7 +482,9 @@ OmacVM.app (launcher, macOS's Now Playing): ◀───▶ omacvm-media (user) 
   (`W`) drains with τ = 25 ms, capped at 1000 mm/s (libinput's touch-jump
   limit), lifting 0.5 s after the last movement; `P` (macOS saw a magnify)
   restarts the touch as raw fingers once their spacing has changed by 5.5 mm and
-  1.3 times what their centre moved (a flick can get a `P` too, #901; `test-glide.py`). Frames ≥ 3 ms apart; a lift and a new
+  1.3 times what their centre moved (a flick can get a `P` too, #901; `test-glide.py`),
+  beginning with the spacing from before the pinch: libinput wants 1.5 mm more from each
+  finger, or small pinches and one with a resting finger are lost. Frames ≥ 3 ms apart; a lift and a new
   touch never share a frame. Virtual pad 1 × 1 m, the real trackpad in its
   middle. `omacvm_glide.lua`: `scroll_factor = 0.328 × 3.3 × 2 / scale` for the
   virtual trackpad, `scroll_touchpad = 1/3.3` for Chromium/Electron windows.
