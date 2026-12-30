@@ -452,12 +452,16 @@ class Glide:
             t["from"] = contacts
         elif t["asked"] and spread >= max(moved, PINCH_SPREAD):
             # libinput never turns a running scroll into a pinch: lift, and the
-            # raw fingers begin a new touch.
+            # raw fingers begin a new touch. It begins with the spacing from
+            # before the pinch, around the centre as it is now, and the next
+            # frame has the fingers where they are: libinput wants 1.5 mm from
+            # each finger, the other way from the other's, before it calls a
+            # touch a pinch, and those the fingers have already gone.
             t["pinch"] = True
             if DEBUG:
                 print("glide: pinch", flush=True)
             self.pad.frame([])
-            return contacts
+            return [(c[0], round(c[1] - cx0 + cx), round(c[2] - cy0 + cy)) for c in t["from"]]
         fx = t["fx"](cx / RES, now) * RES
         fy = t["fy"](cy / RES, now) * RES
         ad, self.adelta = self.adelta, [0.0, 0.0]        # macOS's scroll since the last frame

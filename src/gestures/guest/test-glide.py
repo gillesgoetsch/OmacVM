@@ -3,7 +3,8 @@
 made-up trackpad lines through the guest daemon's handle(), its virtual touchpad
 recorded, a made-up clock. No VM, no uinput.
   - a quick flick for which macOS also reports a pinch ("P") scrolls as one without;
-  - a pinch goes to the raw fingers, as a new touch, also after scrolling;
+  - a pinch goes to the raw fingers, as a new touch, also after scrolling, and
+    libinput sees it at once: small and slow ones, one finger resting;
   - fingers that drift apart over a long scroll stay a scroll.
 """
 import contextlib
@@ -40,6 +41,7 @@ g.load_cal = lambda: 1.0       # not this machine's own calibration
 g.Glide.calibrate = lambda self: None
 STEP = 0.008                   # s between the trackpad's frames
 PINCH = "pinch"
+SIZE = [15600, 9600]           # the trackpad, 1/100 mm
 
 fails = 0
 
@@ -68,7 +70,7 @@ def play(steps, natural=True, momentum=()):
     glide = g.Glide(pad)
     say = lambda line: g.handle(line.encode().split(), pad, None, glide)
     with contextlib.redirect_stdout(io.StringIO()):
-        say(f"O {int(natural)} 15600 9600")
+        say(f"O {int(natural)} {SIZE[0]} {SIZE[1]}")
     for step in steps:
         if step == PINCH:
             say("P")
@@ -76,7 +78,8 @@ def play(steps, natural=True, momentum=()):
         (ax, ay), (bx, by), scroll = step
         if scroll:
             say(f"A 0 {scroll:.2f}")
-        say(f"F 2 1 {ax / 156:.5f} {ay / 96:.5f} 0.5 2 {bx / 156:.5f} {by / 96:.5f} 0.5")
+        w, h = SIZE[0] / 100, SIZE[1] / 100
+        say(f"F 2 1 {ax / w:.5f} {ay / h:.5f} 0.5 2 {bx / w:.5f} {by / h:.5f} 0.5")
         now[0] += STEP
     touch, pad.frames = pad.frames, []
     say("F 0")
@@ -169,6 +172,37 @@ real, seen = raw_after(one[:4] + [PINCH] + one[4:])
 expect("one finger rests, one moves: a pinch", is_pinch(real, seen, 20, 7), seen)
 real, seen = raw_after([((58, 48), (78, 48), 0), ((59, 48), (79, 48), 7)] + one[:3] + [PINCH] + one[3:])
 expect("... scrolled 2 mm before: a pinch", is_pinch(real, seen, 20, 9), seen)
+
+
+def libinput_sees(steps):
+    """libinput's rule for a pinch, on the first two frames of the raw touch: each finger 1.5 mm or
+    more, away from the other's way (one that stays within 1.5 mm while the other goes 4 mm is a
+    resting thumb there, and no pinch)."""
+    frames = play(steps)[0]
+    if [] not in frames:
+        return "no new touch"
+    first, then = frames[frames.index([]) + 1:][:2]
+    (ax, ay), (bx, by) = [((q[0] - p[0]) / g.RES, (q[1] - p[1]) / g.RES) for p, q in zip(first, then)]
+    if min(math.hypot(ax, ay), math.hypot(bx, by)) < 1.5:
+        return f"moved {math.hypot(ax, ay):.1f} and {math.hypot(bx, by):.1f} mm"
+    return "a pinch" if ax * bx + ay * by < 0 else "the same way"
+
+
+# What the fingers did before the switch counts for libinput: else a pinch needs 3 mm more, a small
+# one (6 to 9 mm) none at all, and one with a resting finger never came.
+for what, steps in (("a small one, 7 mm", spread(30, 37)), ("a small one together, 7 mm", spread(40, 33)),
+                    ("a slow one, 5 mm/s", spread(30, 40, 5)), ("one finger rests", one),
+                    ("scrolled 40 mm before", up + apart)):
+    got = libinput_sees(steps[:3] + [PINCH] + steps[3:])
+    expect(f"{what}: libinput has its pinch with the second frame", got == "a pinch", got)
+
+# Another trackpad (the "O" line): the rule is in millimetres of the finger, not in parts of the pad.
+for w, h in ((12400, 7600), (16000, 11490)):
+    for what, steps, want in (("5 mm of spread", spread(30, 35), "no new touch"), ("7 mm", spread(30, 37), "a pinch")):
+        SIZE[:] = w, h
+        got = libinput_sees(steps[:3] + [PINCH] + steps[3:])
+        SIZE[:] = 15600, 9600
+        expect(f"a {w / 100:.0f} x {h / 100:.0f} mm trackpad, {what}: {'a scroll still' if want != 'a pinch' else want}", got == want, got)
 real, seen = raw_after(apart)
 expect("fingers apart, no pinch from macOS: spacing kept", set(seen) == {25.0}, seen)
 

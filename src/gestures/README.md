@@ -76,8 +76,11 @@ goes to the guest, together with macOS's own scroll events for them (`A`, its
 acceleration); macOS's scroll events no longer reach the VM app. After the
 lift, macOS's momentum follows (`W`) and the guest continues the same virtual
 touch with it, so apps see a finger glide and add no fling of their own. A
-pinch is macOS's call (`P`). Details: `AGENTS.md` (Architecture) and the full
-tuning log in `docs/experiments/trackpad-scrolling.md`.
+pinch needs two things: macOS calls it one (`P`), and the fingers' spacing
+changed by 5.5 mm or more and at least 1.3 times what their centre moved: a
+quick flick can get a `P` too (#901, `guest/test-glide.py`). Details:
+`AGENTS.md` (Architecture) and the full tuning log in
+`docs/experiments/trackpad-scrolling.md`.
 
 | Part | Where |
 |---|---|
