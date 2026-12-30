@@ -16,7 +16,7 @@ Test: app/runtime/Tests/audio/test-mac-mic.sh (CI) runs
 app/runtime/Tests/audio/test-mac-mic.c against this header.
 --- /dev/null
 +++ b/audio/omacvm-mac-mic.h
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,422 @@
 +/* SPDX-License-Identifier: MIT */
 +/*
 + * OmacVM: the Mac's microphone, straight from CoreAudio's devices.
@@ -35,6 +35,7 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +
 +#include <AudioToolbox/AudioToolbox.h>
 +#include <CoreAudio/CoreAudio.h>
++#include <os/lock.h>
 +#include <stdbool.h>
 +#include <stdint.h>
 +#include <stdlib.h>
@@ -57,6 +58,8 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    void *opaque;
 +    uint64_t started_at;                /* ns, when the start returned */
 +    _Atomic uint64_t heard_at;          /* ns, the last sound; 0: none yet */
++    os_unfair_lock io_lock;             /* held while the IO thread is here */
++    bool ended;                         /* under io_lock: no sound any more */
 +    /* The IO thread's: */
 +    UInt32 cycle;                       /* an IO cycle, in wanted frames */
 +    const AudioBufferList *input;       /* not yet given to the converter */
@@ -224,19 +227,14 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    return noErr;
 +}
 +
-+static OSStatus mac_mic_io(AudioObjectID device, const AudioTimeStamp *now,
-+                           const AudioBufferList *input,
-+                           const AudioTimeStamp *input_time,
-+                           AudioBufferList *output,
-+                           const AudioTimeStamp *output_time, void *opaque)
++static void mac_mic_cycle(MacMic *mic, const AudioBufferList *input)
 +{
-+    MacMic *mic = opaque;
 +    UInt32 frames;
 +    OSStatus err;
 +
 +    if (!input || input->mNumberBuffers < mac_mic_buffers(mic) ||
 +        !input->mBuffers[0].mData || !input->mBuffers[0].mDataByteSize) {
-+        return noErr;
++        return;
 +    }
 +    mic->heard_at = mac_mic_now();
 +    mic->cycle = input->mBuffers[0].mDataByteSize / mic->format.mBytesPerFrame *
@@ -255,20 +253,47 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +                       frames * mic->want.mBytesPerFrame);
 +        }
 +    } while (!err && frames);
++}
++
++static OSStatus mac_mic_io(AudioObjectID device, const AudioTimeStamp *now,
++                           const AudioBufferList *input,
++                           const AudioTimeStamp *input_time,
++                           AudioBufferList *output,
++                           const AudioTimeStamp *output_time, void *opaque)
++{
++    MacMic *mic = opaque;
++
++    os_unfair_lock_lock(&mic->io_lock);
++    if (!mic->ended) {
++        mac_mic_cycle(mic, input);
++    }
++    os_unfair_lock_unlock(&mic->io_lock);
 +    return noErr;
 +}
 +
-+/* Returns once the sound callback has ended and cannot run again. */
++/*
++ * Returns once the sound callback has ended and cannot run again. CoreAudio
++ * waits for it, but a stop that fails, as that of a device that is gone, may
++ * not have: io_lock waits then, and MIC (4 KB) is left to an IO thread that
++ * may still come.
++ */
 +static void mac_mic_stop(MacMic *mic)
 +{
++    OSStatus err = noErr;
++
 +    if (mic->proc) {
-+        AudioDeviceStop(mic->device, mic->proc);
++        err = AudioDeviceStop(mic->device, mic->proc);
 +        AudioDeviceDestroyIOProcID(mic->device, mic->proc);
++        os_unfair_lock_lock(&mic->io_lock);
++        mic->ended = true;
++        os_unfair_lock_unlock(&mic->io_lock);
 +    }
 +    if (mic->converter) {
 +        AudioConverterDispose(mic->converter);
 +    }
-+    free(mic);
++    if (!err) {
++        free(mic);
++    }
 +}
 +
 +static bool mac_mic_waits(const MacMicRefused *refused, AudioObjectID device)
