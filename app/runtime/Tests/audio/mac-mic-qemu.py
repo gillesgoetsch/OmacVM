@@ -12,7 +12,10 @@ In order: a start and its sound; QMP stop and cont, and the guest's own stop
 (the microphone must stop each time: macOS's privacy indicator); another
 default input while recording; a microphone that is gone, and one whose IO
 stops; a start that fails, the guest's other stream format, and a start that
-works (qemu.log must say so: omacvm check reads its last word). Then, with
+works (qemu.log must say so: omacvm check reads its last word); a microphone
+that goes on refusing to start, which is tried less and less often, while
+another input, a new recording and the loss of the old one wait for nothing.
+Then, with
 in.fixed-settings=off, where each new stream format ends QEMU's voice and
 makes another (in the app's VMs a voice lasts as long as QEMU): voices that end
 in the middle of a microphone's start; no microphone may be left running.
@@ -58,7 +61,7 @@ class Failed(Exception):
 
 
 class Machine:
-    def __init__(self, qemu, dylib, work, voices):
+    def __init__(self, qemu, dylib, work, start_ms, voices):
         self.work, self.seq = work, 0
         self.state("1")
         stub, ram = os.path.join(work, "stub.bin"), os.path.join(work, "ram")
@@ -69,7 +72,7 @@ class Machine:
         self.log = os.path.join(work, "qemu.log")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OMACVM_", "OMARCHY_SDL_"))}
         env.update(DYLD_INSERT_LIBRARIES=dylib, SLOWMIC_STATE=os.path.join(work, "state"),
-                   SLOWMIC_MS="100", SDL_AUDIODRIVER="dummy", SDL_AUDIO_DRIVER="dummy", OMACVM_LOGS=work)
+                   SLOWMIC_MS=str(start_ms), SDL_AUDIODRIVER="dummy", SDL_AUDIO_DRIVER="dummy", OMACVM_LOGS=work)
         self.proc = subprocess.Popen(
             [qemu, "-nodefaults", "-display", "none", "-machine", "virt,highmem=off,memory-backend=ram", "-accel", "hvf",
              "-cpu", "host", "-m", "16M", "-object", "memory-backend-file,id=ram,size=16M,share=on,mem-path=" + ram,
@@ -184,6 +187,7 @@ class Machine:
 
 
 STARTS, STOPPED = "slowmic: microphone 1 starts", "fake mic: microphone 1 stopped"
+STOPPED2, GONE = "fake mic: microphone 2 stopped", "the Mac's microphone is gone or stopped"
 
 
 def run(m):
@@ -191,7 +195,7 @@ def run(m):
     if m.count("starts"):
         raise Failed("a microphone started before the guest records")
     m.record(True)
-    m.silent(0.2, "until the microphone runs")
+    m.silent(0.3, "until the microphone runs")          # its start takes 0.5 s
     m.tone(2, "a recording")
     print("ok: a recording: silence until the microphone runs, then its sound")
 
@@ -223,8 +227,11 @@ def run(m):
     m.state("s")
     m.silent(2, "the microphone's IO stopped")
     m.until(STARTS, before + 1, 4, "the microphone's IO stopped")
+    time.sleep(1)                   # this start gives no sound: QEMU's next one comes after 5 s
     m.state("1")
     m.tone(9, "the microphone's IO again")
+    if m.count(GONE) != 2:          # the start under "s" gave no sound: not said again
+        raise Failed("qemu.log says %d times that the microphone is gone or stopped, not 2" % m.count(GONE))
     print("ok: a microphone that is gone, and one that stops: silence, then its sound again")
 
     m.record(False)
@@ -241,6 +248,44 @@ def run(m):
     if m.last_word() != "works again":
         raise Failed("the microphone records, and the last word in qemu.log is %r" % m.last_word())
     print("ok: a start that fails, the guest's other format, a start that works: qemu.log says so")
+
+    # Refused starts wait 1, 2, 4, then 8 s; what must not wait has to come in the last of these.
+    def refused(starts_before):
+        m.until(STARTS, starts_before + 1, 3, "a microphone that refuses")
+        first = time.monotonic()
+        m.until(STARTS, starts_before + 4, 20, "a microphone that refuses")
+        last = time.monotonic()
+        if last - first < 6.5:
+            raise Failed("a microphone that refuses was started 4 times in %.1f s" % (last - first))
+        return last + 7.5, last - first
+
+    def not_waited(due, what):
+        if time.monotonic() > due:
+            raise Failed(what + " waited for the refused microphone's next start")
+
+    m.record(False)
+    m.state("f")
+    before = m.count(STARTS)
+    m.record(True)
+    due, took = refused(before)
+    m.state("2")
+    m.hears(20000, 26000, 9, "another input while one is refused")
+    not_waited(due, "another input")
+    before = m.count(STARTS)
+    m.state("f")
+    due, _ = refused(before)
+    m.hears(20000, 26000, 1, "the old input while the new one is refused")
+    stopped = m.count(STOPPED2)
+    m.state("g")
+    m.until(STOPPED2, stopped + 1, 9, "the old input's IO stopped while the new one is refused")
+    not_waited(due, "the loss of the old input")
+    before = m.count(STARTS)
+    m.record(False)
+    m.record(True)
+    m.until(STARTS, before + 1, 9, "a new recording after refused starts")
+    not_waited(due, "a new recording")
+    print("ok: a microphone that refuses: started 4 times in %.1f s; another input, the old one's loss and a new "
+          "recording did not wait for its next start" % took)
 
 
 def run_closing(m):
@@ -265,11 +310,11 @@ def main():
     ap.add_argument("--qemu", required=True)
     ap.add_argument("--mic", required=True, help="slow-capture-start.c, built")
     args = ap.parse_args()
-    for case, voices in ((run, ""), (run_closing, ",in.fixed-settings=off")):
+    for case, start_ms, voices in ((run, 500, ""), (run_closing, 100, ",in.fixed-settings=off")):
         with tempfile.TemporaryDirectory(prefix="mac-mic-", dir="/tmp") as work:
             m, problem = None, None
             try:
-                m = Machine(args.qemu, args.mic, work, voices)
+                m = Machine(args.qemu, args.mic, work, start_ms, voices)
                 case(m)
             except (Failed, OSError) as error:
                 problem = str(error)

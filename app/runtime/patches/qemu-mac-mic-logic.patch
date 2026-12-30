@@ -6,7 +6,8 @@ device, with no QEMU or SDL in it: the device by name or the Mac's default
 input, its sound converted to the guest's format (AudioConverter; one channel
 is heard left and right, two streams of one channel are left and right), and
 whether a recording has to start again (another default input, another format,
-a device that is gone or whose IO stopped by itself).
+a device that is gone or whose IO stopped by itself) or has to wait first (one
+that CoreAudio refused).
 
 Why: see qemu-mac-mic.patch, which uses it.
 
@@ -15,7 +16,7 @@ Test: app/runtime/Tests/audio/test-mac-mic.sh (CI) runs
 app/runtime/Tests/audio/test-mac-mic.c against this header.
 --- /dev/null
 +++ b/audio/omacvm-mac-mic.h
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,422 @@
 +/* SPDX-License-Identifier: MIT */
 +/*
 + * OmacVM: the Mac's microphone, straight from CoreAudio's devices.
@@ -34,6 +35,7 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +
 +#include <AudioToolbox/AudioToolbox.h>
 +#include <CoreAudio/CoreAudio.h>
++#include <os/lock.h>
 +#include <stdbool.h>
 +#include <stdint.h>
 +#include <stdlib.h>
@@ -56,11 +58,25 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    void *opaque;
 +    uint64_t started_at;                /* ns, when the start returned */
 +    _Atomic uint64_t heard_at;          /* ns, the last sound; 0: none yet */
++    os_unfair_lock io_lock;             /* held while the IO thread is here */
++    bool ended;                         /* under io_lock: no sound any more */
 +    /* The IO thread's: */
 +    UInt32 cycle;                       /* an IO cycle, in wanted frames */
 +    const AudioBufferList *input;       /* not yet given to the converter */
 +    _Alignas(16) uint8_t out[4096];
 +};
++
++/*
++ * The last start that CoreAudio refused. Many in a row may leave coreaudiod
++ * itself silent (#548), so the same microphone is not started again for 1, 2,
++ * 4, 8, then 16 s. Another one is at once, and one that was gone meanwhile.
++ */
++typedef struct MacMicRefused {
++    AudioObjectID device;
++    OSStatus err;
++    unsigned times;                     /* in a row, up to 5; 0: no wait */
++    uint64_t at;                        /* ns */
++} MacMicRefused;
 +
 +/* The converter has all of this IO cycle's sound. */
 +#define MAC_MIC_CYCLE_DONE 'done'
@@ -211,19 +227,14 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    return noErr;
 +}
 +
-+static OSStatus mac_mic_io(AudioObjectID device, const AudioTimeStamp *now,
-+                           const AudioBufferList *input,
-+                           const AudioTimeStamp *input_time,
-+                           AudioBufferList *output,
-+                           const AudioTimeStamp *output_time, void *opaque)
++static void mac_mic_cycle(MacMic *mic, const AudioBufferList *input)
 +{
-+    MacMic *mic = opaque;
 +    UInt32 frames;
 +    OSStatus err;
 +
 +    if (!input || input->mNumberBuffers < mac_mic_buffers(mic) ||
 +        !input->mBuffers[0].mData || !input->mBuffers[0].mDataByteSize) {
-+        return noErr;
++        return;
 +    }
 +    mic->heard_at = mac_mic_now();
 +    mic->cycle = input->mBuffers[0].mDataByteSize / mic->format.mBytesPerFrame *
@@ -242,30 +253,80 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +                       frames * mic->want.mBytesPerFrame);
 +        }
 +    } while (!err && frames);
++}
++
++static OSStatus mac_mic_io(AudioObjectID device, const AudioTimeStamp *now,
++                           const AudioBufferList *input,
++                           const AudioTimeStamp *input_time,
++                           AudioBufferList *output,
++                           const AudioTimeStamp *output_time, void *opaque)
++{
++    MacMic *mic = opaque;
++
++    os_unfair_lock_lock(&mic->io_lock);
++    if (!mic->ended) {
++        mac_mic_cycle(mic, input);
++    }
++    os_unfair_lock_unlock(&mic->io_lock);
 +    return noErr;
 +}
 +
-+/* Returns once the sound callback has ended and cannot run again. */
++/*
++ * Returns once the sound callback has ended and cannot run again. CoreAudio
++ * waits for it, but a stop that fails, as that of a device that is gone, may
++ * not have: io_lock waits then, and MIC (4 KB) is left to an IO thread that
++ * may still come.
++ */
 +static void mac_mic_stop(MacMic *mic)
 +{
++    OSStatus err = noErr;
++
 +    if (mic->proc) {
-+        AudioDeviceStop(mic->device, mic->proc);
++        err = AudioDeviceStop(mic->device, mic->proc);
 +        AudioDeviceDestroyIOProcID(mic->device, mic->proc);
++        os_unfair_lock_lock(&mic->io_lock);
++        mic->ended = true;
++        os_unfair_lock_unlock(&mic->io_lock);
 +    }
 +    if (mic->converter) {
 +        AudioConverterDispose(mic->converter);
 +    }
-+    free(mic);
++    if (!err) {
++        free(mic);
++    }
++}
++
++static bool mac_mic_waits(const MacMicRefused *refused, AudioObjectID device)
++{
++    return refused->times && device == refused->device &&
++           mac_mic_now() - refused->at < NSEC_PER_SEC << (refused->times - 1);
++}
++
++static void mac_mic_refuse(MacMicRefused *refused, AudioObjectID device,
++                           OSStatus err)
++{
++    if (device != refused->device) {
++        refused->times = 0;
++    }
++    if (refused->times < 5) {
++        refused->times++;
++    }
++    refused->device = device;
++    refused->err = err;
++    refused->at = mac_mic_now();
 +}
 +
 +/*
 + * Records from the input device NAME, or from the Mac's default input when
 + * NAME is NULL or gone. Blocks until the device runs, for as long as CoreAudio
 + * takes; the first sound can come before it returns. NULL on failure: *step
-+ * says what failed, *err with which error (0: the Mac has no microphone).
++ * says what failed, *err with which error (0: the Mac has no microphone). A
++ * microphone that refused and is not due yet is not started: this fails as the
++ * last start did. Ask every second, so another one is found soon.
 + */
 +static MacMic *mac_mic_start(const char *name,
 +                             const AudioStreamBasicDescription *want,
++                             MacMicRefused *refused,
 +                             MacMicSound *sound, void *opaque,
 +                             const char **step, OSStatus *err)
 +{
@@ -284,6 +345,12 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    if (!mic->device || !mac_mic_format(mic->device, &mic->format)) {
 +        *step = "no microphone";
 +        *err = noErr;
++        refused->times = 0;
++        goto fail;
++    }
++    if (mac_mic_waits(refused, mic->device)) {
++        *step = "AudioDeviceStart";
++        *err = refused->err;
 +        goto fail;
 +    }
 +
@@ -320,8 +387,10 @@ app/runtime/Tests/audio/test-mac-mic.c against this header.
 +    *step = "AudioDeviceStart";
 +    *err = AudioDeviceStart(mic->device, mic->proc);
 +    if (*err) {
++        mac_mic_refuse(refused, mic->device, *err);
 +        goto fail;
 +    }
++    refused->times = 0;
 +    mic->started_at = mac_mic_now();
 +    return mic;
 +

@@ -7,7 +7,10 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <unistd.h>
 
 enum { SYSTEM = kAudioObjectSystemObject, MIC_A = 10, MIC_B = 20, SPEAKER = 30 };
 
@@ -15,8 +18,8 @@ static AudioObjectID default_input;
 static bool alive, running, two_streams, second_disabled;
 static uint64_t uptime;
 static AudioStreamBasicDescription format;
-static OSStatus start_error;
-static int start_cycles, stops, destroys;
+static OSStatus start_error, stop_error;
+static int start_cycles, starts, stops, destroys;
 static AudioDeviceIOProc io;
 static void *io_opaque;
 static unsigned long fed;
@@ -104,6 +107,7 @@ static OSStatus fake_create(AudioObjectID device, AudioDeviceIOProc proc,
 static OSStatus fake_start(AudioObjectID device, AudioDeviceIOProcID id)
 {
     (void)id;
+    starts++;
     for (int i = 0; !start_error && i < start_cycles; i++) {
         cycle(device, 512);
     }
@@ -115,7 +119,7 @@ static OSStatus fake_stop(AudioObjectID device, AudioDeviceIOProcID id)
     (void)device;
     (void)id;
     stops++;
-    return noErr;
+    return stop_error;
 }
 
 static OSStatus fake_destroy(AudioObjectID device, AudioDeviceIOProcID id)
@@ -143,6 +147,9 @@ static uint64_t fake_uptime(clockid_t clock)
 static int failures;
 static int16_t heard[2 * 3 * 48000];
 static size_t heard_frames;
+static MacMicRefused refused;
+static OSStatus failed;     /* what the last start gave back */
+static atomic_bool slow, in_sound;
 
 static void expect(bool ok, const char *what)
 {
@@ -158,9 +165,14 @@ static void sound(void *opaque, MacMic *mic, const void *buf, size_t len)
         memcpy(heard + heard_frames * 2, buf, len);
         heard_frames += len / 4;
     }
+    if (slow) {
+        in_sound = true;
+        usleep(200000);
+        in_sound = false;
+    }
 }
 
-static MacMic *start(const char *name, double rate, UInt32 channels)
+static MacMic *start_again(const char *name)
 {
     /* What the guest's sound card records: 48 kHz, 16 bit, stereo. */
     const AudioStreamBasicDescription want = {
@@ -169,16 +181,42 @@ static MacMic *start(const char *name, double rate, UInt32 channels)
         4, 1, 4, 2, 16, 0
     };
     const char *step;
-    OSStatus err;
 
+    return mac_mic_start(name, &want, &refused, sound, NULL, &step, &failed);
+}
+
+static MacMic *start(const char *name, double rate, UInt32 channels)
+{
     format = (AudioStreamBasicDescription) {
         rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked,
         4 * channels, 1, 4 * channels, channels, 32, 0
     };
     uptime += 100 * NSEC_PER_SEC;
     fed = heard_frames = 0;
-    stops = destroys = 0;
-    return mac_mic_start(name, &want, sound, NULL, &step, &err);
+    starts = stops = destroys = 0;
+    refused.times = 0;
+    return start_again(name);
+}
+
+/* QEMU asks every second while the VM records. How often the device started. */
+static int starts_in(int seconds)
+{
+    starts = 0;
+    for (int i = 0; i < seconds; i++) {
+        uptime += NSEC_PER_SEC;
+        if (start_again(NULL)) {
+            break;
+        }
+    }
+    return starts;
+}
+
+/* An IO cycle on a thread of its own, as CoreAudio's. */
+static void *io_thread(void *unused)
+{
+    (void)unused;
+    cycle(MIC_A, 512);
+    return NULL;
 }
 
 /* The loudest sample of a channel, and the largest step between two. */
@@ -335,8 +373,50 @@ int main(void)
 
     start_error = kAudioHardwareNotRunningError;
     expect(!start(NULL, 48000, 1) && destroys == 1, "a start that fails");
+    expect(starts_in(1) == 1 && starts_in(1) == 0 && starts_in(1) == 1 &&
+           starts_in(3) == 0 && starts_in(1) == 1 && starts_in(7) == 0 &&
+           starts_in(1) == 1 && starts_in(15) == 0 && starts_in(1) == 1,
+           "one that CoreAudio refuses: again after 1, 2, 4, 8 and 16 s");
+    expect(starts_in(15) == 0 && failed == start_error && starts_in(1) == 1 &&
+           starts_in(160) == 10, "... then every 16 s, with the same error");
+    default_input = MIC_B;
+    expect(starts_in(1) == 1, "... another default input: at once");
+    default_input = MIC_A;
+    expect(starts_in(1) == 1 && starts_in(1) == 1 && starts_in(1) == 0,
+           "... and the first one again: at once, then after 1 and 2 s");
+    default_input = kAudioObjectUnknown;
+    expect(starts_in(1) == 0 && failed == noErr, "... it is gone");
+    default_input = MIC_A;
+    expect(starts_in(1) == 1, "... and back: at once");
+    start_error = noErr;
+    expect(starts_in(1) == 1 && !refused.times, "... a start that works");
+    start_error = kAudioHardwareNotRunningError;
     default_input = kAudioObjectUnknown;
     expect(!start(NULL, 48000, 1) && destroys == 0, "a Mac without a microphone");
+    expect(starts_in(60) == 0 && !refused.times,
+           "... is looked at every second, and nothing starts");
+
+    /* A device that is gone: the stop fails and has not waited. */
+    pthread_t thread;
+    size_t before;
+
+    start_error = noErr;
+    default_input = MIC_A;
+    stop_error = kAudioHardwareBadDeviceError;
+    mic = start(NULL, 48000, 1);
+    slow = true;
+    pthread_create(&thread, NULL, io_thread, NULL);
+    while (!in_sound) {
+        usleep(1000);
+    }
+    mac_mic_stop(mic);
+    expect(!in_sound && destroys == 1,
+           "a stop that fails: the sound callback has ended all the same");
+    pthread_join(thread, NULL);
+    before = heard_frames;
+    cycle(MIC_A, 512);
+    expect(heard_frames == before, "... and an IO cycle after it gives none");
+    stop_error = noErr;
 
     printf("%d failed\n", failures);
     return failures != 0;

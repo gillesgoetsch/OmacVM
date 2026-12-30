@@ -7,7 +7,8 @@
 // character of the file SLOWMIC_STATE changes it while the VM runs:
 //   1  the first microphone (also without the file)
 //   2  a second, louder one is the default input
-//   f  the microphone fails to start
+//   f  the first microphone is the default input and fails to start
+//   g  the same, and the IO of the second one stops
 //   0  the Mac has no microphone, and one that records is gone
 //   s  the IO of a running microphone stops, and nobody is told; from "1" on,
 //      the next start works again
@@ -34,9 +35,10 @@
 //
 // Expected: record-gap.py in the VM finds no gap in the playback. A recording
 // is silent until the microphone runs, and again while it is gone; after "0"
-// or "f" the sound comes back within about a second of "1", and after "s"
-// about two seconds after it stopped, or five later if "1" came after QEMU's
-// new start. With SLOWMIC_MS=7000 qemu.log says "did not start within 5
+// the sound comes back within about a second of "1", after "f" with QEMU's next
+// start (1, 2, 4, 8, then 16 s after the last one), and after "s" about two
+// seconds after it stopped, or five later if "1" came after QEMU's new start.
+// With SLOWMIC_MS=7000 qemu.log says "did not start within 5
 // seconds", then "started late".
 #include "fake-mic.h"
 #include <math.h>
@@ -68,7 +70,8 @@ static OSStatus fake_mic_start(int n)
 
     fprintf(stderr, "slowmic: microphone %d starts\n", n + 1);
     usleep((useconds_t)(ms ? atoi(ms) : 400) * 1000);
-    return state() == 'f' ? kAudioHardwareNotRunningError : noErr;
+    return n == 0 && (state() == 'f' || state() == 'g') ?
+           kAudioHardwareNotRunningError : noErr;
 }
 
 __attribute__((constructor)) static void rate(void)
@@ -89,5 +92,5 @@ static bool fake_mic_sound(int n, float *sound, int frames)
         sound[2 * i] = sound[2 * i + 1] = 0.05f + (n ? 0.7f : 0.3f) *
             (float)cos(2 * M_PI * 1000 * at[n] / fake_mic_rate);
     }
-    return c != 's' && c != '0';
+    return c != 's' && c != '0' && !(c == 'g' && n == 1);
 }

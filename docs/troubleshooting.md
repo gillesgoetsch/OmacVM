@@ -2189,9 +2189,11 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   current input at once. If its sound stops by itself, QEMU restarts it after
   1 s when macOS says it stopped, or after 5 s without sound when macOS still
   says it is running. Both log `the Mac's microphone is gone or stopped;
-  starting it again` in `qemu.log`. If a start fails, QEMU retries every
-  second. Meanwhile the VM records silence. If a new input cannot start, the
-  old one keeps recording.
+  starting it again` in `qemu.log`, once until sound arrives. If macOS refuses
+  a start, QEMU tries that microphone again after 1, 2, 4 and 8 seconds, then
+  every 16. Another input, or a new recording in the VM, is tried at once.
+  Meanwhile the VM records silence. If a new input cannot start, the old one
+  keeps recording.
 - **Not covered:** a Bluetooth headset that is also the Mac's microphone.
   macOS switches the headset to call mode when recording. You still hear that.
   Choose another microphone in System Settings › Sound › Input.

@@ -607,8 +607,9 @@ patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libs
 # Closes go off the main loop: with a content filter on the Mac (Little Snitch),
 # close() waits up to 1 s and froze the VM (Tests/net/test-slirp-close-stall.sh).
 patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-deferred-close.patch"
-# The guest leaves QEMU its last descriptors: closes that wait keep theirs, and
-# without any the host forwards (SSH) and the main loop fail (same test).
+# The guest leaves QEMU its last descriptors: closes that wait for a queue keep
+# theirs, and without any the host forwards (SSH) and the main loop fail (same
+# test).
 patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-socket-reserve.patch"
 tar -xzf "$qemu_archive" -C "$source_parent"
 tar -xzf "$virgl_archive" -C "$source_parent"
