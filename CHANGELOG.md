@@ -30,6 +30,14 @@ app update; the guest parts come with Update VM.
   speed and clicked on a light tap. The copies now get the trackpad's settings.
 - **Natural scrolling switched on the Mac reaches a running VM** (#905 by @rubas) within a couple of
   seconds. Before, slow scrolling kept the old direction until the VM connected again.
+- **3 and 4 fingers switch workspaces on new VMs with Omarchy 4.6** and follow your fingers, as on
+  every other VM. Omarchy 4.6 brings trackpad gestures of its own, and on a new VM they took over:
+  3 fingers switched only once lifted and the other way round, 4 fingers and a Magic Mouse's swipe moved
+  the window along, and 4 fingers down made it full screen instead of closing Mission Control. Omarchy's
+  swipes up and down stay, a gesture line of your own in `~/.config/hypr` wins over Omarchy's, and
+  `omacvm check` says which fingers switch workspaces. VMs updated from Omarchy 4.5 had kept theirs;
+  docs/features.md says how to switch Omarchy's new up and down on there.
+- **Trackpad settings count right after Update VM**: some could stay without effect until the next login.
 - **`omacvm check` sees short freezes** (#829, #912): freezes of the VM between 0.3 and 2 seconds were
   not counted, so it said "no stall seen". It now warns when there were 6 or more in ten minutes, and
   names what held the VM.
