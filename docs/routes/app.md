@@ -1220,11 +1220,12 @@ user can write there; without a share it does nothing (18 ms) and leaves no
 
 Omarchy's disk is btrfs, which its update snapshots need. btrfs copies a
 block before it changes it and compresses what it writes, and that costs
-most where files change in place: databases, build trees, container and VM
-images. A VM built with a home disk keeps the system on btrfs and has
-`/home` on a second disk, on xfs: in our tests about 2.7 times the synced
-writes a second, 1.5 to 2.2 times the transactions of a PostgreSQL benchmark, and a
-file rewritten at random stays in 2 pieces instead of 885,849
+most where files change in place: databases, container and VM images. A VM
+built with a home disk keeps the system on btrfs and has `/home` on a second
+disk, on xfs. On a Mac mini M4 that gave 1.1 to 1.7 times the synced 4 KiB
+writes a second and 1.4 to 1.8 times the transactions of a PostgreSQL
+benchmark; an M4 Pro's gain was larger. A file rewritten at random stayed in
+one piece instead of thousands
 ([ADR 0077](../adr/0077-home-on-its-own-disk.md) has the numbers). Work
 that waits on the CPU (git clone, a compile) is the same on both.
 
