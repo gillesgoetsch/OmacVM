@@ -36,7 +36,7 @@ case $1 in
           [[ $p == --noconfirm ]] && continue
           line=$(awk -v n="$p" '$1 == n' "$sync"); [[ -n $line ]] || { echo "error: target not found: $p" >&2; exit 1; }
           set -- $line; echo "$1 $2"; shift 2
-          for d in "$@"; do [[ $d == ~* ]] && continue; s=$(ver "$d" "$sync"); [[ $(ver "$d" "$db") == "$s" ]] || echo "$d $s"; done
+          for d in "$@"; do [[ $d == ~* ]] && continue; s=$(ver "$d" "$sync"); [[ -n $s ]] || continue; i=$(ver "$d" "$db"); [[ -z $i || $(vercmp "$s" "$i") == 1 ]] && echo "$d $s"; done
         done
         exit 0
       fi
@@ -49,6 +49,8 @@ case $1 in
         grep -v "^$p " "$db" > "$db.n"; echo "$p $s" >> "$db.n"; mv "$db.n" "$db"; done ;;
   -Sl) while read -r n v _; do i=$(ver "$n" "$db"); echo "extra $n $v${i:+ [installed${i/#/: }]}" |
          sed 's/ \[installed: '"$v"'\]$/ [installed]/' | loc; done < "$sync" ;;
+  -Qu) rc=1; while read -r n v _; do i=$(ver "$n" "$db"); [[ -n $i ]] || continue
+         [[ $(vercmp "$v" "$i") == 1 ]] && { echo "$n $i -> $v"; rc=0; }; done < "$sync"; exit $rc ;;
   -Si) shift; for p in "$@"; do set -- $(awk -v n="$p" '$1 == n' "$sync"); shift 2
          { echo "Name            : $p"; echo "Depends On      : ${*//\~/}"; } | loc; done ;;
   -U) shift; echo "pacman -U $*" >> "$T/calls"
@@ -57,6 +59,17 @@ case $1 in
         grep -v "^$n " "$db" > "$db.n"; echo "$n $v" >> "$db.n"; mv "$db.n" "$db"; done ;;
   *) echo "pacman stand-in: $*" >&2; exit 1 ;;
 esac
+EOF
+cat > "$T/bin/vercmp" <<'EOF'
+#!/usr/bin/env python3
+import re, sys
+def key(v):
+    e, _, v = v.rpartition(":")
+    v, _, r = v.partition("-")
+    num = lambda s: [int(x) for x in re.findall(r"\d+", s)]
+    return (int(e or 0), num(v), num(r))
+a, b = key(sys.argv[1]), key(sys.argv[2])
+print((a > b) - (a < b))
 EOF
 # The GBM test: Mesa 26.2.4 needs LLVM 23 (libLLVM.so.23.1), as Arch Linux ARM's does.
 cat > "$T/bin/gbmtest" <<'EOF'
@@ -118,6 +131,25 @@ vm; printf '%s\n' "llvm-libs 23.1.1-1" >> "$T/db"; grep -v '^llvm-libs 22' "$T/d
 out=$("$P" lldb 2>&1); rc=$?
 [[ $rc == 0 && $(cat "$T/calls") == "pacman -S --noconfirm lldb" ]] && pass "the same once LLVM is up to date: installed" ||
   fail "lldb with LLVM 23: rc $rc, calls '$(cat "$T/calls")', said '$out'"
+
+# #910: an older copy of an installed package in a lower-priority repo (core's
+# expat 2.10.0-1 beside Omarchy's 2.11.0-1) is no update waiting: opencl-mesa,
+# which depends on it, installs.
+vm; printf '%s\n' "expat 2.11.0-1" > "$T/db"
+printf '%s\n' "expat 2.10.0-1" "opencl-mesa 1:26.3.1-3 expat" > "$T/sync"
+out=$("$P" opencl-mesa 2>&1); rc=$?
+[[ $rc == 0 && $(cat "$T/calls") == "pacman -S --noconfirm opencl-mesa" ]] &&
+  pass "installed expat newer than the package list's copy (#910): not waiting, opencl-mesa installed" ||
+  fail "#910 older copy in the list: rc $rc, calls '$(cat "$T/calls")', said '$out'"
+
+# The other way: a real waiting update beside the older copy is still refused,
+# and only it is named.
+vm; printf '%s\n' "expat 2.11.0-1" "llvm-libs 22.1.8-2" > "$T/db"
+printf '%s\n' "expat 2.10.0-1" "llvm-libs 23.1.1-1" "newpkg 1.0-1 expat llvm-libs" > "$T/sync"
+out=$("$P" newpkg 2>&1); rc=$?
+[[ $rc == 3 && ! -s $T/calls && $out == *"llvm-libs 22.1.8-2 -> 23.1.1-1"* && $out != *expat* ]] &&
+  pass "an older copy beside a waiting update: refused for the waiting one only (#910)" ||
+  fail "#910 mixed: rc $rc, calls '$(cat "$T/calls")', said '$out'"
 
 # A package list older than the mirrors (a fresh prebuilt VM a day later): the
 # downloads are 404s; it says to update the system, not just "pacman failed".
@@ -432,17 +464,6 @@ ours=$(cd "$V" && bash -c 'source ./PKGBUILD && echo "$epoch:$pkgver-$pkgrel"')
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/chown"
 printf '#!/bin/bash\nwhile [[ $1 != -- ]]; do shift; done; shift; exec "$@"\n' > "$T/bin/runuser"
 printf '#!/bin/bash\n: > "$PKGDEST/omacvm-vulkan-virtio-%s-aarch64.pkg.tar.zst"\n' "$ours" > "$T/bin/makepkg"
-cat > "$T/bin/vercmp" <<'EOF'
-#!/usr/bin/env python3
-import re, sys
-def key(v):
-    e, _, v = v.rpartition(":")
-    v, _, r = v.partition("-")
-    num = lambda s: [int(x) for x in re.findall(r"\d+", s)]
-    return (int(e or 0), num(v), num(r))
-a, b = key(sys.argv[1]), key(sys.argv[2])
-print((a > b) - (a < b))
-EOF
 chmod +x "$T/bin/"*
 tools=$(cd "$V" && bash -c 'source ./PKGBUILD; printf "%s\n" base-devel "${depends[@]}" "${makedepends[@]}"' | sort -u)
 prebuilt() {   # VERSION of the distro's vulkan-virtio on the mirrors. Installed = package list = the image's
