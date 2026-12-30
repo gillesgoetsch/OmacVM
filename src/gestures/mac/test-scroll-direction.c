@@ -21,17 +21,18 @@ static void check(int ok, const char *what) {
   if (!ok) fail = 1;
 }
 
-// One capture check (the helper's timer), then the "O" lines the guest got: how many, and the last one's direction.
+// The "O" lines the guest got since the last time: how many, and the last one's direction.
 static int lines, natural;
-static void look(void) {
+static void hear(void) {
   char buf[4096];
-  updateCapture(NULL, NULL);
   ssize_t n = read(peer, buf, sizeof buf - 1);
   buf[n > 0 ? n : 0] = 0;
   lines = 0; natural = -1;
   for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n"))
     if (sscanf(l, "O %d", &natural) == 1) lines++;
 }
+// One capture check (the helper's timer), then what the guest got.
+static void look(void) { updateCapture(NULL, NULL); hear(); }
 
 static void set(const char *value) {
   char cmd[256];
@@ -39,7 +40,10 @@ static void set(const char *value) {
   if (system(cmd) != 0) check(0, "defaults write");
 }
 
+static int allPerms(void) { return PERM_AX | PERM_IM | PERM_POST; }   // not this Mac's own answers
+
 int main(void) {
+  permFn = allPerms;
   int sv[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { perror("socketpair"); return 1; }
   peer = sv[1]; fcntl(peer, F_SETFL, O_NONBLOCK);
@@ -55,5 +59,15 @@ int main(void) {
   check(lines == 0, "... once");
   set("true"); look();
   check(lines == 1 && natural == 1, "on again: the guest hears it");
+
+  // Switched while no VM is connected: the next one hears it with its connection.
+  clients[0].fd = -1;
+  set("false"); look();
+  check(lines == 0, "off with no VM connected: nobody to tell");
+  addClient(sv[0], NET_APP, "127.0.0.1", 1, 1, "Omarchy");
+  hear();
+  check(lines == 1 && natural == 0, "... a VM that connects then: told with its connection");
+  look();
+  check(lines == 0, "... and not again by the next look");
   return fail;
 }
