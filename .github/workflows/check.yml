@@ -91,6 +91,9 @@ jobs:
       - name: Touch ID turned on says ready (apply), what is missing (check on the Mac and in the VM)
         run: src/tests/touchid-ready.sh
 
+      - name: omacvm check says what the Bridge itself finds (#884)
+        run: src/tests/bridge-lookup.sh
+
       - name: Update parts cover src/
         run: python3 src/release/manifest.py parts > /dev/null
 
