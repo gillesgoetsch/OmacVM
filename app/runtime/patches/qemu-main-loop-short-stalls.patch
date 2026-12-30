@@ -1,0 +1,326 @@
+From: OmacVM
+Subject: [PATCH] main-loop: count the stalls the watchdog is too slow for
+
+What: the main loop itself counts its stretches with the BQL (held, or waited
+for; not a GPU run without it) of 0.3 s or more that the stall watchdog did not
+log (it does from 2 s on), and logs/vm-stalls says so:
+  short_stalls=16
+  short_longest_ms=1004
+  short_most_10min=16
+  short_last_where=close (from tcp_close)
+omacvm check warns when there were 6 or more in ten minutes (src/cmd/check.sh);
+fewer are ordinary (a VM starting, a display changing) and only named. The note
+in the VM, the app menu and qemu.log stay as they are.
+
+Cost: while nothing stalls, the main loop reads its clock twice per turn where
+it read it once, but the cheaper one (CLOCK_UPTIME_RAW, 8 ns; get_clock() took
+17), and twice per GPU run. No timer: only for a minute after a short stall the
+watchdog wakes every 250 ms, to see where the next one is. That clock also
+stands still while the Mac sleeps, so a sleep is no stall any more.
+
+Why: with a firewall on the Mac that held up close(), the VM froze for 1 s
+several times a minute, and omacvm check said "no stall seen this run" (#912).
+
+Also: a place in libslirp is named as one in QEMU or virglrenderer is.
+
+Upstream: not applicable (OmacVM's watchdog).
+Test: app/runtime/Tests/vcpu/test-vcpu-stall.sh (the count and the text, CI and
+the build), app/runtime/Tests/net/test-slirp-udp-stall.sh, case short (a real
+QEMU), src/tests/vm-stalls.sh (the check's line).
+
+diff --git a/include/qemu/omacvm-stall.h b/include/qemu/omacvm-stall.h
+--- a/include/qemu/omacvm-stall.h
++++ b/include/qemu/omacvm-stall.h
+@@ -38,6 +38,10 @@
+ #define OMACVM_STALL_REPORT_NS 1000000000LL     /* episodes this long get a line */
+ #define OMACVM_STALL_STILL_NS 10000000000LL     /* the first "still" line ... */
+ #define OMACVM_STALL_AGAIN_NS 30000000000LL     /* ... then every 30 s */
++#define OMACVM_STALL_SHORT_NS 300000000LL       /* the main loop's short stalls */
++#define OMACVM_STALL_SHORT_SPAN_NS 600000000000LL /* counted per ten minutes */
++#define OMACVM_STALL_SHORT_LOOK_NS 60000000000LL /* for this long after one the watchdog
++                                                 * looks every 250 ms where the next is */
+ 
+ /* Mach thread run states (thread_basic_info.run_state) */
+ enum {
+@@ -158,6 +162,10 @@
+     unsigned main_stalls;           /* ... outside one: with the BQL, or waiting for it */
+     int64_t main_longest_ms;
+     char main_last_where[128];
++    unsigned short_stalls;          /* ... and shorter ones, of 0.3 s or more */
++    int64_t short_longest_ms;
++    unsigned short_most;            /* the most of them in ten minutes */
++    char short_last_where[128];     /* of the last one that was looked at */
+ } OmacvmStallStatus;
+ 
+ static inline void omacvm_stall_reset(OmacvmStallMonitor *m)
+@@ -557,14 +565,19 @@
+              "gpu_last_where=%s\n"
+              "main_stalls=%u\n"
+              "main_longest_ms=%lld\n"
+-             "main_last_where=%s\n",
++             "main_last_where=%s\n"
++             "short_stalls=%u\n"
++             "short_longest_ms=%lld\n"
++             "short_most_10min=%u\n"
++             "short_last_where=%s\n",
+              st->stalls, (long long)st->longest_ms, omacvm_stall_cause_name(st->longest_cause),
+              (long long)st->last_ms, omacvm_stall_cause_name(st->last_cause), st->last_vcpus,
+              (long long)st->last_at, (unsigned long long)st->last_vm_mb,
+              (unsigned long long)st->last_free_mb,
+              (unsigned long long)st->last_compressed_mb, st->gpu_stalls,
+              (long long)st->gpu_longest_ms, st->gpu_last_where, st->main_stalls,
+-             (long long)st->main_longest_ms, st->main_last_where);
++             (long long)st->main_longest_ms, st->main_last_where, st->short_stalls,
++             (long long)st->short_longest_ms, st->short_most, st->short_last_where);
+ }
+ 
+ /*
+@@ -630,9 +643,11 @@
+     OmacvmStallStatus st;
+     unsigned changes;               /* updates so far */
+     unsigned taken;                 /* the update the last copy to write had */
++    int64_t short_from;             /* these ten minutes began, with a short stall */
++    unsigned short_count;           /* the short stalls since */
+ } OmacvmStallStore;
+ 
+-#define OMACVM_STALL_STORE_INIT { PTHREAD_MUTEX_INITIALIZER, { 0 }, 1, 0 }
++#define OMACVM_STALL_STORE_INIT { PTHREAD_MUTEX_INITIALIZER, { 0 }, 1, 0, 0, 0 }
+ 
+ /* The watchdog's thread: a vCPU episode that just ended. */
+ static inline void omacvm_stall_store_vcpus(OmacvmStallStore *s, const OmacvmStallMonitor *m,
+@@ -654,7 +669,36 @@
+         omacvm_stall_status_gpu(&s->st, ms, where);
+     } else {
+         omacvm_stall_status_main(&s->st, ms, where);
++    }
++    s->changes++;
++    pthread_mutex_unlock(&s->lock);
++}
++
++/*
++ * The main loop: it held the BQL (or waited for it) for MS, too short for the
++ * watchdog, until NOW; WHERE if the watchdog saw it, else NULL. One of these
++ * is a hitch nobody notices; the count in ten minutes tells whether the VM
++ * hangs again and again (#912: a firewall held up close(), 16 times in 7
++ * minutes). The ten minutes begin with a short stall, so a burst is in one.
++ */
++static inline void omacvm_stall_store_short(OmacvmStallStore *s, int64_t ms,
++                                            const char *where, int64_t now)
++{
++    pthread_mutex_lock(&s->lock);
++    s->st.short_stalls++;
++    if (ms > s->st.short_longest_ms) {
++        s->st.short_longest_ms = ms;
+     }
++    if (where && *where) {
++        omacvm_stall_where_copy(s->st.short_last_where, sizeof(s->st.short_last_where), where);
++    }
++    if (!s->short_count || now - s->short_from > OMACVM_STALL_SHORT_SPAN_NS) {
++        s->short_from = now;
++        s->short_count = 0;
++    }
++    if (++s->short_count > s->st.short_most) {
++        s->st.short_most = s->short_count;
++    }
+     s->changes++;
+     pthread_mutex_unlock(&s->lock);
+ }
+diff --git a/util/main-loop.c b/util/main-loop.c
+--- a/util/main-loop.c
++++ b/util/main-loop.c
+@@ -301,12 +301,14 @@
+  * than 2 s, a watchdog thread logs once where the main loop thread is (on
+  * macOS its stack, read while it is suspended for a moment), and the main
+  * loop logs how long it was gone when it comes back. Nothing is changed or
+- * aborted: it only leaves a trace for frozen-VM reports.
++ * aborted: it only leaves a trace for frozen-VM reports. Stretches with the
++ * BQL (or waiting for it) of 0.3 s up to that are only counted, by the main
++ * loop itself, for logs/vm-stalls (short_*).
+  * OMACVM_STALL_WATCHDOG=0 turns it off.
+  *
+- * Threading: main_loop_busy_since, main_loop_has_bql and main_loop_gpu_run
+- * are written only by the main loop thread, stall_reported only by the
+- * watchdog; all atomic.
++ * Threading: main_loop_busy_since, main_loop_held_since, stall_short_at,
++ * main_loop_has_bql and main_loop_gpu_run are written only by the main loop
++ * thread, stall_reported and stall_looked only by the watchdog; all atomic.
+  *
+  * virtio-gpu's unlocked runs (qemu-virtio-gpu-virgl-unlocked.patch) let go of
+  * the BQL on the main loop thread for a while: main_loop_stall_note() says
+@@ -338,7 +340,11 @@
+ static bool stall_reported_gpu;      /* the stall logged was in a GPU run (or not) ... */
+ static char stall_reported_where[128]; /* ... at this call */
+ 
+-static int64_t main_loop_busy_since; /* 0 while polling */
++static int64_t main_loop_busy_since; /* 0 while polling; stall_uptime() */
++static int64_t main_loop_held_since; /* ... with the BQL or waiting for it: 0 in a GPU run too */
++static int64_t stall_short_at;       /* the last short stall ended */
++static int64_t stall_looked;         /* the watchdog looked in this main_loop_held_since ... */
++static char stall_looked_where[128]; /* ... and the main loop was here */
+ static bool main_loop_has_bql;
+ static bool main_loop_gpu_run;       /* in a GPU run, without the BQL */
+ static int64_t stall_reported;       /* main_loop_busy_since already logged */
+@@ -394,7 +400,7 @@
+     return n;
+ }
+ 
+-/* Is this frame's image QEMU itself or virglrenderer (ours, not the Mac's)? */
++/* Is this frame's image QEMU itself, virglrenderer or libslirp (ours, not the Mac's)? */
+ static bool stall_frame_ours(const Dl_info *info)
+ {
+     static Dl_info self;
+@@ -403,7 +409,8 @@
+         dladdr((void *)stall_frame_ours, &self);
+     }
+     return info->dli_fbase == self.dli_fbase ||
+-           (info->dli_fname && strstr(info->dli_fname, "virglrenderer"));
++           (info->dli_fname && (strstr(info->dli_fname, "virglrenderer") ||
++                                strstr(info->dli_fname, "libslirp")));
+ }
+ 
+ /*
+@@ -480,7 +487,7 @@
+ {
+     g_autofree char *tmp = NULL;
+     OmacvmStallStatus st;
+-    char text[1024];
++    char text[1536];
+ 
+     if (!stall_status_path || !omacvm_stall_store_take(&stall_store, &st)) {
+         return;
+@@ -508,6 +515,34 @@
+     omacvm_stall_store_copy(&stall_store, out);
+ }
+ 
++/*
++ * The watchdog's thread, at UP: for a minute after a short stall it wakes every
++ * 250 ms and notes where the main loop is in the next one (true: go on).
++ */
++static bool stall_look_short(int64_t up)
++{
++    int64_t at = qatomic_read(&stall_short_at), since;
++    g_autoptr(GString) where = NULL;
++    g_autoptr(GString) brief = NULL;
++
++    if (!at || up - at >= OMACVM_STALL_SHORT_LOOK_NS) {
++        return false;
++    }
++    since = qatomic_read(&main_loop_held_since);
++    if (!since || since == stall_looked || stall_uptime() - since < OMACVM_STALL_FAST_NS) {
++        return true;
++    }
++    where = g_string_new(NULL);
++    brief = g_string_new(NULL);
++    stall_where(where, brief);
++    if (qatomic_read(&main_loop_held_since) == since) {
++        /* the main loop reads it only when stall_looked is its own stretch */
++        g_strlcpy(stall_looked_where, brief->str, sizeof(stall_looked_where));
++        qatomic_store_release(&stall_looked, since);
++    }
++    return true;
++}
++
+ static void *stall_watchdog(void *opaque)
+ {
+     int64_t wait = MAIN_LOOP_STALL_NS, check_wait = 0;
+@@ -527,7 +562,8 @@
+          * Asleep until the loop could be 2 s out of its poll: 2 s while it
+          * polls, else until 2 s after it left. Every stall of 2 s or more is
+          * still caught, and an idle VM's QEMU is woken every 2 s at most
+-         * (250 ms while a vCPU stands: check_wait).
++         * (250 ms while a vCPU stands, and for a minute after a short stall:
++         * check_wait).
+          */
+         sleep_ns = MAX(check_wait > 0 ? MIN(wait, check_wait) : wait, 10 * SCALE_MS);
+         planned = stall_uptime() + sleep_ns;
+@@ -546,6 +582,9 @@
+         cont_last = cont;
+         check = qatomic_read(&stall_check_hook);
+         check_wait = check ? check(up, late) : 0;
++        if (stall_look_short(up)) {
++            check_wait = OMACVM_STALL_FAST_NS;
++        }
+         /* what changed since the last wake, to the file */
+         stall_status_flush();
+         wait = MAIN_LOOP_STALL_NS;
+@@ -553,7 +592,7 @@
+         if (!since || since == qatomic_read(&stall_reported)) {
+             continue;
+         }
+-        left = since + MAIN_LOOP_STALL_NS - get_clock();
++        left = since + MAIN_LOOP_STALL_NS - stall_uptime();
+         if (left > 0) {
+             wait = left;
+             continue;
+@@ -570,7 +609,7 @@
+         g_strlcpy(stall_reported_where, brief->str, sizeof(stall_reported_where));
+         qatomic_store_release(&stall_reported, since);
+         warn_report("main loop stalled for %.1f s %s; where: %s",
+-                    (get_clock() - since) / 1e9,
++                    (stall_uptime() - since) / 1e9,
+                     gpu_run ? "in a GPU run without the BQL (vCPUs run; "
+                               "display, disk and network wait)" :
+                     has_bql ? "with the BQL held (the VM waits)"
+@@ -604,18 +643,36 @@
+     qemu_thread_create(&thread, "main-loop-watchdog", stall_watchdog, NULL,
+                        QEMU_THREAD_DETACHED);
+     stall_watchdog_state = 1;
++}
++
++/* The main loop thread, at NOW: it lets go of the BQL. A short stall? */
++static void stall_held_until(int64_t now)
++{
++    int64_t since = main_loop_held_since;
++
++    qatomic_set(&main_loop_held_since, 0);
++    if (!since || now - since < OMACVM_STALL_SHORT_NS ||
++        qatomic_read(&stall_reported) == main_loop_busy_since) {
++        return;     /* none, or the watchdog has it */
++    }
++    /* in memory only (the BQL is held here): the watchdog writes it */
++    omacvm_stall_store_short(&stall_store, (now - since) / SCALE_MS,
++                             qatomic_load_acquire(&stall_looked) == since ?
++                             stall_looked_where : NULL, now);
++    qatomic_set(&stall_short_at, now);
+ }
+ 
+ /* Called by the main loop thread just before it polls again. */
+ static void stall_watchdog_poll(void)
+ {
+-    int64_t since = main_loop_busy_since;
++    int64_t since = main_loop_busy_since, now = stall_uptime();
+ 
+     if (stall_watchdog_state == 0) {
+         stall_watchdog_start();
+     }
++    stall_held_until(now);
+     if (since && qatomic_load_acquire(&stall_reported) == since) {
+-        int64_t ns = get_clock() - since;
++        int64_t ns = now - since;
+ 
+         warn_report("main loop stall over after %.1f s", ns / 1e9);
+         /* in memory only (the BQL is held here): the watchdog writes it */
+@@ -636,6 +693,11 @@
+ {
+     if (stall_watchdog_state <= 0 || omacvm_thread_self() != main_loop_owner) {
+         return;
++    }
++    if (note == MAIN_LOOP_GPU_RUN) {
++        stall_held_until(stall_uptime());
++    } else if (note == MAIN_LOOP_WAITS_BQL) {
++        qatomic_set(&main_loop_held_since, stall_uptime());
+     }
+     qatomic_set(&main_loop_gpu_run, note == MAIN_LOOP_GPU_RUN);
+     qatomic_set(&main_loop_has_bql, note == MAIN_LOOP_HAS_BQL);
+@@ -659,7 +721,10 @@
+     ret = qemu_poll_ns((GPollFD *)gpollfds->data, gpollfds->len, timeout);
+ 
+     if (stall_watchdog_state > 0) {
+-        qatomic_set(&main_loop_busy_since, get_clock());
++        int64_t now = stall_uptime();
++
++        qatomic_set(&main_loop_busy_since, now);
++        qatomic_set(&main_loop_held_since, now);
+     }
+     replay_mutex_lock();
+     bql_lock();

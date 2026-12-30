@@ -14,7 +14,9 @@
  * the status between the main loop and the watchdog's thread (only the
  * watchdog writes the file, outside the lock); main loop stalls with the BQL
  * (main_*) apart from those in a GPU run (gpu_*); the watchdog's own late
- * wakes (one line per 10 minutes).
+ * wakes (one line per 10 minutes); the main loop's short stalls (short_*,
+ * qemu-main-loop-short-stalls.patch): counted, the most in ten minutes, the
+ * last place known, never in the app menu.
  */
 #include <math.h>
 #include <pthread.h>
@@ -642,6 +644,40 @@ int main(void)
                              "no Mac core or waited in macOS that long; vCPU stalls in that time "
                              "are not counted") &&
           strstr(late_text[1], "(and 16 times more since the last such line, up to 6.0 s)"), what);
+
+    /* the main loop's short stalls: #912's 16 of about 1 s in 7 minutes, after
+     * three of a VM's start an hour before; the watchdog saw some of them */
+    OmacvmStallStore shorts = OMACVM_STALL_STORE_INIT;
+    OmacvmStallStatus sst;
+    omacvm_stall_store_copy(&shorts, &sst);
+    omacvm_stall_status_text(&sst, text, sizeof(text));
+    check(strstr(text, "short_stalls=0\nshort_longest_ms=0\nshort_most_10min=0\nshort_last_where=\n") != NULL,
+          "no short stall: zeros");
+    for (int i = 0; i < 3; i++) {
+        omacvm_stall_store_short(&shorts, 310 + i, NULL, (1 + i) * S);
+    }
+    for (int i = 0; i < 16; i++) {
+        omacvm_stall_store_short(&shorts, 990 + i, i == 9 ? "close (from tcp_close)\n" : i == 12 ? "" : NULL,
+                                 3600 * S + i * 27 * S);
+    }
+    check(omacvm_stall_store_take(&shorts, &sst), "a short stall changes the status");
+    omacvm_stall_status_text(&sst, text, sizeof(text));
+    check(strstr(text, "short_stalls=19\nshort_longest_ms=1005\nshort_most_10min=16\n"
+                 "short_last_where=close (from tcp_close)?\n") &&
+          strstr(text, "main_stalls=0\n") && !strncmp(text, "stalls=0\n", 9),
+          "3 short stalls, an hour later 16 in 7 minutes: 19, the most in ten minutes 16, the last place known");
+    check(!omacvm_stall_menu_line(&sst, menu, sizeof(menu)), "menu line: none for short stalls");
+    for (int i = 0; i < 100; i++) {
+        omacvm_stall_store_short(&shorts, 400, NULL, 7200 * S + i * 121 * S);
+    }
+    omacvm_stall_store_copy(&shorts, &sst);
+    check(sst.short_stalls == 119 && sst.short_most == 16, "one every two minutes: never more than 5 in ten");
+    memset(&sst, 'x', sizeof(sst));
+    sst.last_vcpus[sizeof(sst.last_vcpus) - 1] = sst.gpu_last_where[127] = '\0';
+    sst.main_last_where[127] = sst.short_last_where[127] = '\0';
+    omacvm_stall_status_text(&sst, text, sizeof(text));
+    snprintf(what, sizeof(what), "the longest status is %zu bytes: whole in QEMU's 1536", strlen(text));
+    check(strlen(text) < 1536 && text[strlen(text) - 1] == '\n', what);
 
     if (failures) {
         printf("vcpu stall: %d checks FAILED\n", failures);

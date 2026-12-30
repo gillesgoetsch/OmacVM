@@ -20,7 +20,13 @@ end
 -- WaylandUnscaledTouchpadScrolling, Chromium takes 2.5 and scrolls a fifth as
 -- far, so glide.sh turns it off.
 local chromium_ratio = 3.3
-hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)", accel_profile = "flat", natural_scroll = true,
-            scroll_factor = 0.328 * chromium_ratio * 2 / monitor_scale() })
+-- An app that listens for a hotkey (a dictation app) can take every input device
+-- for itself and pass it on through a copy of the same name. Hyprland calls the
+-- copies ...-1, -2 and looks a device's settings up by its whole name (#902).
+local scroll_factor = 0.328 * chromium_ratio * 2 / monitor_scale()
+for copy = 0, 9 do
+  hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)" .. (copy > 0 and "-" .. copy or ""),
+              accel_profile = "flat", natural_scroll = true, scroll_factor = scroll_factor })
+end
 o.window("(chromium|google-chrome.*|chrome-.*|brave-browser.*|microsoft-edge.*|vivaldi.*|slacky|[Ss]lack|discord|vesktop|[Cc]ode|code-oss|[Cc]ursor|obsidian|[Ss]ignal|[Ss]potify|1[Pp]assword|teams-for-linux|figma-linux|[Ee]lectron|com\\.t3tools\\.T3Code)",
          { scroll_touchpad = 1 / chromium_ratio })

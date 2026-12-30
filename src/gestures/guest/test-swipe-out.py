@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline test of Swipe out to macOS in the guest daemon (src/gestures/mac/test.sh):
 the daemon's own handle() with evdev stubbed, against a made-up Hyprland on a
-Unix socket (j/monitors, j/workspaces, j/getoption, j/submap, dispatch). No VM, no uinput.
+Unix socket (j/monitors, j/workspaces, j/workspacerules, j/getoption, j/submap, dispatch). No VM, no uinput.
   off until the Mac says "X on"; "X off" turns it off again;
   past the lowest workspace of the focused display -> "X left";
   past the last one: the first swipe from a workspace with windows is
@@ -18,6 +18,9 @@ Unix socket (j/monitors, j/workspaces, j/getoption, j/submap, dispatch). No VM, 
   Mission Control's overview up (Hyprland's submap mac-mission-control):
   no swipe out, "E - -" until it closes; another submap, Hyprland's
   "default" or no answer to j/submap: as before.
+  Omarchy 4.6's own gestures (its real files, src/tests/omarchy-shell): 3
+  fingers switch workspaces, left = the previous one, empty ones too (r-1,
+  r+1); 4 take the window along and never swipe out.
   Hyprland's custom event omacvm-escape (a binding of the user's): "L",
   once; other events: nothing.
 """
@@ -71,6 +74,7 @@ class Hypr:
         self.v57 = False          # workspaces as Hyprland 0.57 says them: no id for a special or named one
         self.submap = ""          # Hyprland's submap now ("" = its default one)
         self.old_submap = False   # answer j/submap as a Hyprland that does not know it
+        self.rules = []           # j/workspacerules
 
     def ws(self, key):
         """A workspace reference (activeWorkspace): a number, or a name (a named workspace)."""
@@ -118,6 +122,8 @@ class Hypr:
             # Hyprland 0.56 answers a bool option with "bool"; older ones with "int".
             key = "int" if self.old_options else "bool"
             return json.dumps({"option": name, key: self.options[name] if key == "int" else bool(self.options[name]), "set": False})
+        if req == "j/workspacerules":
+            return json.dumps(self.rules)
         if req == "j/submap" and not self.old_submap:
             return json.dumps(self.submap or "default")   # a JSON string: "default" or the submap's name
         if req.startswith("dispatch "):
@@ -591,6 +597,119 @@ line("X on")
 H.world(1, [1, 2], {1: 1, 2: 1})
 check(swipe(0.3, fingers=3) == [] and swipe(0.3, fingers=4) == ["X left"],
       "X on (old Mac): 3 fingers (focus here) no X; 4 fingers X left")
+g.workspace_swipes = real_ws
+
+# ---- Omarchy 4.6's own gestures: its real files, OmacVM's reader ----
+import re  # noqa: E402
+import shutil  # noqa: E402
+O46 = os.path.join(tmp, "omarchy-4.6")
+SHIPPED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tests/omarchy-shell/omarchy-1b37ae97")
+shutil.copytree(SHIPPED, O46)
+ENTRY46 = open(f"{O46}/config/hypr/hyprland.lua").read()
+INPUT46 = open(f"{O46}/config/hypr/input.lua").read()
+OMARCHY46 = open(f"{O46}/default/hypr/gestures.lua").read()
+
+
+def read46(input_lua=INPUT46, entry=ENTRY46, gestures=OMARCHY46):
+    write(f"{HOME}/.config/hypr/hyprland.lua", entry)
+    write(f"{HOME}/.config/hypr/input.lua", input_lua)
+    write(f"{O46}/default/hypr/gestures.lua", gestures)
+    return g.workspace_swipes(HOME, O46)
+
+
+def said46():
+    return "%s %s" % g.swipes_said(HOME, O46)
+
+
+w46 = read46()
+check(w46 == {3: "lr"} and getattr(w46, "steps", None) == {"l": -1, "r": 1},
+      f"Omarchy 4.6: 3 fingers switch workspaces, left = the previous one; 4 (they take the window along) never: {w46}")
+check(g.sideways_counts(HOME) is not None and g.swipes_line(w46) == "G 3lr\n", "Omarchy 4.6: G 3lr")
+w46 = read46(INPUT46 + OMACVM_LINES)
+check(w46 == {3: "lr"} and w46.steps == {"l": -1, "r": 1},
+      "Omarchy 4.6 updated under OmacVM's lines (Hyprland takes Omarchy's, which come first): the same")
+OFF = ENTRY46.replace("-- omarchy_default_gestures = false", "omarchy_default_gestures = false")
+check(OFF != ENTRY46 and read46(INPUT46 + OMACVM_LINES, OFF) == {3: "lr", 4: "lr"} and g.workspace_swipes(HOME, O46).steps == {},
+      "Omarchy's gestures switched off (omarchy_default_gestures = false): OmacVM's lines, 3 and 4")
+check(read46(INPUT46, OFF) == {}, "... and without OmacVM's lines: none")
+# Omarchy's own example in input.lua: 3 fingers move the focus instead.
+EXAMPLE = re.sub(r"^-- (hl\.gesture)", r"\1", INPUT46, flags=re.M)
+check(EXAMPLE.count("\nhl.gesture") == 4 and read46(EXAMPLE) == {}, "Omarchy's example taken up (3 fingers move the focus): none")
+UNSET = "".join(f'hl.gesture({{ fingers = {n}, direction = "{d}", action = "unset" }})\n' for n in (3, 4) for d in ("left", "right"))
+check(read46(INPUT46 + UNSET + OMACVM_LINES) == {3: "lr", 4: "lr"} and g.workspace_swipes(HOME, O46).steps == {},
+      "Omarchy's four sideways ones unset, then OmacVM's: 3 and 4, Hyprland's own swipe")
+w46 = read46(INPUT46 + UNSET.split("\n", 2)[2] + 'hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })\n')
+check(w46 == {4: "lr"} and w46.steps == {},
+      "4 given to Hyprland's swipe, 3 still Omarchy's (the other way round): only 4 swipes out, the Mac hears one way")
+w46 = read46(INPUT46 + 'hl.gesture({ fingers = 3, direction = "left", action = "unset" })\n'
+             'hl.gesture({ fingers = 3, direction = "right", action = "unset" })\n'
+             'hl.gesture({\n  fingers = 3,\n  direction = "left",\n  action = function ()\n    hl.dispatch(hl.dsp.focus({ workspace = \'r+1\' }))\n  end,\n})\n'
+             'hl.gesture({ fingers = 3, direction = "right", action = function() hl.dispatch(hl.dsp.focus({ workspace = "r-1" })) end })\n')
+check(w46 == {3: "lr"} and w46.steps == {"l": 1, "r": -1}, "Omarchy's function with the ways swapped, over several lines: read as it goes")
+for body, what in (('hl.dispatch(hl.dsp.focus({ workspace = "r-1", on_current_monitor = true }))', "another field"),
+                   ('hl.dispatch(hl.dsp.focus({ workspace = "r-1" })) snap()', "something more in the function"),
+                   ('hl.dispatch(hl.dsp.window.move({ workspace = "r-1", follow = false }))', "a window moved, another field"),
+                   ('hl.dispatch(hl.dsp.focus({ direction = "l" }))', "the focus moved")):
+    check(read46(gestures=f'hl.gesture({{ fingers = 3, direction = "left", action = function() {body} end }})\n') == {},
+          f"a function that is not Omarchy's ({what}): no workspace swipe")
+
+# omacvm check's words.
+read46()
+check(said46() == "ok 3 fingers left/right switch workspaces (Omarchy's own); 4 fingers left/right take the window to the "
+      "next workspace (Omarchy's own)", "check, a new 4.6 VM: ok, " + said46())
+read46(INPUT46 + OMACVM_LINES)
+check(said46().startswith("ok 3 fingers left/right switch workspaces (Omarchy's own); 4 fingers"), "check, OmacVM's lines without effect: what really happens")
+read46(INPUT46 + UNSET + OMACVM_LINES)
+check(said46() == "ok 3 and 4 fingers left/right switch workspaces (OmacVM's lines in ~/.config/hypr/input.lua)", "check, OmacVM's lines: " + said46())
+read46(EXAMPLE)
+check(said46().startswith("warn no sideways swipe switches workspaces: ") and "3 fingers left/right do something else (yours: ~/.config/hypr/input.lua)" in said46(),
+      "check, 3 fingers move the focus, 4 the window: a warning, " + said46())
+read46(INPUT46, OFF)
+check(said46().startswith("bad ") and "omacvm apply" in said46(), "check, no sideways gesture at all: bad, with what to do")
+read46(INPUT46 + 'for _, n in ipairs({ 3, 4 }) do hl.gesture({ fingers = n, direction = "horizontal", action = "workspace" }) end\n')
+check(g.swipes_said(HOME, O46)[0] == "?", "check, a count that is not written out: cannot tell")
+read46()
+ways(OMACVM_LINES)
+check("%s %s" % g.swipes_said(HOME, OMA) == "ok 3 and 4 fingers left/right switch workspaces (OmacVM's lines in ~/.config/hypr/input.lua)",
+      "check, Omarchy 4.5 and older: OmacVM's lines")
+
+# Where Omarchy's swipes go out: E and the lift.
+read46()
+steps46 = {"l": -1, "r": 1}
+
+
+def edges(active, ids, windows=None, steps=None, rules=(), **k):
+    H.world(active, ids, windows if windows is not None else {i: 1 for i in ids}, **k)
+    H.rules = [{"workspaceString": str(n), "monitor": m} for n, m in rules]
+    return g.edge_sides(g.workspaces_now(steps=steps), steps)
+
+
+check(edges(1, [1, 2], steps=steps46) == ("left", "-") and edges(1, [1, 2]) == ("-", "left"),
+      "workspace 1: Omarchy's fingers left go out to the Space on the left (Hyprland's swipe: fingers right)")
+check(edges(5, [5], steps=steps46) == ("-", "-") and edges(5, [5]) == ("-", "left"),
+      "workspace 5 is the lowest there is: Omarchy's r-1 goes to an empty 4, so nothing goes out")
+check(edges(3, [1, 3], {1: 1, 3: 0}, steps=steps46) == ("-", "right"), "the empty last workspace: Omarchy's fingers right go out")
+H.options["gestures:workspace_swipe_create_new"] = 0
+check(edges(3, [1, 3], steps=steps46) == ("-", "-"), "the last one with windows: r+1 makes a new one, whatever workspace_swipe_create_new says")
+H.options["gestures:workspace_swipe_create_new"] = 1
+two = dict(monitor="Virtual-2", others=(("Virtual-1", 1),))
+bound = [(n, "Virtual-1") for n in range(1, 11)]
+check(edges(11, [11], steps=steps46, rules=bound, **two) == ("left", "-"), "Virtual-2's first (11), 1-10 bound to Virtual-1: out")
+check(edges(11, [11], steps=steps46, **two) == ("-", "-"), "... not bound: r-1 goes to 10 on this display, nothing goes out")
+H.rules = []
+g.workspace_swipes = lambda: real_ws(HOME, O46)
+g.SWIPE.set(False)
+event("configreloaded>>")   # the files changed: as Hyprland says it
+time.sleep(0.3)
+H.world(1, [1, 2], {1: 1, 2: 1})
+sent.clear()
+line("X on 2")
+first = told(1)
+check([s for s in sent if s.startswith("G ")] == ["G 3lr"] and first == ["E left -"], "X on 2 with Omarchy's gestures: G 3lr, E left -")
+line("X on")
+check(swipe(-0.3, fingers=3) == ["X left"] and swipe(0.3, fingers=3) == [] and swipe(-0.3, fingers=4) == [],
+      "X on (old Mac): 3 fingers left from workspace 1: X left; right, and 4 fingers: the VM's")
+g.SWIPE.set(False)
 g.workspace_swipes = real_ws
 
 # ---- a binding of the user's out to macOS ----

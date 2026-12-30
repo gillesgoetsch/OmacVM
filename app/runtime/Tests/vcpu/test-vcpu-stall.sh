@@ -1,6 +1,7 @@
 #!/bin/bash
-# The vCPU stall note's logic and text (qemu-hvf-vcpu-stall-note.patch) and
-# the app menu's line (omacvm-cocoa-vm-stalls-menu.patch): the patches'
+# The vCPU stall note's logic and text (qemu-hvf-vcpu-stall-note.patch), the
+# main loop's short stalls (qemu-main-loop-short-stalls.patch) and the app
+# menu's line (omacvm-cocoa-vm-stalls-menu.patch): the patches'
 # headers go into an empty folder, and test-vcpu-stall.c runs against them
 # (simulated vCPU threads). No QEMU, no VM.
 # CI and the runtime build run it.
@@ -14,12 +15,15 @@ trap 'rm -rf "$work"' EXIT
 # thread check (qemu-main-loop-stall-gpu-run.patch).
 awk '/^diff --git /{on = ($0 ~ /include\/qemu\/omacvm-stall\.h/)} on' \
   "$patches/qemu-hvf-vcpu-stall-note.patch" > "$work/header.patch"
+awk '/^diff --git /{on = ($0 ~ /include\/qemu\/omacvm-stall\.h/)} on' \
+  "$patches/qemu-main-loop-short-stalls.patch" > "$work/short.patch"
 awk '/^diff --git /{on = ($0 ~ /ui\/omacvm-vm-stalls\.h/)} on' \
   "$patches/omacvm-cocoa-vm-stalls-menu.patch" > "$work/menu.patch"
 # which thread this is (the watchdog's notes, virtio-gpu's runs)
 awk '/^diff --git /{on = ($0 ~ /include\/qemu\/omacvm-thread\.h/)} on' \
   "$patches/qemu-main-loop-stall-gpu-run.patch" > "$work/thread.patch"
 patch -s -d "$work" -p1 -f -i "$work/header.patch"
+patch -s -d "$work" -p1 -f -i "$work/short.patch"
 patch -s -d "$work" -p1 -f -i "$work/menu.patch"
 patch -s -d "$work" -p1 -f -i "$work/thread.patch"
 san=()

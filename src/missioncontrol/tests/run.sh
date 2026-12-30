@@ -142,6 +142,7 @@ case $1 in
     case $2 in
       *"mac_mission_control_hooks == nil"*) [[ -e $S/hooks ]] ;;
       *"mac_mission_control.live"*) [[ -e $S/live ]] ;;
+      *"not omacvm_gestures"*) [[ ! -e $S/omarchys ]] ;;   # there: Omarchy 4.6's own gestures come first
       *"reset()"*) echo 0 > "$S/hidden"; echo reset >> "$LOG" ;;
       *sideways*) exit 1 ;;
     esac ;;
@@ -305,6 +306,19 @@ expect "own copy, on: files as they were" "$before" "$(cd "$P" && find . -type f
 expect "own copy, on: check names it" yes "$(yes_no grep -q 'your own copy' <<<"$(st on)")"
 bash "$I" me off >/dev/null
 expect "own copy, off after OmacVM's on: disabled, the clone stays" "no yes yes no" "$(enabled) $(there "$P/.git") $(there "$P/README.md") $(there "$MARK")"
+
+# Omarchy 4.6's own touchpad gestures: with Trackpad gestures' omacvm_gestures.lua they give
+# way to the plugin's by themselves (gestures/guest/test-omarchy-swipes.py), so on reloads nothing.
+fresh; echo 4.6.3-1 > "$S/omarchy"
+echo 'hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })' > "$H/.config/hypr/input.lua"
+bash "$I" me on >/dev/null
+expect "4.6 on: no reload, check ok" "0 ok four fingers up open it, sideways page while it is open" "$(grep -c '^hyprctl reload' "$LOG") $(st on)"
+: > "$S/omarchys"
+expect "4.6 without omacvm_gestures.lua: check warns" yes "$(yes_no grep -q "^warn four fingers up open it, but down and sideways stay Omarchy's own: " <<<"$(st on)")"
+fresh; echo 4.6.3-1 > "$S/omarchy"
+echo 'hl.gesture({ fingers = 4, direction = "down", action = "unset" })' > "$H/.config/hypr/input.lua"
+bash "$I" me on >/dev/null; rc=$?
+expect "4.6, the user unset Omarchy's 4 fingers down: no gesture of their own, on works" "0 yes" "$rc $(there "$MARK")"
 
 # A shell that hangs with the overview up.
 fresh; bash "$I" me on >/dev/null; : > "$S/hung"; : > "$S/layer"; echo 3 > "$S/hidden"

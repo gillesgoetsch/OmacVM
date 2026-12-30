@@ -1,0 +1,163 @@
+From: OmacVM
+Subject: [PATCH] socket: close the guest's sockets off the main loop on macOS
+
+What: tcp_close(), udp_detach() and icmp_detach() hand the descriptor to a
+few serial dispatch queues that call close(). Host forward listeners
+(SS_HOSTFWD) still close at once: their port may be bound again right after.
+Other systems: unchanged.
+
+Why: with a content filter attached (a NetworkExtension firewall, seen with
+Little Snitch 7.0 on macOS 27.3.1), XNU's soclose() waits in
+cfil_sock_close_wait() for the filter, up to net.cfil.close_wait_timeout
+(1000 ms), also on a non-blocking socket. sample(1) showed QEMU's main loop,
+holding the BQL, in virtio_net_tx_bh -> net_slirp_receive -> tcp_input ->
+tcp_close -> close, and the AppKit thread and vCPUs waiting for the BQL:
+screen, keyboard and pointer stood still for about 1 s, several times a
+minute. The stall watchdog logs from 2 s on, so most were not in the logs.
+
+Test: app/runtime/Tests/net/test-slirp-close-stall.sh (run by the runtime
+build).
+
+diff --git a/src/ip_icmp.c b/src/ip_icmp.c
+index 1035104..89e96b4 100644
+--- a/src/ip_icmp.c
++++ b/src/ip_icmp.c
+@@ -163,7 +163,7 @@ static int icmp_send(struct socket *so, struct mbuf *m, int hlen)
+ void icmp_detach(struct socket *so)
+ {
+     slirp_unregister_poll_socket(so);
+-    closesocket(so->s);
++    slirp_close_deferred(so->s);
+     sofree(so);
+ }
+ 
+diff --git a/src/tcp_subr.c b/src/tcp_subr.c
+index 6f08d0f..bd0ff90 100644
+--- a/src/tcp_subr.c
++++ b/src/tcp_subr.c
+@@ -316,7 +316,12 @@ struct tcpcb *tcp_close(struct tcpcb *tp)
+     if (so == slirp->tcp_last_so)
+         slirp->tcp_last_so = &slirp->tcb;
+     slirp_unregister_poll_socket(so);
+-    closesocket(so->s);
++    /* A host forward's port may be bound again at once: close it here. */
++    if (so->so_state & SS_HOSTFWD) {
++        closesocket(so->s);
++    } else {
++        slirp_close_deferred(so->s);
++    }
+     sbfree(&so->so_rcv);
+     sbfree(&so->so_snd);
+     sofree(so);
+@@ -498,7 +503,7 @@ void tcp_connect(struct socket *inso)
+             addrlen = sizeof(addr);
+             s = accept(inso->s, (struct sockaddr *)&addr, &addrlen);
+             if (have_valid_socket(s)) {
+-                closesocket(s);
++                slirp_close_deferred(s);
+             }
+             return;
+         }
+diff --git a/src/udp.c b/src/udp.c
+index 280ae15..1d242a6 100644
+--- a/src/udp.c
++++ b/src/udp.c
+@@ -378,7 +378,12 @@ slirp_os_socket udp_attach(struct socket *so, unsigned short af)
+ void udp_detach(struct socket *so)
+ {
+     slirp_unregister_poll_socket(so);
+-    closesocket(so->s);
++    /* A host forward's port may be bound again at once: close it here. */
++    if (so->so_state & SS_HOSTFWD) {
++        closesocket(so->s);
++    } else {
++        slirp_close_deferred(so->s);
++    }
+     sofree(so);
+ }
+ 
+diff --git a/src/util.c b/src/util.c
+index b749a08..f54ade5 100644
+--- a/src/util.c
++++ b/src/util.c
+@@ -33,6 +33,9 @@
+ #include "winver.h"
+ 
+ #include <glib.h>
++#ifdef __APPLE__
++#include <dispatch/dispatch.h>
++#endif
+ #include <fcntl.h>
+ #include <stdint.h>
+ /* Windows: If errno.h is not included, then errno is a preprocessor define
+@@ -544,3 +547,52 @@ void slirp_reset_debug(unsigned int flags)
+ {
+   slirp_debug &= ~flags;
+ }
++
++#ifdef __APPLE__
++/*
++ * With a content filter attached (a NetworkExtension firewall), XNU's
++ * soclose() waits for the filter's verdict, up to net.cfil.close_wait_timeout
++ * (1000 ms), also on a non-blocking socket. The caller is the VM's main loop,
++ * so the wait goes to a few serial queues instead: closes run side by side,
++ * and a burst of them cannot start an unbounded number of threads. macOS may
++ * give the descriptor's number to a new socket as soon as close() begins, also
++ * while it waits. Nobody uses the number after the hand-over, nor does close()
++ * once it has given it up.
++ */
++#define CLOSE_QUEUES 32
++static dispatch_queue_t close_queues[CLOSE_QUEUES];
++
++static void close_queues_init(void *unused)
++{
++    for (int i = 0; i < CLOSE_QUEUES; i++) {
++        close_queues[i] =
++            dispatch_queue_create("org.libslirp.close", DISPATCH_QUEUE_SERIAL);
++    }
++}
++
++static void close_on_queue(void *fd)
++{
++    closesocket(GPOINTER_TO_INT(fd));
++}
++
++void slirp_close_deferred(slirp_os_socket fd)
++{
++    static dispatch_once_t once;
++    static gint next;
++
++    if (not_valid_socket(fd)) {
++        return;
++    }
++    dispatch_once_f(&once, NULL, close_queues_init);
++    dispatch_async_f(
++        close_queues[(guint)g_atomic_int_add(&next, 1) % CLOSE_QUEUES],
++        GINT_TO_POINTER(fd), close_on_queue);
++}
++#else
++void slirp_close_deferred(slirp_os_socket fd)
++{
++    if (have_valid_socket(fd)) {
++        closesocket(fd);
++    }
++}
++#endif
+diff --git a/src/util.h b/src/util.h
+index dafb64a..40ed06f 100644
+--- a/src/util.h
++++ b/src/util.h
+@@ -218,6 +218,13 @@ const char *slirp_inet_ntop(int af, const void *src, char *dst, socklen_t size);
+ slirp_os_socket slirp_socket(int domain, int type, int protocol);
+ void slirp_set_nonblock(slirp_os_socket fd);
+ 
++/*
++ * Close a socket the caller is done with, without waiting for the host. The
++ * descriptor must no longer be polled or used. Not for a socket whose port is
++ * bound again right after (a host forward): use closesocket() for that.
++ */
++void slirp_close_deferred(slirp_os_socket fd);
++
+ static inline int slirp_socket_set_v6only(slirp_os_socket fd, int v)
+ {
+     return setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const void *) &v, sizeof(v));

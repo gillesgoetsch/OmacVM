@@ -90,7 +90,7 @@ failed() {   # ONLY GUEST-LINES... -> what apply says failed
     eval "$wf"; what_failed )
 }
 mini=("==> WebGPU and GPU compute (the first time: Mesa builds in the VM, a few minutes)"
-      $'\033[1mOmacVM: spirv-llvm-translator libclc not installed: the VM\'s package list is older than the mirrors (they no longer have those versions). Update the system with omarchy update, then omacvm apply\033[0m\r'
+      $'\033[1mOmacVM: spirv-llvm-translator libclc not installed: the VM\'s package list is older than the mirrors (they no longer have those versions). Update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)\033[0m\r'
       "OmacVM Venus extras: pacman could not install Mesa's libraries"
       "==> Vulkan (GL is as it was): not set up (see above)"
       "guest/install.sh: vulkan was not set up (see above)")
@@ -99,14 +99,18 @@ expect "old package list: the reason, and omarchy update first" \
   "$(failed vulkan "${mini[@]}")"
 expect "a partial update refused: omarchy update first too" \
   "vulkan|WebGPU and GPU compute was not set up: its packages need newer versions of what the VM has (omarchy update first)" \
-  "$(failed vulkan "OmacVM: libclc not installed: it goes with newer versions of what the VM has (llvm-libs 22.1.8-1 -> 23.1.0-1); alone it would be a partial update, which can break the desktop. Update the system with omarchy update, then omacvm apply" \
+  "$(failed vulkan "OmacVM: libclc not installed: it goes with newer versions of what the VM has (llvm-libs 22.1.8-1 -> 23.1.0-1); alone it would be a partial update, which can break the desktop. Update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)" \
      "guest/install.sh: vulkan was not set up (see above)")"
+held="OmacVM: lldb not installed: it goes with newer versions of what the VM has (llvm-libs 22.1.8-2 -> 23.1.1-1), and llvm-libs is held back in the VM's /etc/pacman.conf (IgnorePkg or the like). Take that out, update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)"
+expect "a package held back in pacman.conf: its own line, not 'update first' (an update does not clear it)" \
+  "vulkan|WebGPU and GPU compute was not set up: ${held#OmacVM: }" \
+  "$(failed vulkan "$held" "guest/install.sh: vulkan was not set up (see above)")"
 expect "another reason of a switched part: its own line" \
   "vulkan|WebGPU and GPU compute was not set up: curl: (6) Could not resolve host: archive.mesa3d.org" \
   "$(failed vulkan "OmacVM: curl: (6) Could not resolve host: archive.mesa3d.org" "guest/install.sh: vulkan was not set up (see above)")"
 expect "pkg-add's other line (pacman does not find them) is not 'update first'" \
-  "vulkan|WebGPU and GPU compute was not set up: libclc not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, then omacvm apply)" \
-  "$(failed vulkan "OmacVM: libclc not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, then omacvm apply)" "guest/install.sh: vulkan was not set up (see above)")"
+  "vulkan|WebGPU and GPU compute was not set up: libclc not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac))" \
+  "$(failed vulkan "OmacVM: libclc not installed: pacman does not find them (no network, or an old package list: update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac))" "guest/install.sh: vulkan was not set up (see above)")"
 expect "an update (every part): no other part's line as the reason" \
   "vulkan|WebGPU and GPU compute was not set up" \
   "$(failed "" "OmacVM: something about the camera" "guest/install.sh: vulkan was not set up (see above)")"
@@ -116,9 +120,12 @@ expect "no reason line: as before" \
 expect "a system step that stopped on an old list says so too" \
   "|the VM side stopped at: packages: Omarchy's package list is older than the mirrors (omarchy update first)" \
   "$(failed "" "${mini[1]}" "guest/install.sh: failed during: packages")"
-# pkg-add's exit 3 lines end the way apply.sh looks for.
-expect "pkg-add's exit 3 lines end with omarchy update, then omacvm apply" 2 \
-  "$(grep -c 'Update the system with omarchy update, then omacvm apply" >&2$' "$R/src/guest/pkg-add")"
+# pkg-add's exit 3 lines end the way apply.sh looks for, and with what works:
+# omacvm apply is the Mac's (#910).
+expect "pkg-add's exit 3 lines end with \$WAY" 2 "$(grep -c '\$WAY" >&2$' "$R/src/guest/pkg-add")"
+expect "... omarchy update, then Update VM or the Mac's omacvm apply" \
+  "Update the system with omarchy update, then Update VM in OmacVM.app (or omacvm apply on the Mac)" \
+  "$(eval "$(grep -E '^(AGAIN|WAY)=' "$R/src/guest/pkg-add")"; echo "$WAY")"
 
 # The app reads the VM's vulkan file for its Venus device options.
 expect "Runner.swift reads the vulkan file" yes \

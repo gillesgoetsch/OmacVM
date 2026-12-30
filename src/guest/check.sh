@@ -79,13 +79,21 @@ nightlight_line() {   # SHELL_PATH BINDS_JSON
 }
 ev_device() { grep -q "^N: Name=\"$1\"" /proc/bus/input/devices; }
 # missing_pkgs PKG...: why a feature is not set up when pacman could not
-# install what it needs ("" when all are there). On a VM whose package list
-# is older than the mirrors every download is a 404 (guest/pkg-add exit 3):
-# another apply does not help, a whole system update does (2026-10-08: camera
-# and Chromium video said "omacvm apply" on a 2.9.1 VM after its update).
+# install what it needs ("" when all are there): what guest/pkg-add says is in
+# the way now, with the way out. Nothing in its way: setting the feature up
+# again installs them, unless the VM's package list is older than the mirrors
+# (every download a 404, seen only when tried): a whole system update helps
+# there (2026-10-08: camera and Chromium video on a 2.9.1 VM after its update),
+# and only there (#910: a VM just updated was told to update).
+PKG_ADD=${OMACVM_PKG_ADD:-/usr/local/share/omacvm/guest/pkg-add}
 missing_pkgs() {
-  local m; m=$(pacman -T "$@" 2>/dev/null | paste -sd' ' -)
-  [[ -z $m ]] || echo "$m not installed (an old package list?): update the system with omarchy update, then r on this row (omacvm apply)"
+  local m why=""
+  m=$(pacman -T "$@" 2>/dev/null | paste -sd' ' -)
+  [[ -n $m ]] || return 0
+  # An older OmacVM in the VM has no --why: it would install them.
+  ! grep -qs -- '^  --why)' "$PKG_ADD" || why=$("$PKG_ADD" --why "$@" 2>&1 | tail -1)
+  if [[ -n $why ]]; then echo "${why#OmacVM: }"
+  else echo "$m not installed: r on this row installs them (omacvm apply on the Mac); if it cannot, omarchy update first, then r again"; fi
 }
 
 [[ -r /etc/omacvm/env ]] || { bad "OmacVM guest side" "not installed (run omacvm apply on the Mac)"; exit 1; }
@@ -268,6 +276,20 @@ taps_line() {
     printf 'warn\t%s\n' "on for the virtual trackpad (your setting): a pinch can start with a right click"
   else printf 'bad\t%s\n' "not set for the virtual trackpad: on Omarchy 4.5 a pinch starts with a right click; Update VM (omacvm apply)"; fi
 }
+# swipes_line HOME DAEMON: the "workspace swipes" line, "status<TAB>detail": which finger
+# counts switch workspaces and whose lines do it, as the gestures daemon reads Hyprland's
+# config (its --swipes; Omarchy 4.6 brings swipes of its own). A daemon without --swipes
+# (an older OmacVM in the VM: any other option starts it) or a config it cannot tell from:
+# is there such a line at all. src/tests/workspace-swipes.sh.
+swipes_line() {
+  local said=""
+  if grep -qsF '"--swipes"' "$2"; then said=$(as_user "$2" --swipes "$1" 2>/dev/null); fi
+  case $said in ok$'\t'*|warn$'\t'*|bad$'\t'*) printf '%s\n' "$said"; return ;; esac
+  if grep -Erqs '^[[:space:]]*hl\.gesture\(.*(action *= *"workspace"|hl\.dsp\.focus\(\{ *workspace *=)' \
+      "$1/.config/hypr/" "$OMARCHY_GESTURES"; then printf 'ok\t%s\n' "workspace gestures configured"
+  else printf 'bad\t%s\n' "no hl.gesture line for workspaces in ~/.config/hypr: Update VM (omacvm apply)"; fi
+}
+OMARCHY_GESTURES=/usr/share/omarchy/default/hypr/gestures.lua
 # dmabuf_alpha_line ANSWER PIECE HYPR-START USER-FILE: the "transparent panels" line
 # (#630), "status<TAB>detail". Hyprland 0.57 turns quirks:skip_non_kms_dmabuf_formats on;
 # on virtio-gpu apps then get no buffer format with alpha, and the shell's panels,
@@ -515,7 +537,7 @@ if [[ $CAMERA == on ]]; then
   campkg=$(missing_pkgs dkms v4l2loopback-dkms)
   if [[ $(cat /sys/class/video4linux/video42/name 2>/dev/null) == "Mac Camera" ]]; then ok "camera device" "/dev/video42, Mac Camera"
   elif [[ -n $campkg ]]; then bad "camera device" "no /dev/video42: $campkg"
-  else bad "camera device" "no /dev/video42 (v4l2loopback not loaded: after a kernel update reboot, then omacvm apply)"; fi
+  else bad "camera device" "no /dev/video42 (v4l2loopback not loaded: after a kernel update reboot, then r on this row, omacvm apply on the Mac)"; fi
   if user_active omacvm-camera.service; then ok "camera service" "omacvm-camera, asks the Mac only while an app reads"
   elif [[ -n $campkg ]]; then bad "camera service" "not set up: $campkg"
   else bad "camera service" "omacvm-camera.service not running: omacvm apply"; fi
@@ -591,8 +613,8 @@ fi
 FEATURE=gestures
 if [[ $GESTURES == on ]]; then
   check "virtual trackpad" "Magic Trackpad (OmacVM)" ev_device "Apple Inc. Magic Trackpad (OmacVM)"
-  if grep -Erqs '^[[:space:]]*hl\.gesture\(.*action *= *"workspace"' "$H/.config/hypr/"; then ok "workspace swipes" "workspace gestures configured"
-  else bad "workspace swipes" "no hl.gesture line for workspaces in ~/.config/hypr"; fi
+  IFS=$'\t' read -r ts tt < <(swipes_line "$H" /usr/local/bin/omacvm-gestures)
+  case $ts in ok) ok "workspace swipes" "$tt" ;; warn) warn "workspace swipes" "$tt" ;; *) bad "workspace swipes" "$tt" ;; esac
   IFS=$'\t' read -r ts tt < <(taps_line "$H/.config/hypr")
   case $ts in ok) ok "trackpad taps" "$tt" ;; warn) warn "trackpad taps" "$tt" ;; *) bad "trackpad taps" "$tt" ;; esac
 else skip "trackpad gestures" "off (chosen at setup): macOS keeps its swipes"; fi
@@ -801,6 +823,27 @@ disk_sched_line() {
   if [[ -n $later ]]; then printf 'warn\t%s\n' "$s on $d, set by a rule read after OmacVM's:$later"
   else printf 'warn\t%s\n' "$s on $d, not none: restart the VM, or run omacvm apply"; fi
 }
+# home_disk_line DISK SOURCE FSTYPE OPTIONS READS FREE SIZE: the "home disk" line, "status<TAB>detail",
+# for a VM with one (OmacVM.app's data.img: the disk with the serial omacvm-home, docs/adr/0077).
+# DISK is that disk (e.g. /dev/nvme1n1); SOURCE, FSTYPE and OPTIONS are what is mounted at /home
+# (findmnt), READS is 1 when /home lists (xfs that stopped after an error still shows as mounted and
+# answers every read with an error), FREE and SIZE are df's bytes (0 0: df said nothing). Under
+# 5 GiB free it warns: the "free space" line is about / only. src/vm/base-install.sh makes
+# the file system and its fstab line; discard gives what is deleted back to the Mac at once.
+home_disk_line() {
+  local d=${1#/dev/} src=$2 fs=$3 opt=$4 reads=$5 free=$6 size=$7
+  if [[ $src != "/dev/$d" || $fs != xfs ]]; then
+    printf 'fail\t%s\n' "the home disk ($d) is attached, but /home is on ${src:-nothing}${fs:+ ($fs)}: /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)"
+  elif [[ $reads != 1 ]]; then
+    printf 'fail\t%s\n' "/home on $d does not read: xfs stopped after an error (journalctl -k -g XFS)"
+  elif (( size > 0 && free < 5 * 1024 * 1024 * 1024 )); then
+    printf 'warn\t%s\n' "only $(awk -v f="$free" -v s="$size" 'BEGIN { printf "%.1f of %.1f GiB", f / 1073741824, s / 1073741824 }') free on the home disk ($d): make it larger (VM window, Home disk › Change… with the VM shut down), or delete files in your home"
+  elif [[ ,$opt, != *,discard,* ]]; then
+    printf 'warn\t%s\n' "/home on xfs on $d, mounted without discard: what is deleted there keeps its space on the Mac until the weekly trim"
+  else
+    printf 'ok\t%s\n' "/home on xfs on $d (data.img), $(awk -v f="$free" -v s="$size" 'BEGIN { printf "%.1f of %.1f GiB free", f / 1073741824, s / 1073741824 }'); discard"
+  fi
+}
 # zram_line SIZE_BYTES MEMTOTAL_KB DECIDER OURS: the "zram swap" line, "status<TAB>detail".
 # OmacVM's cap is memory/guest/90-omacvm-zram.conf's min(ram / 4, 8192) MiB; up to 10 % over is
 # fine (MemTotal moves a little with the kernel). Over it, the line says who decides (DECIDER,
@@ -949,7 +992,7 @@ app)
     # through (its packages: an old package list on a VM not updated for a while).
     FEATURE=gpu-compute
     why=$(missing_pkgs opencl-mesa clinfo)
-    bad "WebGPU and GPU compute" "on, but not set up: ${why:-r on this row (omacvm apply; its log says why)}"
+    bad "WebGPU and GPU compute" "on, but not set up: ${why:-r on this row (omacvm apply on the Mac; its log says why)}"
   else skip "Vulkan, WebGPU, GPU compute" "off: Graphics gives this VM OpenGL only (omacvm graphics; macOS 15: omacvm enable vulkan)"; fi
   # mpv: vo=gpu, with OpenGL while the VM has Venus (Graphics Vulkan or the vulkan feature: venus/mpv.sh).
   FEATURE=""
@@ -1171,7 +1214,7 @@ app)
     elif [[ -z $v ]]; then skip "video decoding in Chromium" "no decoders on the Mac's side"
     elif [[ ! -f /etc/systemd/system/omacvm-vdecd.service ]]; then
       vpkg=$(missing_pkgs dkms make gcc)
-      bad "video decoding in Chromium" "not set up: ${vpkg:-omacvm apply}"
+      bad "video decoding in Chromium" "not set up: ${vpkg:-r on this row (omacvm apply on the Mac)}"
     elif [[ ! -e /dev/omacvm-vdec ]]; then bad "video decoding in Chromium" "no module for kernel $(uname -r) yet: omacvm apply, or reboot after an update"
     elif ! systemctl is-active -q omacvm-vdecd || [[ -z $s ]]; then
       w=$(/usr/local/share/omacvm/vdec/guest/vdecd.sh why 2>/dev/null)
@@ -1345,6 +1388,19 @@ case ${r%%$'\t'*} in
   warn) warn "disk scheduler" "${r#*$'\t'}" ;;
   *) skip "disk scheduler" "${r#*$'\t'}" ;;
 esac
+# The home disk of a VM built with one (omacvm build --home-gb); no line without it.
+hd=$(lsblk -dnpo NAME,SERIAL 2>/dev/null | awk '$2 == "omacvm-home" { print $1; exit }')
+if [[ -n $hd ]]; then
+  read -r hsrc hfs hopt < <(findmnt -no SOURCE,FSTYPE,OPTIONS /home 2>/dev/null)
+  read -r hf hs < <(df --output=avail,size --block-size=1 /home 2>/dev/null | tail -n 1)
+  r=$(home_disk_line "$hd" "$hsrc" "$hfs" "$hopt" "$(ls /home >/dev/null 2>&1 && echo 1)" "${hf:-0}" "${hs:-0}")
+  case ${r%%$'\t'*} in
+    ok) ok "home disk" "${r#*$'\t'}" ;;
+    warn) h=""; [[ $r == *"Home disk ›"* ]] && h=human   # only the person can make it larger
+      warn "home disk" "${r#*$'\t'}" "$h" ;;
+    *) bad "home disk" "${r#*$'\t'}" ;;
+  esac
+fi
 if command -v grub-mkconfig >/dev/null; then
   if ! command -v snapper >/dev/null; then bad "bootable snapshots" "snapper is not installed (pacman -S snapper)"
   elif ! systemctl is-active -q grub-btrfsd; then bad "bootable snapshots" "grub-btrfsd is not running"
@@ -1367,7 +1423,9 @@ avail=$(df --output=avail --block-size=1 / 2>/dev/null | tail -n 1 | tr -d ' ')
 if [[ $avail =~ ^[0-9]+$ ]]; then
   gib=$(awk -v b="$avail" 'BEGIN { printf "%.1f", b / 1073741824 }')
   if (( avail < FREE_MIN )); then
-    warn "free space" "$gib GiB free on /, Omarchy's update needs 10 GiB: delete files in your home you no longer need, or give the VM a larger disk (VM window, Disk › Change… with the VM shut down)" human
+    # A home on its own disk (hd, the "home disk" line) holds none of this space.
+    [[ -n ${hd:-} ]] && tip="" || tip="delete files in your home you no longer need, or "
+    warn "free space" "$gib GiB free on /, Omarchy's update needs 10 GiB: ${tip}give the VM a larger disk (VM window, Disk › Change… with the VM shut down)" human
   else ok "free space" "$gib GiB free on /"; fi
 fi
 # The desktop user's runtime folder (/run/user/UID), a tmpfs of 10 % of the

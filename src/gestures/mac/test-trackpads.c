@@ -10,6 +10,9 @@
 // stopped; what the guest gets is read from a socket pair. No permissions, no
 // device, nothing posted.
 #include <stdint.h>
+#include <IOKit/IOKitLib.h>
+kern_return_t fakeEntryID(io_registry_entry_t s, uint64_t *e);
+CFTypeRef fakeSearch(io_registry_entry_t e, const io_name_t plane, CFStringRef key, CFAllocatorRef a, IOOptionBits options);
 // The helper's MultitouchSupport and IOKit calls, to the stand-ins below.
 #define MTDeviceCreateList fakeCreateList
 #define MTRegisterContactFrameCallback fakeRegister

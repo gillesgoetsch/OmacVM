@@ -15,7 +15,7 @@ dkms_tools() {
   "$(dirname "${BASH_SOURCE[0]}")/pkg-add" dkms make gcc "$@" || true
   for t in dkms make gcc; do
     command -v "$t" >/dev/null && continue
-    say "not installed: pacman could not install $t (no network, or omarchy update first), then omacvm apply"
+    say "not installed: pacman could not install $t (see above; no network, or omarchy update first), then Update VM in OmacVM.app (or omacvm apply on the Mac)"
     return 1
   done
 }
@@ -35,7 +35,7 @@ kernel_headers() {
   fi
   f=$(ls /var/cache/pacman/pkg/"$k-headers-$have"-*.pkg.tar.* 2>/dev/null | grep -v '\.sig$' | head -1) || true
   [[ -n $f ]] && pacman -U --noconfirm "$f" >/dev/null 2>&1 && return 0
-  say "no $k-headers $have to build with (Arch Linux ARM has ${want:-none}): omarchy update, reboot, then omacvm apply"
+  say "no $k-headers $have to build with (Arch Linux ARM has ${want:-none}): omarchy update, reboot, then Update VM in OmacVM.app (or omacvm apply on the Mac)"
 }
 
 dkms_remove() {

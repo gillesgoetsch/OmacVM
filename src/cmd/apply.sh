@@ -667,7 +667,7 @@ GI_LOG=$(mktemp -t omacvm-apply)   # removed by apply_exit
 why_not() {
   local log l
   log=$(sed "s/"$'\033'"\[[0-9;]*m//g" "$GI_LOG" | tr -d '\r')
-  l=$(grep -E '^OmacVM: .* not installed: .*Update the system with omarchy update, then omacvm apply$' <<<"$log" | tail -1) || l=""
+  l=$(grep -E '^OmacVM: .* not installed: .*Update the system with omarchy update, then ' <<<"$log" | tail -1) || l=""
   if [[ $l == *"older than the mirrors"* ]]; then
     echo "Omarchy's package list is older than the mirrors (omarchy update first)"
   elif [[ -n $l ]]; then

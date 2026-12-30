@@ -227,6 +227,8 @@ NO_BOOT_TEXT="$NAME stops at its boot menu's prompt and does not start. Undo bri
 # The Mac's checks (OmarchyMove.problem says the same in the window).
 mac_problem() {
   wait_unused || { echo "$RUNS_TEXT: shut it down there first."; return; }
+  # Undo puts disk.img back; the home on data.img would keep what 4.5 changed in it.
+  [[ -z $HOME_GB ]] || { echo "This VM has a home disk, which the move's backup and Undo do not cover. Build a new VM on Omarchy 4.5 instead."; return; }
   clones_ok || { echo "The backup needs the VM on a Mac-formatted (APFS) drive. Move the VM in Storage & Updates first."; return; }
   [[ -f $VM_DIR/disk-resize ]] && { echo "A change of the disk's size is not finished. Start the VM once (or go back) first."; return; }
   grep -qx grow "$VM_DIR/disk-jobs" 2>/dev/null && { echo "Omarchy grows into the disk's new size at the next start. Start the VM once first."; return; }

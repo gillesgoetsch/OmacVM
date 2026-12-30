@@ -28,6 +28,20 @@ func hdiutil(_ a: [String]) -> Int32 {
     return p.terminationStatus
 }
 
+/// The image gone by force. On a loaded Mac hdiutil sometimes answers with an
+/// error although the drive went (CI, 2026-12-30: 0.3 s after the call the
+/// watch had its one signal): what counts is that nothing is mounted there.
+func dropped(_ path: String) -> Bool {
+    let dev = Storage.device(URL(fileURLWithPath: path))
+    let code = hdiutil(["detach", "-force", path])
+    if code == 0 { return true }
+    let end = Date().addingTimeInterval(5)
+    while let dev, DriveWatch.mounted(dev), Date() < end { usleep(50_000) }
+    let gone = dev.map { !DriveWatch.mounted($0) } ?? false
+    print("     hdiutil detach -force: exit code \(code), the drive is \(gone ? "gone" : "still there")")
+    return gone
+}
+
 /// Runs the main run loop (the watch calls back on the main queue) until
 /// `done` or SECONDS passed.
 func wait(_ seconds: Double, until done: () -> Bool) {
@@ -79,7 +93,7 @@ try fm.moveItem(at: moved, to: vm)
 // The drive drops off (as a USB link that goes): detach by force while a
 // file on it is open.
 let imageDevice = Storage.device(mount)!
-expect("detach -force", hdiutil(["detach", "-force", mount.path]) == 0)
+expect("detach -force", dropped(mount.path))
 // The poll's check sees it too (when no other signal came).
 expect("drop: no longer mounted", !DriveWatch.mounted(imageDevice))
 // The callback waits for the main queue, which hdiutil held until now.
@@ -109,7 +123,7 @@ wait(2.5) { false }
 expect("drive back: no signal", calls.isEmpty, "\(calls)")
 // stop() before a drop: nothing after it.
 watch?.stop()
-expect("detach -force again", hdiutil(["detach", "-force", mount.path]) == 0)
+expect("detach -force again", dropped(mount.path))
 wait(3) { !calls.isEmpty }
 expect("a stopped watch says nothing", calls.isEmpty, "\(calls)")
 
@@ -137,7 +151,7 @@ if args.count > 5 {
            && !fm.fileExists(atPath: ren.path), moved.path)
     wait(DriveWatch.pollSeconds * 2 + 0.5) { !calls.isEmpty }
     expect("rename: no signal (two polls)", calls.isEmpty, "\(calls)")
-    expect("rename: detach -force", hdiutil(["detach", "-force", moved.path]) == 0)
+    expect("rename: detach -force", dropped(moved.path))
     wait(5) { !calls.isEmpty }
     expect("rename, then drop: one signal", calls.count == 1, "\(calls)")
     watch?.stop()

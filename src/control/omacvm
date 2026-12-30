@@ -396,6 +396,11 @@ def main(args: list) -> int:
         rc = system.run(yes="--yes" in args)
         wait_in_window()
         return rc
+    if cmd == "apply":
+        # Many a check line and a log name it: it is the Mac's (#910).
+        print("omacvm: apply runs on the Mac: Update VM in OmacVM.app (or omacvm apply in the Mac's Terminal). "
+              "Here: omacvm, then r on the row it is about.", file=sys.stderr)
+        return 2
     if cmd:
         print(f"omacvm: no command '{cmd}' here (omacvm --help); the Mac's omacvm has the others", file=sys.stderr)
         return 2

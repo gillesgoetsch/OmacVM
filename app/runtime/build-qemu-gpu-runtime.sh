@@ -256,7 +256,12 @@ pip_sha256=71138adf1f4ca900cdb7d289c21b7494329f2332b6d85f0e1c42108c0384ed3e
 # The published bottle targets Tahoe; lowering only QEMU's target is insufficient.
 virgl_source_root=virglrenderer-1.3.0
 virgl_archive_name="$virgl_source_root.tar.gz"
-virgl_url="https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.3.0/$virgl_archive_name"
+# Two sources of the same file, tried in this order; either must have the pinned
+# checksum. GitLab packs its archives on request: for a while in December 2026
+# this one had the same files but another checksum, and "429 Too Many Requests"
+# for some (#907). Buildroot's mirror keeps the file as it was.
+virgl_url="https://sources.buildroot.net/virglrenderer/$virgl_archive_name"
+virgl_url_2="https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.3.0/$virgl_archive_name"
 virgl_sha256=065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3
 # The tap's patches and tests at a commit, not its tag: v1.0.42 was moved on
 # 2026-10-18 (only its CI file and the formula's checksums changed, the
@@ -420,22 +425,35 @@ build_python=$(omacvm_build_python "$work_dir/python-bin") || exit 1
 PATH="$work_dir/python-bin:$PATH"
 log "python3 for the build: $build_python ($(python3 --version 2>&1))"
 
+# LABEL SHA OUTPUT URL [URL...]: the first source whose file has the pinned
+# checksum. One that fails or gives another file is named, then the next.
 download_and_verify() {
   local label=$1
-  local url=$2
-  local expected_sha=$3
-  local output=$4
-  local actual_sha
+  local expected_sha=$2
+  local output=$3
+  local url actual_sha problem=
+  shift 3
 
   log "Downloading $label"
-  curl --fail --location --silent --show-error \
-    --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 20 \
-    --output "$output" "$url"
-  actual_sha=$(shasum -a 256 "$output" | awk '{ print $1 }')
-  [[ $actual_sha == "$expected_sha" ]] || \
-    die "$label checksum mismatch: expected $expected_sha, got $actual_sha"
+  for url in "$@"; do
+    [[ -z $problem ]] || log "$problem; trying $url"
+    rm -f -- "$output"
+    if ! curl --fail --location --silent --show-error \
+      --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 20 \
+      --output "$output" "$url"; then
+      problem="$label download failed: $url"
+      continue
+    fi
+    actual_sha=$(shasum -a 256 "$output" | awk '{ print $1 }')
+    [[ $actual_sha != "$expected_sha" ]] || return 0
+    problem="$label checksum mismatch: expected $expected_sha, got $actual_sha from $url"
+  done
+  rm -f -- "$output"
+  die "$problem"
 }
 
+# LABEL URL SHA OUTPUT [URL...]: from the archive cache, else from URL, else
+# from the other sources of the same file.
 obtain_and_verify() {
   local label=$1
   local url=$2
@@ -443,9 +461,10 @@ obtain_and_verify() {
   local output=$4
   local cached
   local actual_sha
+  shift 4
 
   if [[ -z $archive_cache ]]; then
-    download_and_verify "$label" "$url" "$expected_sha" "$output"
+    download_and_verify "$label" "$expected_sha" "$output" "$url" "$@"
     return
   fi
 
@@ -535,7 +554,7 @@ obtain_and_verify "QEMU $qemu_commit" "$qemu_url" "$qemu_sha256" "$qemu_archive"
 obtain_and_verify "keycodemapdb $keycodemap_commit" "$keycodemap_url" "$keycodemap_sha256" "$keycodemap_archive"
 obtain_and_verify "dtc $dtc_commit" "$dtc_url" "$dtc_sha256" "$dtc_archive"
 obtain_and_verify "Ninja $ninja_version" "$ninja_url" "$ninja_sha256" "$ninja_archive"
-obtain_and_verify "virglrenderer source" "$virgl_url" "$virgl_sha256" "$virgl_archive"
+obtain_and_verify "virglrenderer source" "$virgl_url" "$virgl_sha256" "$virgl_archive" "$virgl_url_2"
 obtain_and_verify "virglrenderer patches and regression tests" "$virgl_tap_url" "$virgl_tap_sha256" "$virgl_tap_archive"
 obtain_and_verify "SPIRV-Tools source" "$spirv_tools_url" "$spirv_tools_sha256" "$spirv_tools_archive"
 obtain_and_verify "SPIRV-Headers $spirv_headers_commit" "$spirv_headers_url" "$spirv_headers_sha256" "$spirv_headers_archive"
@@ -585,6 +604,13 @@ patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libs
 # Host forwards listen with SOMAXCONN: with 1, macOS resets one of two
 # connections that come at once (Tests/net/test-slirp-hostfwd-burst.sh).
 patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-hostfwd-listen-backlog.patch"
+# Closes go off the main loop: with a content filter on the Mac (Little Snitch),
+# close() waits up to 1 s and froze the VM (Tests/net/test-slirp-close-stall.sh).
+patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-deferred-close.patch"
+# The guest leaves QEMU its last descriptors: closes that wait for a queue keep
+# theirs, and without any the host forwards (SSH) and the main loop fail (same
+# test).
+patch -d "$source_parent/$slirp_source_root" -p1 -f -i "$native_dir/patches/libslirp-socket-reserve.patch"
 tar -xzf "$qemu_archive" -C "$source_parent"
 tar -xzf "$virgl_archive" -C "$source_parent"
 tar -xzf "$virgl_tap_archive" -C "$source_parent"
@@ -1089,6 +1115,12 @@ grep -q 'getenv("OMACVM_AUDIO_THREAD")' "$source_dir/audio/audio-rt.c" || \
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-audio-tick-follows-stream.patch"
 grep -q 'audio_rt_update_period' "$source_dir/audio/audio-rt.c" || \
   die "audio/audio-rt.c: the sound thread's tick does not follow the streams (tick-follows-stream patch)"
+# OmacVM: the microphone straight from CoreAudio instead of an SDL AudioQueue,
+# whose start stopped the VM's sound until the microphone ran.
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-mac-mic-logic.patch"
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-mac-mic.patch"
+grep -q 'mac_mic_start(' "$source_dir/audio/sdlaudio.c" || \
+  die "audio/sdlaudio.c: recordings still go through SDL (mac-mic patch)"
 # OmacVM: the VM's GPU work without the BQL (OMACVM_GPU_UNLOCKED=1, ADR 0046):
 # the present BH on the main thread only, a GPU lock for the AppKit thread's
 # own virgl draws, then the unlocked runs in virtio-gpu.
@@ -1125,6 +1157,10 @@ patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-hvf-vcpu-stall-note.p
 patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-vm-stalls-menu.patch"
 grep -q 'omacvm_stall_menu_line(&st, stall, sizeof(stall))' "$source_dir/ui/cocoa.m" || \
   die "ui/cocoa.m: the app menu's stall line is missing (cocoa-vm-stalls-menu patch)"
+# OmacVM: stalls of 0.3 s to 2 s are counted too (logs/vm-stalls, omacvm check).
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-main-loop-short-stalls.patch"
+[[ $(grep -c 'stall_held_until(' "$source_dir/util/main-loop.c") == 3 ]] || \
+  die "util/main-loop.c: the short stalls are not counted (main-loop-short-stalls patch)"
 "$native_dir/Tests/vcpu/test-vcpu-stall.sh"
 # OmacVM: "USB Devices…" in the app menu under Features… while the VM's USB
 # switch is on: the launcher's list over the VM (USBRun.showList). After the
@@ -2263,11 +2299,24 @@ log "Relocating, capability-gating, signing, and publishing the runtime"
   "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
   die "the slirp UDP stall test failed"
 
+# A close() the Mac holds back (a content filter) must not freeze the VM
+# either (an idle QEMU without guest, a few seconds).
+"$native_dir/Tests/net/test-slirp-close-stall.sh" \
+  "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
+  die "the slirp close stall test failed"
+
 # Two connections at once to a host forward (an ssh port without a window)
 # must both work (an idle QEMU without guest, a few seconds).
 "$native_dir/Tests/net/test-slirp-hostfwd-burst.sh" \
   "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
   die "the slirp host forward burst test failed"
+
+# Recording from the Mac's microphone: the VM paused, a microphone that is
+# gone, stops or fails, a voice that ends during a start (a made-up microphone,
+# no guest system, ten seconds).
+"$native_dir/Tests/audio/test-mac-mic-qemu.sh" \
+  "$native_dir/.build/qemu-gpu-runtime/bin/qemu-system-aarch64" || \
+  die "the microphone test failed"
 
 # A guest's Vulkan calls never reach the Mac's driver with what Metal ends QEMU on, and what
 # ended QEMU's process in vkr now ends only the app's context (ADR 0065): each case through

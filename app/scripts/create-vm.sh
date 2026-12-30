@@ -8,6 +8,7 @@
 #
 # VM_DIR/vm.env must exist (the app writes it): NAME CPUS MEM_MB DISK_GB SSH_PORT
 #   VM_USER VM_FULLNAME VM_HOSTNAME VM_TZ VM_LANG KEYBOARD [FEATURES="bridge=on ..."]
+#   [HOME_GB: a second disk of that size, data.img, for /home on xfs (docs/adr/0077)]
 # The password comes on stdin (one line). Progress lines start with "==>",
 # steps with "STEP n/N". Exit 0 = the VM is ready and powered off.
 #
@@ -39,7 +40,7 @@ live_fetch                         # sets LIVE_KERNEL LIVE_INITRD LIVE_ROOTFS
 LIVE_IMG=$VM_DIR/live.img
 cp -c "$LIVE_ROOTFS" "$LIVE_IMG" 2>/dev/null || cp "$LIVE_ROOTFS" "$LIVE_IMG"
 truncate_file "$LIVE_IMG" $((16 * 1024 * 1024 * 1024))   # the live system grows into it
-[[ -f $VM_DIR/disk.img ]] || truncate_file "$VM_DIR/disk.img" $((DISK_GB * 1024 * 1024 * 1024))
+disks_create
 efi_vars_create
 proxy_setup                        # the Mac's proxy, if it has one (#122)
 
@@ -58,8 +59,8 @@ step 2 "Installing Arch Linux ARM onto the disk"
 HASH=$(printf '%s' "$PASSWORD" | vssh "openssl passwd -6 -stdin") || die "could not hash the password"
 [[ $HASH == '$6$'* ]] || die "could not hash the password"
 read -r kb_layout kb_variant <<<"$KEYBOARD"
-printf 'OMA_USER=%q\nOMA_FULLNAME=%q\nOMA_HASH=%q\nOMA_TZ=%q\nOMA_LANG=%q\nOMA_HOSTNAME=%q\nOMA_XKB_LAYOUT=%q\nOMA_XKB_VARIANT=%q\n' \
-  "$VM_USER" "$VM_FULLNAME" "$HASH" "$VM_TZ" "$VM_LANG" "$VM_HOSTNAME" "$kb_layout" "${kb_variant:-}" |
+printf 'OMA_USER=%q\nOMA_FULLNAME=%q\nOMA_HASH=%q\nOMA_TZ=%q\nOMA_LANG=%q\nOMA_HOSTNAME=%q\nOMA_XKB_LAYOUT=%q\nOMA_XKB_VARIANT=%q\nOMA_HOME_DISK=%q\n' \
+  "$VM_USER" "$VM_FULLNAME" "$HASH" "$VM_TZ" "$VM_LANG" "$VM_HOSTNAME" "$kb_layout" "${kb_variant:-}" "${HOME_GB:+1}" |
   vssh "umask 077; cat > /root/omacvm.env"
 vssh "cat > /root/omacvm.pub" < "$KEY.pub"
 # progress.sh first when the app asks: its package progress lines.

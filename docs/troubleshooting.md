@@ -16,6 +16,14 @@ reviews, measuring pitfalls, how the VM apps work inside) are in
   their space at once; system files stay in the 2 update snapshots until
   newer ones replace them), or give the VM a larger disk: shut it down, then
   Disk › Change… in its window. The VM grows into it at its next start.
+- **A VM with a [home disk](routes/app.md#home-disk-experimental-off-by-default) stops at
+  boot in emergency mode**: it started without its `data.img`. Its `/home`
+  line in `/etc/fstab` has no `nofail`, so the boot waits for that disk. The
+  app refuses such a start ("Missing in …: data.img", or "The home disk is cut
+  short"), so this happens only to a VM started another way, or by an OmacVM
+  older than 3.9.0 (on another Mac, or after going back), which does not know
+  the home disk. Put `data.img` back into the VM's folder, or update the app;
+  the files in your home are not touched by such a start.
 - **The move to Omarchy 4.5 stops at its last step, or `omarchy update` says
   "OMARCHY_PATH does not match this Omarchy command."**: a line in your
   shell's startup files sets `OMARCHY_PATH`. See
@@ -431,9 +439,13 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   the recording on a thread of its own
   (`qemu-sdl-audio-capture-thread.patch`): the VM keeps running whatever
   CoreAudio does, records silence until the microphone runs, and logs
-  `SDL recording device did not start within 5 seconds` when it is slow (a
-  sound that starts meanwhile waits for it). `omacvm check` reads the app's
-  log for the refusal (and says to restart).
+  `SDL recording device did not start within 5 seconds` when it is slow.
+  From 3.9.0 QEMU records without SDL (finding 68). A start that fails logs
+  `the Mac's microphone did not start (<call>: <error>)`. `omacvm check`
+  reads `qemu.log` for its "microphone" line. When the permission was
+  missing, it still says to restart the VM. For a failed start, it shows
+  `<call>: <error>` and says to allow OmacVM under Privacy & Security >
+  Microphone or choose another input. Once a later start works, it passes.
 - **Where:** `app/app/Sources/OmacVM/Runner.swift`, `app/app/OmacVM.entitlements`,
   `app/runtime/patches/qemu-sdl-audio-capture-thread.patch`, `src/cmd/check.sh`.
 
@@ -687,7 +699,9 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   not pin Mesa with `IgnorePkg`: the next `omarchy update` then brings LLVM
   23 and keeps the old Mesa, which needs LLVM 22 (`libLLVM.so.22.1`): the
   same black screen. If you pinned it, remove the pin in the same sitting
-  as the full update.
+  as the full update. From 3.9.0 the message names a pinned package that is
+  in the way of one OmacVM needs: no update clears that, taking it off
+  `IgnorePkg` in `/etc/pacman.conf` does.
 - **3.0.1:** Graphics -> Vulkan on a VM whose package list is older than
   the mirrors (a prebuilt VM a day later) runs the whole update first
   (`src/guest/system-update`: `omarchy update -y` as the desktop user, then
@@ -1252,7 +1266,9 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   call to the Mac (the vCPUs ran on); "with the BQL held (the VM waits)" is
   the whole VM waiting for QEMU (counted as `main_stalls`). Short stalls can
   be missed: a vCPU blocked in macOS's kernel under about 2.25 s (3.25 s if
-  it was nearly idle before), one without a Mac core under about 4 s.
+  it was nearly idle before), one without a Mac core under about 4 s. From
+  3.9.0 QEMU's own stalls of 0.3 s to 2 s are counted as well
+  (`short_stalls`): a warning when there were 6 or more in ten minutes ([69](#69-app-the-vm-freezes-for-about-a-second-several-times-a-minute-with-a-firewall-on-the-mac)).
 - **Fix:** give the VM less memory (`omacvm resources --vm NAME --memory-gb
   N`, from its next start), or quit big apps on the Mac. OmacVM.app's
   give-back of the VM's cold file cache while macOS compresses it (ADR 0059)
@@ -1349,6 +1365,25 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   session (GL programs started from that Ghostty's shell draw on the CPU too;
   Chromium drops the variable). A driver set by hand (`LIBGL_ALWAYS_SOFTWARE`,
   `MESA_LOADER_DRIVER_OVERRIDE`, `GALLIUM_DRIVER`) wins over OmacVM's.
+- **Fewer drawing threads (`LP_NUM_THREADS`), measured and not set:** llvmpipe
+  starts one thread per vCPU. A cap saves CPU, but fast output then shows
+  about a quarter fewer frames, and in a large window keys can show later, so
+  OmacVM sets none (Mac mini M4, Ghostty 1.4.0, Mesa 26.3.1, one window
+  filling the display; Ghostty's CPU-seconds over the run, typing = 60 keys,
+  the time from the key to Ghostty's next frame, median):
+
+  | VM, display | Threads | 5 s of fast output | Typing |
+  |---|---|---|---|
+  | 4 vCPUs, 1920x1080 | 4 (no cap) | 18.3 s, 230 frames | 13.9 s, 35 ms |
+  | | 2 | 10.5 s, 139 frames | 11.6 s, 52 ms |
+  | 8 vCPUs, 1920x1080 | 8 (no cap) | 33.8 s, 321 frames | 22.7 s, 33 ms |
+  | | 4 | 19.6 s, 249 frames | 14.2 s, 34 ms |
+  | 8 vCPUs, 3840x2160, scale 2 | 8 (no cap) | 38.7 s, 100 frames | 51.9 s, 76 ms |
+  | | 4 | 21.1 s, 74 frames | 36.6 s, 42 to 114 ms |
+
+  To save CPU at that price yourself: `LP_NUM_THREADS=4 ghostty` with
+  Ghostty closed before (a running one opens the new window itself). The
+  switch below saves far more and shows keys sooner.
 - **On the Mac's GPU (3.2.18, experimental):** the VM window's switch
   Ghostty on the Mac's GPU (General) starts Ghostty alone on Zink over the
   VM's Vulkan with a forced OpenGL 4.3, on macOS 26 and newer (KosmicKrisp)
@@ -2161,3 +2196,60 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   vkcube; every frame must come back).
 - **Where:** `app/runtime/patches/qemu-virtio-gpu-async-fence-rings.patch`,
   `app/runtime/Tests/virgl/test-async-fence-rings.sh`.
+
+<a name="68-app-music-stops-for-a-moment-when-a-recording-starts"></a>
+
+## 68. app: music stops for a moment when a recording starts (3.8.1 and older)
+
+- **Symptom:** each time a program in the VM starts recording, the VM's sound
+  stops for a moment, about half a second with a USB display's microphone. It
+  resumes on its own. Stopping a recording causes no gap.
+- **Cause:** QEMU played and recorded through SDL, which uses CoreAudio's
+  AudioQueues for both. macOS runs all of a program's AudioQueues on one
+  serial queue. Starting a recording blocks that queue until the microphone is
+  running. The callback that fetches the next audio to play waits behind it.
+  The gap lasts as long as the microphone takes to start.
+- **Fix (3.9.0):** QEMU now records directly from the microphone device
+  (`qemu-mac-mic.patch`), which does not use that queue. Needs the app update.
+  Nothing changes in the VM.
+- **Microphone faults:** if the microphone is unplugged, QEMU starts the Mac's
+  current input at once. If its sound stops by itself, QEMU restarts it after
+  1 s when macOS says it stopped, or after 5 s without sound when macOS still
+  says it is running. Both log `the Mac's microphone is gone or stopped;
+  starting it again` in `qemu.log`, once until sound arrives. If macOS refuses
+  a start, QEMU tries that microphone again after 1, 2, 4 and 8 seconds, then
+  every 16. Another input, or a new recording in the VM, is tried at once.
+  Meanwhile the VM records silence. If a new input cannot start, the old one
+  keeps recording.
+- **Not covered:** a Bluetooth headset that is also the Mac's microphone.
+  macOS switches the headset to call mode when recording. You still hear that.
+  Choose another microphone in System Settings › Sound › Input.
+- **Check:** `app/runtime/Tests/audio/record-gap.py` in the VM.
+- **Where:** `app/runtime/patches/qemu-mac-mic.patch` and
+  `qemu-mac-mic-logic.patch`, `app/runtime/Tests/audio/test-mac-mic.sh`.
+
+<a name="69-app-the-vm-freezes-for-about-a-second-several-times-a-minute-with-a-firewall-on-the-mac"></a>
+
+## 69. app: the VM freezes for about a second, several times a minute, with a firewall on the Mac (3.8.1 and older)
+
+- **Symptom:** the VM's screen, keyboard and pointer stand still for about a
+  second and go on, again and again while programs in the VM use the network
+  (a browser, a chat app). The Mac itself is fine. `omacvm check` says "no
+  stall seen this run". Seen with Little Snitch 7 on macOS 27.
+- **Cause:** a firewall app of this kind (a network content filter) sees every
+  connection a Mac app makes, also those QEMU makes for the VM. When QEMU
+  closes one, macOS can hold the call for up to a second until the filter has
+  answered. QEMU did that on the thread that serves the whole VM.
+- **Fix (3.9.0):** QEMU closes them on threads of their own
+  (`libslirp-deferred-close.patch`). A VM that opens and closes connections
+  very fast never takes QEMU's last file descriptors with it
+  (`libslirp-socket-reserve.patch`): beyond that a new connection waits a
+  moment. Needs the app update; nothing changes in the VM. The fast network
+  does not go this way.
+- **Check:** `omacvm check`, "VM stalls": from 3.9.0 it warns when QEMU held
+  the VM for 0.3 s or longer 6 times or more in ten minutes, and names the
+  call it saw (`logs/vm-stalls`, `short_*`; ADR 0060).
+- **Where:** the two patches in `app/runtime/patches/`,
+  `qemu-main-loop-short-stalls.patch`, `src/cmd/check.sh`; tests
+  `app/runtime/Tests/net/test-slirp-close-stall.sh`,
+  `test-slirp-udp-stall.sh`, `src/tests/vm-stalls.sh`.

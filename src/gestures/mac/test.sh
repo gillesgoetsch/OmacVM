@@ -82,6 +82,8 @@
 #    (nothing to the guest, macOS's gesture events pass, no swipe out with
 #    three), four still go to the VM; off (the default): three and four go to
 #    the VM as before (test-three-drag.c, made-up frames).
+# 13. Natural scrolling switched on the Mac while a VM is connected: the guest
+#    hears it at the next look, once (test-scroll-direction.c).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d)
@@ -91,11 +93,19 @@ killtree() { local p; for p in "$@"; do pkill -P "$p" 2>/dev/null || true; kill 
 MOUSE_DOMAIN=org.omacvm.test.mouse-fingers.$$
 SHARE_DOMAIN=org.omacvm.test.share-keyboard.$$
 DRAG_DOMAIN=org.omacvm.test.three-drag.$$
-trap 'killtree ${PIDS:-}; rm -rf "$T"; for d in "$MOUSE_DOMAIN" "$SHARE_DOMAIN" "$DRAG_DOMAIN"; do defaults delete "$d" >/dev/null 2>&1 || true; rm -f "$HOME/Library/Preferences/$d.plist"; done' EXIT
+SCROLL_DOMAIN=org.omacvm.test.scroll-direction.$$
+trap 'killtree ${PIDS:-}; rm -rf "$T"; for d in "$MOUSE_DOMAIN" "$SHARE_DOMAIN" "$DRAG_DOMAIN" "$SCROLL_DOMAIN"; do defaults delete "$d" >/dev/null 2>&1 || true; rm -f "$HOME/Library/Preferences/$d.plist"; done' EXIT
 trap 'exit 130' INT TERM
-clang -O1 -Wall -Wno-unused-function -o "$T/test-gestures" "$HERE/test-gestures.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+# build TEST [CLANG-ARGS...]: one test with the helper's code in it. test-no-input.h
+# ahead of everything: no test makes a real event tap, posts input, moves the
+# pointer or opens a trackpad, whatever this Mac allows the shell it runs in.
+build() {
+  local t=$1; shift
+  clang -O1 -Wall -Wno-unused-function -Wno-macro-redefined -include "$HERE/test-no-input.h" "$@" -o "$T/$t" "$HERE/$t.c" "$HERE/scroll_ns.m" \
+    -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
+    -framework CoreFoundation -framework AppKit -framework IOKit
+}
+build test-gestures
 # One token, as the Mac's Bridge and the guests share it.
 TOKEN=$(openssl rand -hex 24)
 mkdir -p "$T/mac/Library/Application Support/omacvm-bridge" "$T/vm"
@@ -314,9 +324,7 @@ guest "App VM" app "" swipe OMACVM_GESTURES_HOST=127.0.0.1 > "$T/guest5" 2>&1 ||
 wait "$MAC" || true
 reject "$T/guest5" "guest: swipe out on"
 # 4. The event tap after a VM app (re)starts; its place with shareKeyboard (a throwaway domain).
-clang -O1 -Wall -Wno-unused-function "-DSHARE_KEYBOARD_DOMAIN=CFSTR(\"$SHARE_DOMAIN\")" -o "$T/test-tap" "$HERE/test-tap.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-tap "-DSHARE_KEYBOARD_DOMAIN=CFSTR(\"$SHARE_DOMAIN\")"
 "$T/test-tap" > "$T/tap" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/tap"
 n=$(grep -c "cannot create the event tap again.*keeping the old one" "$T/tap" || true)
@@ -324,9 +332,7 @@ if [[ $n == 1 ]]; then echo "ok   a failed re-creation is logged once (two tries
 n=$(grep -c "cannot create the event tap again.*trying again every second" "$T/tap" || true)
 if [[ $n == 1 ]]; then echo "ok   ... also with no tap left (two tries)"; else echo "FAIL logged $n times with no tap" >&2; fail=1; fi
 # 5. The escape combo's way out and back.
-clang -O1 -Wall -Wno-unused-function -o "$T/test-escape" "$HERE/test-escape.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-escape
 "$T/test-escape" > "$T/escape" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/escape"
 REPO=$(cd "$HERE/../../.." && pwd)
@@ -347,59 +353,59 @@ grep -E '^(ok|FAIL|skip) ' "$T/swipe-out"
 # The escape combo's question: Hyprland's focused output, where it sits on the Mac.
 python3 "$HERE/../guest/test-focus.py" "$HERE/../guest/omacvm-gestures" > "$T/focus" 2>&1 || fail=1
 grep -E '^(ok|FAIL|skip) ' "$T/focus"
+# Scroll momentum's two-finger touches: a flick macOS also calls a pinch stays a scroll (#901), a pinch is one.
+python3 "$HERE/../guest/test-glide.py" "$HERE/../guest/omacvm-gestures" > "$T/glide" 2>&1 || fail=1
+grep -E '^(ok|FAIL|skip) ' "$T/glide"
 # The guest's reconnects without the Mac's helper: 2 s, then 10 s, one log line per outage.
 python3 "$HERE/../guest/test-retry.py" "$HERE/../guest/omacvm-gestures" > "$T/retry" 2>&1 || fail=1
 grep -E '^(ok|FAIL|skip) ' "$T/retry"
 # ... and install.sh's gesture lines: only for a count with no sideways gesture yet; no taps.
 bash "$HERE/../guest/test-install-gestures.sh" > "$T/install-gestures" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/install-gestures"
+# ... and Omarchy 4.6's own swipes, which give way to a later line (needs a Lua).
+python3 "$HERE/../guest/test-omarchy-swipes.py" > "$T/omarchy-swipes" 2>&1 || fail=1
+grep -E '^(ok|FAIL|skip) ' "$T/omarchy-swipes"
 # 6. Which scrolling scroll momentum takes.
-clang -O1 -Wall -Wno-unused-function -o "$T/test-scroll" "$HERE/test-scroll.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-scroll
 "$T/test-scroll" > "$T/scroll" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/scroll"
 # 7. The Magic Mouse's gestures (its setting in a throwaway domain, deleted after).
-clang -O1 -Wall -Wno-unused-function "-DGESTURES_DOMAIN=CFSTR(\"$MOUSE_DOMAIN\")" -o "$T/test-mouse" "$HERE/test-mouse.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-mouse "-DGESTURES_DOMAIN=CFSTR(\"$MOUSE_DOMAIN\")"
 "$T/test-mouse" > "$T/mouse" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/mouse"
 # 8. Whose VM: this identity's app or the other one's.
-clang -O1 -Wall -Wno-unused-function -o "$T/test-identity" "$HERE/test-identity.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-identity
 "$T/test-identity" > "$T/identity" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/identity"
 # 9. Permission entries macOS kept for another build: cleared once per build, only the missing ones (#306).
-clang -O1 -Wall -Wno-unused-function -o "$T/test-tcc" "$HERE/test-tcc.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-tcc
 "$T/test-tcc" > "$T/tcc" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/tcc"
 # 10. The wait for the permissions at start: on the run loop, a grant seen without a restart; a new process
 #     that may while this one may not: started again once, through its LaunchAgent or open (#330).
-clang -O1 -Wall -Wno-unused-function -o "$T/test-wait" "$HERE/test-wait.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-wait
 "$T/test-wait" > "$T/wait" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/wait"
 # 12. macOS's Three Finger Drag (its setting in a throwaway domain, deleted after).
-clang -O1 -Wall -Wno-unused-function "-DTHREE_DRAG_DOMAIN=\"$DRAG_DOMAIN\"" -o "$T/test-three-drag" "$HERE/test-three-drag.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-three-drag "-DTHREE_DRAG_DOMAIN=\"$DRAG_DOMAIN\""
 "$T/test-three-drag" > "$T/three-drag" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/three-drag"
 n=$(grep -c "three finger drag (macOS) on: three fingers stay macOS's drag" "$T/three-drag" || true)
 if [[ $n == 1 ]]; then echo "ok   Three Finger Drag turned on is logged once"; else echo "FAIL logged $n times, want 1" >&2; fail=1; fi
+# 13. macOS's natural scrolling switched while a VM is connected (its setting in a throwaway domain, deleted after).
+build test-scroll-direction "-DSCROLL_DIRECTION_DOMAIN=\"$SCROLL_DOMAIN\""
+"$T/test-scroll-direction" > "$T/scroll-direction" 2>&1 || fail=1
+grep -E '^(ok|FAIL) ' "$T/scroll-direction"
 # 11. Devices macOS made anew: a wake from deep sleep makes the built-in trackpad's.
-clang -O1 -Wall -Wno-unused-function -o "$T/test-trackpads" "$HERE/test-trackpads.c" "$HERE/scroll_ns.m" \
-  -F/System/Library/PrivateFrameworks -framework MultitouchSupport -framework ApplicationServices -framework Carbon \
-  -framework CoreFoundation -framework AppKit -framework IOKit
+build test-trackpads
 "$T/test-trackpads" > "$T/trackpads" 2>&1 || fail=1
 grep -E '^(ok|FAIL) ' "$T/trackpads"
 n=$(grep -c "trackpad: built-in again, 124 x 76 mm" "$T/trackpads" || true)
 if [[ $n == 7 ]]; then echo "ok   each new device for the trackpad is logged (trackpad: built-in again)"; else echo "FAIL logged $n times, want 7" >&2; fail=1; fi
 n=$(grep -c "MultitouchSupport did not start the built-in trackpad (0xe00002d6)" "$T/trackpads" || true)
 if [[ $n == 1 ]]; then echo "ok   a start that failed is logged"; else echo "FAIL a failed start logged $n times, want 1" >&2; fail=1; fi
+# None of the tests above links macOS's own calls for input (test-no-input.h).
+real=$(for f in "$T"/test-*; do nm -u "$f" 2>/dev/null; done |
+  grep -xE ' *_(CGEventTapCreate|CGEventPost|CGWarpMouseCursorPosition|MTDeviceStart|MTDeviceCreateList)' | sort -u | tr -d '\n' || true)
+if [[ -z $real ]]; then echo "ok   no test can tap, post or open real input"; else echo "FAIL tests link the real$real" >&2; fail=1; fi
 (( fail == 0 )) || { cat "$T/out" "$T/out2" "$T/err" "$T/guest3" "$T/identity" >&2; exit 1; }

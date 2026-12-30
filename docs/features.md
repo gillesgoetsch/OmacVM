@@ -46,6 +46,7 @@ The short version is the grid at the top of the [README](../README.md).
 | **Drag and drop files** *(experimental, off by default, from 3.3)* | Drop files from the Finder onto the VM's window: they go into the app under the pointer (a Files folder, a browser's upload field), or into Downloads when no app takes them. Files only, up to 256 at a time; the VM gets read-only copies of just those files (APFS clones: instant). **Sharing & Devices > Drag and drop files** in the app's VM window, or `omacvm enable drag-drop`, then restart the VM once ([details](drag-and-drop.md)) |
 | **USB security key** *(experimental, off by default)* | Passkeys and two-factor sign-ins in the VM with a USB security key plugged into the Mac (YubiKey, SoloKey, Titan). The key stays with macOS until an app in the VM uses it, and goes back right after. **Sharing & Devices > USB security key** in the app's VM window, or `omacvm enable security-key`, then restart the VM once ([details](security-key.md)) |
 | **Touch ID** *(off by default)* | sudo in Omarchy's terminals, polkit prompts and 1Password's "Unlock using system authentication" ask the Mac's Touch ID first. The Mac says what is asked ("sudo in pts/1 wants to run pacman -Syu"), and the VM gets only yes or no. It asks in a panel in your Omarchy theme over the VM's window, on the display under the pointer (no click needed). An Apple Watch that may approve for the Mac answers too, also with the MacBook's lid closed (then in macOS's own dialog). Only for the person at the VM's screen with the VM in front: over SSH, from a program without a terminal, with the Mac locked or another app in front, the password prompt comes at once. Your password always works. Apps that unlock through polkit use it only with their own switch on: 1Password: Settings › Security › Unlock using system authentication (OmacVM says so once while it is off, and in the control centre's Touch ID details); Bitwarden: Settings › Security › Unlock with system authentication; KeePassXC 2.8 (beta): quick unlock, on by default. `omacvm enable touch-id` or the control centre ([how](adr/0041-touch-id.md)): it works at once, on every route, and ends with "Touch ID is ready: try sudo -v". When it falls back to the password it says why in the prompt; `omacvm check` says what is missing. A VM that OmacVM.app 3.0.3 or older started has no Touch ID port yet: shut it down and start it again once (the update to 3.0.4 does that; a restart inside the VM is not enough; the control centre says "from the next start" until then) |
+| **Home disk** *(experimental, off by default, chosen when the VM is built)* | Your home folder on a disk of its own, on xfs, while the system stays on btrfs with its update snapshots: faster where files change in place (databases, container and VM images). **Home disk** in the app's setup, or `omacvm build --home-gb N`; it grows later in the VM window, never shrinks, and is not for a prebuilt VM ([details](routes/app.md#home-disk-experimental-off-by-default)) |
 | **Move to Omarchy 4.5** *(VMs from before 3.4.0, only when you click it)* | A VM on Omarchy 4.0 (omarchy-mac) shows a card at the top of its settings in OmacVM.app. The move takes the VM to Omarchy 4.5 on Omarchy's official aarch64 repositories, keeps your files, apps and settings, and backs the disk up first: Undo puts the old disk back until you delete the backup yourself ([how](#move-to-omarchy-45)). New VMs are on 4.5 already |
 | **Storage** | VMs live in `~/OmacVM` or a folder you pick, an external drive too; the app moves them for you. Storage in the app's window shows the VM's size; **All VMs…** lists every VM with its size, Show in Finder and Delete. **Downloaded images** are the Omarchy images the app downloaded to set up VMs: **Remove…** frees that space (your VMs keep everything, a new VM downloads them again, the Mac's Downloads folder is not touched) ([where things are](routes/app.md#where-things-are)) |
 | **Fast** | Near-native CPU speed ([numbers](benchmarks/README.md#at-a-glance)); memory tuning so the VM does not hoard the Mac's RAM; btrfs snapshots you can boot from GRUB; optionally a memory-optimized kernel (transparent huge pages, MGLRU) |
@@ -269,8 +270,26 @@ swipe is as before. The swipe out uses the fingers your VM switches workspaces
 with (its `hl.gesture` lines; OmacVM sets up 3 and 4): if you give 3 fingers
 to something else, such as moving focus or snapping windows, only 4 fingers
 swipe out. Any other sideways gesture with 3 fingers counts, also one in a file
-of your own. While [Mission Control](#mission-control) is open, Swipe out to
-macOS waits: sideways swipes stay in the VM.
+of your own. `omacvm check` says which fingers switch workspaces. While [Mission
+Control](#mission-control) is open, Swipe out to macOS waits: sideways swipes
+stay in the VM.
+
+**Omarchy 4.6's own gestures**: Omarchy 4.6 has trackpad gestures of its own: 3
+fingers left and right switch workspaces when you lift them, 4 take the active
+window along, 3 up opens the AI console, 3 down the menu, 4 down is full screen.
+
+- On a VM that was new on Omarchy 4.6 (or got Trackpad gestures only then),
+  OmacVM's 3 and 4 fingers left and right win, so they switch workspaces and
+  follow your fingers as on every other VM; Omarchy's up and down stay. A line of
+  your own in `~/.config/hypr` wins over Omarchy's too, for the same fingers and
+  way. To have Omarchy's left and right for a finger count, put `--` in front of
+  OmacVM's line for it in `~/.config/hypr/input.lua`. With Trackpad gestures
+  switched off, all of Omarchy's are as Omarchy ships them.
+- A VM updated from Omarchy 4.5 keeps its 3 and 4 fingers left and right too, but
+  has none of Omarchy's gestures: Omarchy's update switches them all off when it
+  finds gesture lines, and OmacVM's are such lines. To have its up and down
+  as well, take `omarchy_default_gestures = false` out of
+  `~/.config/hypr/hyprland.lua` after Update VM.
 
 A **Magic Mouse** in the full-screen VM: two fingers sideways swipe
 Omarchy's workspaces, as four fingers on a trackpad (macOS's own Space
@@ -434,7 +453,8 @@ VM gets the real thing instead:
   fingers, so apps add no fling of their own. Measured side by side with macOS,
   the glide after a flick lands within 5–10 % of macOS's distance, with the
   same decay;
-- **pinch** whenever macOS recognizes one.
+- **pinch** when macOS recognizes one and your fingers really moved apart or
+  together, not along: a quick two-finger flick stays a scroll.
 
 It is tuned against a MacBook Pro 16" and scales itself to yours: the
 trackpad's size, your scrolling direction and speed setting, and Omarchy's
@@ -485,6 +505,8 @@ takes it with them.
   (`hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })`)
   while it is open, and gives it back after. If you changed or moved that
   line, the plugin leaves it alone and paging is off; `omacvm check` says so.
+- While it is on, Omarchy 4.6's own four fingers down (full screen) give way: they
+  close Mission Control, as on Omarchy 4.5. Switched off, they are Omarchy's again.
 - While it is on, Linux apps no longer get ⌃↑ (Ctrl+Up): the plugin binds
   `CTRL + UP` in Hyprland. The keys setting below changes that.
 - Its settings are the plugin's own (`mac_mission_control_config`, see its

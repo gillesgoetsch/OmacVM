@@ -1,0 +1,154 @@
+From: OmacVM
+Subject: [PATCH] socket: the guest never takes the process's last descriptors
+
+What: slirp_guest_socket() makes the sockets of the guest's own connections,
+datagrams and pings. It fails with EMFILE once fewer than 1024 descriptors (or
+a quarter of a small limit) are left. A SYN that finds none gets no answer, so
+the guest sends it again a second later. Host forwards and everything else in
+the process keep using slirp_socket() and accept().
+
+Why: QEMU may have 10240 descriptors on macOS. A guest could always use them up
+by opening connections. Since libslirp-deferred-close.patch it can also do so
+by opening and closing them quickly, when a content filter on the Mac holds
+each close() for up to a second: the main loop no longer waits for the closes,
+so nothing slowed the guest down. Without a descriptor QEMU cannot accept a
+host forward's connection (OmacVM's SSH), the listener stays readable and the
+main loop spins, and files, displays and the GPU fail in ways of their own.
+
+Test: app/runtime/Tests/net/test-slirp-close-stall.sh, case flood (run by the
+runtime build).
+
+--- a/src/ip6_icmp.c
++++ b/src/ip6_icmp.c
+@@ -61,14 +61,14 @@
+     so->so_type = IPPROTO_ICMPV6;
+ #endif
+ 
+-    so->s = slirp_socket(AF_INET6, SOCK_DGRAM, IPPROTO_ICMPV6);
++    so->s = slirp_guest_socket(AF_INET6, SOCK_DGRAM, IPPROTO_ICMPV6);
+     if (not_valid_socket(so->s)) {
+         if (errno == EAFNOSUPPORT
+          || errno == EPROTONOSUPPORT
+          || errno == EACCES) {
+             /* Kernel doesn't support or allow ping sockets. */
+             so->so_type = IPPROTO_IPV6;
+-            so->s = slirp_socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
++            so->s = slirp_guest_socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
+         }
+     }
+     if (not_valid_socket(so->s)) {
+--- a/src/ip_icmp.c
++++ b/src/ip_icmp.c
+@@ -109,14 +109,14 @@
+     so->so_type = IPPROTO_ICMP;
+ #endif
+ 
+-    so->s = slirp_socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
++    so->s = slirp_guest_socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
+     if (not_valid_socket(so->s)) {
+         if (errno == EAFNOSUPPORT
+          || errno == EPROTONOSUPPORT
+          || errno == EACCES) {
+             /* Kernel doesn't support or allow ping sockets. */
+             so->so_type = IPPROTO_IP;
+-            so->s = slirp_socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
++            so->s = slirp_guest_socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+         }
+     }
+     if (not_valid_socket(so->s)) {
+--- a/src/tcp_input.c
++++ b/src/tcp_input.c
+@@ -628,7 +628,9 @@
+                 /* ACK the SYN, send RST to refuse the connection */
+                 tcp_respond(tp, ti, m, ti->ti_seq + 1, (tcp_seq)0,
+                             TH_RST | TH_ACK, af);
+-            } else {
++            } else if (errno != EMFILE) {
++                /* No descriptor left (slirp_guest_socket()): no answer, so
++                 * the guest sends its SYN again. */
+                 switch (af) {
+                 case AF_INET:
+                     code = ICMP_UNREACH_NET;
+--- a/src/tcp_subr.c
++++ b/src/tcp_subr.c
+@@ -400,7 +400,7 @@
+     DEBUG_CALL("tcp_fconnect");
+     DEBUG_ARG("so = %p", so);
+ 
+-    so->s = slirp_socket(af, SOCK_STREAM, 0);
++    so->s = slirp_guest_socket(af, SOCK_STREAM, 0);
+     ret = have_valid_socket(so->s) ? 0 : -1;
+     if (ret == 0) {
+         ret = slirp_bind_outbound(so, af);
+--- a/src/udp.c
++++ b/src/udp.c
+@@ -343,7 +343,7 @@
+ 
+ slirp_os_socket udp_attach(struct socket *so, unsigned short af)
+ {
+-    so->s = slirp_socket(af, SOCK_DGRAM, 0);
++    so->s = slirp_guest_socket(af, SOCK_DGRAM, 0);
+     if (have_valid_socket(so->s)) {
+         if (slirp_bind_outbound(so, af) != 0) {
+             // bind failed - close socket
+--- a/src/util.c
++++ b/src/util.c
+@@ -38,6 +38,9 @@
+ #endif
+ #include <fcntl.h>
+ #include <stdint.h>
++#ifndef _WIN32
++#include <sys/resource.h>
++#endif
+ /* Windows: If errno.h is not included, then errno is a preprocessor define
+  * for WSAGetLastError(). errno.h redefines errno as a thread safe function,
+  * i.e. "*errno()", which allows us to assign errno a value. */
+@@ -183,6 +186,37 @@
+     }
+ 
+     return ret;
++}
++
++/*
++ * The guest decides how many sockets it opens and how fast, and one that waits
++ * in a queue for its close (slirp_close_deferred()) keeps its descriptor. The
++ * process needs descriptors too (files, displays, host forwards): the last
++ * 1024, or a quarter of a small limit, are not for the guest. Fails with
++ * EMFILE then.
++ */
++slirp_os_socket slirp_guest_socket(int domain, int type, int protocol)
++{
++    slirp_os_socket s = slirp_socket(domain, type, protocol);
++#ifndef _WIN32
++    static bool said;
++    struct rlimit limit;
++
++    /* A new descriptor is the lowest free one: S says how many are taken. */
++    if (have_valid_socket(s) && getrlimit(RLIMIT_NOFILE, &limit) == 0 &&
++        limit.rlim_cur != RLIM_INFINITY &&
++        (rlim_t)s >= limit.rlim_cur - MIN(1024, limit.rlim_cur / 4)) {
++        closesocket(s);
++        if (!said) {
++            said = true;
++            g_warning("the guest has %d connections open or closing: new ones "
++                      "wait until others are closed (logged once)", s);
++        }
++        errno = EMFILE;
++        return SLIRP_INVALID_SOCKET;
++    }
++#endif
++    return s;
+ }
+ 
+ #if defined(_WIN32)
+--- a/src/util.h
++++ b/src/util.h
+@@ -216,6 +216,8 @@
+ #endif
+ 
+ slirp_os_socket slirp_socket(int domain, int type, int protocol);
++/* The same for a socket the guest asked for: leaves the process some. */
++slirp_os_socket slirp_guest_socket(int domain, int type, int protocol);
+ void slirp_set_nonblock(slirp_os_socket fd);
+ 
+ /*

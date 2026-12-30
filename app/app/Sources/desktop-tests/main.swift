@@ -783,6 +783,8 @@ let s = VMStalls.parse(user)
 expect(s?.stalls == 2 && s?.longestMs == 58000 && s?.longestCause == "memory" && s?.lastMs == 58000
        && s?.lastCause == "memory" && s?.lastAt == 1761637419 && s?.lastVMMB == 52224 && s?.lastFreeMB == 300
        && s?.gpuStalls == 1 && s?.gpuLongestMs == 2500, "logs/vm-stalls read (the user's 58 s)")
+expect(VMStalls.parse(user + "\nshort_stalls=16\nshort_longest_ms=1004\nshort_most_10min=16\nshort_last_where=close (from tcp_close)\n") == s,
+       "QEMU's short stalls (for omacvm check) change nothing here: no note")
 expect(VMStalls.parse("gpu_stalls=1\n") == nil && VMStalls.parse("") == nil, "no stalls= line: not the file")
 let odd = VMStalls.parse("stalls=-3\nlast_ms=99999999999999999\nlast_cause=memory\u{1b}\nlongest_cause=cpu\nlast_vm_mb=x")
 expect(odd?.stalls == 0 && odd?.lastMs == 0 && odd?.lastCause == "" && odd?.longestCause == "cpu" && odd?.lastVMMB == 0,

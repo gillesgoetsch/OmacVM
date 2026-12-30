@@ -2,11 +2,18 @@
 # Install Arch Linux ARM onto the VM's NVMe disk. Runs as root in the live
 # installer (build.sh copies it there with /root/omacvm.env):
 #   OMA_USER OMA_FULLNAME OMA_HASH OMA_TZ OMA_LANG OMA_XKB_LAYOUT OMA_XKB_VARIANT OMA_HOSTNAME
+#   OMA_HOME_DISK (1: a home disk was asked for, so the install stops without one)
 # plus /root/omacvm.pub (SSH key for root, used by build.sh).
 #
 # Layout: GPT, 2 GiB EFI (/boot) + btrfs with @, @home, @log (Omarchy adds
 # @factory and snapper); zstd:1, noatime, async discard. GRUB, because
 # omarchy-mac's snapshot restore/reset tooling expects it.
+# With a home disk (OmacVM.app's data.img: a second NVMe disk, serial
+# omacvm-home; docs/adr/0077) /home is that whole disk, on xfs, and there is
+# no @home: files that change in place (databases, VM images) cost btrfs
+# its copies on write and its compression. noatime, discard (what is deleted
+# goes back to the Mac as it does from btrfs), and systemd grows it into a
+# longer disk when it mounts it.
 # OMACVM_OMARCHY=4.5 (OmacVM.app's VMs): the new system comes from Omarchy's
 # snapshot of Arch Linux ARM (arm-$OMARCHY_CHANNEL-mirror.omarchy.org, the
 # one Omarchy 4.5's repo files name), so base and Omarchy match and nothing
@@ -42,9 +49,27 @@ if [[ -s $PROXY_ENV ]]; then
   echo "proxy: $(sed -nE 's|//[^/@]*@|//***@|; s/^(http|https|all)_proxy=//p' "$PROXY_ENV" | tr '\n' ' ')"
 fi
 
-D=$(lsblk -dnpo NAME,TRAN | awk '$2 == "nvme" { print $1; exit }')
+# home_disk ASKED: the home disk's device, nothing without one. Asked for and not there: no install,
+# or the home would quietly be on the system disk beside an empty data.img.
+home_disk() {
+  local d
+  d=$(lsblk -dnpo NAME,SERIAL | awk '$2 == "omacvm-home" { print $1; exit }')
+  [[ -n $d || $1 != 1 ]] || die "this VM was to get a home disk, but the live system sees none (serial omacvm-home)"
+  printf '%s' "$d"
+}
+# home_fstab FILE OPTIONS: genfstab's /home line by OmacVM's label, with OmacVM's own options (genfstab
+# lists the kernel's). Exit 1 when no such line came out: the new system would not mount its home.
+home_fstab() {
+  awk -v opt="$2" '$2 == "/home" && $3 == "xfs" { $0 = "LABEL=omacvm-home\t/home\txfs\t" opt ",x-systemd.growfs\t0 0"; n++ }
+    { print } END { exit n != 1 }' "$1" > "$1.new" || { rm -f "$1.new"; return 1; }
+  cat "$1.new" > "$1" && rm -f "$1.new"
+}
+
+H=$(home_disk "${OMA_HOME_DISK:-}")
+D=$(lsblk -dnpo NAME,TRAN,SERIAL | awk '$2 == "nvme" && $3 != "omacvm-home" { print $1; exit }')
 [[ -b ${D:-} ]] || { echo "base-install: no NVMe disk found" >&2; exit 1; }
 P=${D}p
+HOME_OPT=noatime,discard
 
 log "clock"
 # Package signatures and HTTPS need a right clock. The live system's comes from
@@ -105,7 +130,7 @@ retry pacman -Sy --noconfirm --needed archlinuxarm-keyring ||
   die "could not update archlinuxarm-keyring (mirror, network or clock; see the lines above)"
 
 log "tools for the install"
-retry pacman -S --noconfirm --needed arch-install-scripts dosfstools btrfs-progs gptfdisk >/dev/null ||
+retry pacman -S --noconfirm --needed arch-install-scripts dosfstools btrfs-progs gptfdisk $([[ ! -b $H ]] || echo xfsprogs) >/dev/null ||
   die "could not install the tools for the install (see the lines above)"
 
 log "partitions on $D"
@@ -115,12 +140,18 @@ partprobe "$D"; sleep 1
 mkfs.fat -F32 -n OMARCHYEFI "${P}1" >/dev/null
 mkfs.btrfs -f -L omarchy "${P}2" >/dev/null
 mount "${P}2" /mnt
-for s in @ @home @log; do btrfs subvolume create "/mnt/$s" >/dev/null; done
+for s in @ $([[ -b $H ]] || echo @home) @log; do btrfs subvolume create "/mnt/$s" >/dev/null; done
 umount /mnt
 O=noatime,compress=zstd:1,space_cache=v2,discard=async
 mount -o "$O,subvol=@" "${P}2" /mnt
 mkdir -p /mnt/home /mnt/var/log /mnt/boot
-mount -o "$O,subvol=@home" "${P}2" /mnt/home
+if [[ -b $H ]]; then
+  log "home disk on $H"
+  mkfs.xfs -f -L omacvm-home "$H" >/dev/null
+  mount -o "$HOME_OPT" "$H" /mnt/home
+else
+  mount -o "$O,subvol=@home" "${P}2" /mnt/home
+fi
 mount -o "$O,subvol=@log" "${P}2" /mnt/var/log
 mount -o umask=0077 "${P}1" /mnt/boot
 
@@ -148,6 +179,7 @@ EOF
 PACLOG=/root/pacstrap.log
 PKGS=(base base-devel linux-aarch64 linux-aarch64-headers archlinuxarm-keyring
   btrfs-progs dosfstools grub efibootmgr openssh sudo git networkmanager nano vim man-db)
+[[ ! -b $H ]] || PKGS+=(xfsprogs)
 # OmacVM.app sends progress.sh first: then its progress lines go to the Mac too.
 declare -F pac_progress >/dev/null || pac_progress() { cat > "$1"; }
 declare -F cache_watch >/dev/null || cache_watch() { :; }
@@ -195,6 +227,7 @@ sed "s|$TARGET_MIRRORS|/etc/pacman.d/mirrorlist|" /root/pacman.alarm.conf > /mnt
 sed -i 's/^\[options\]/[options]\nColor\nVerbosePkgLists/' /mnt/etc/pacman.conf
 cp "$TARGET_MIRRORS" /mnt/etc/pacman.d/mirrorlist
 genfstab -U /mnt > /mnt/etc/fstab
+[[ ! -b $H ]] || home_fstab /mnt/etc/fstab "$HOME_OPT" || die "the new system's /etc/fstab has no line for the home disk"
 install -m644 "$PACLOG" /mnt/var/log/omacvm-pacstrap.log
 if [[ -s $PROXY_ENV ]]; then
   log "the Mac's proxy, kept in the new system"
@@ -242,6 +275,11 @@ grub-install --target=arm64-efi --efi-directory=/boot --removable 2>&1 | tail -1
 grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -1
 rm /root/omacvm.pub
 EOF
+# Two NVMe disks get their names (nvme0n1, nvme1n1) in the order they answer,
+# which changes from start to start. Until omacvm apply gives the kernel its
+# initramfs (root by UUID), GRUB names the root for the kernel itself: by
+# PARTUUID then, not by today's device name.
+[[ ! -b $H ]] || echo 'GRUB_DISABLE_LINUX_PARTUUID=false' >> /mnt/etc/default/grub
 arch-chroot /mnt bash /root/setup-base.sh
 rm -f /mnt/root/setup-base.sh
 sync; umount -R /mnt

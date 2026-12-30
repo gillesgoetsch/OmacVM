@@ -3,6 +3,58 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.9.0
+
+New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
+firewall on the Mac, music that keeps playing when a recording starts, and trackpad fixes. Needs the
+app update; the guest parts come with Update VM.
+
+- **New VMs get everything again** (#910, #911 by @montj2): since Omarchy published its own build of
+  glibc on 29 December 2026, a new VM built on the Mac stopped at the trackpad gestures, a downloaded
+  one came up without its Vulkan driver (OpenGL only), and Update VM refused packages because of an
+  older copy in a second repository. Update VM repairs a downloaded VM. The messages now name what to
+  do on the Mac, and a package you hold back in the VM's pacman.conf when that is the cause.
+- **No more one-second freezes with a firewall on the Mac** (#912, #913 by @mlamoure): with an app
+  like Little Snitch, the whole VM could stand still for about a second when one of its programs
+  closed a network connection, several times a minute. It now runs on. A VM that opens connections by
+  the hundred also no longer uses up the file descriptors the app itself needs.
+- **Music keeps playing when a recording starts** (#908 by @rubas): when a program in the VM records,
+  sound no longer stops while the Mac's microphone starts up, about half a second with a USB
+  display's microphone. A microphone that drops out during a recording is picked up again, and
+  `omacvm check` names the error when one does not start.
+- **Quick two-finger flicks scroll the right way** (#901, #903 by @rubas): a fast flick that macOS
+  also took for a pinch scrolled backwards or much too far. It now stays a scroll. Zooming with small
+  pinches still works, and now also with one finger resting while the other moves.
+- **Scrolling stays right next to dictation and hotkey apps** (#902, #904 by @rubas): some of them
+  pass your input on through a copy of the trackpad, which scrolled the wrong way and at the wrong
+  speed and clicked on a light tap. The copies now get the trackpad's settings.
+- **Natural scrolling switched on the Mac reaches a running VM** (#905 by @rubas) within a couple of
+  seconds. Before, slow scrolling kept the old direction until the VM connected again.
+- **3 and 4 fingers switch workspaces on new VMs with Omarchy 4.6** and follow your fingers, as on
+  every other VM. Omarchy 4.6 brings trackpad gestures of its own, and on a new VM they took over:
+  3 fingers switched only once lifted and the other way round, 4 fingers and a Magic Mouse's swipe moved
+  the window along, and 4 fingers down made it full screen instead of closing Mission Control. Omarchy's
+  swipes up and down stay, a gesture line of your own in `~/.config/hypr` wins over Omarchy's, and
+  `omacvm check` says which fingers switch workspaces. VMs updated from Omarchy 4.5 had kept theirs;
+  docs/features.md says how to switch Omarchy's new up and down on there.
+- **Trackpad settings count right after Update VM**: some could stay without effect until the next login.
+- **`omacvm check` sees short freezes** (#829, #912): freezes of the VM between 0.3 and 2 seconds were
+  not counted, so it said "no stall seen". It now warns when there were 6 or more in ten minutes, and
+  names what held the VM.
+- **A disk of its own for your home folder** (experimental, off by default; #805 by @rubas): **Home
+  disk** in the app's setup, or `omacvm build --home-gb N`, builds a VM whose `/home` is a second disk
+  on xfs. The system stays on btrfs with its update snapshots. Work that changes files in place is
+  faster there: 1.1 to 1.7 times the synced 4 KiB writes a second and 1.4 to 1.8 times the transactions
+  of a PostgreSQL benchmark on a Mac mini M4. git clone and compiles take the same. The home disk only
+  takes what it holds, gives back what you delete, and can grow in the VM window (Home disk › Change…),
+  not shrink. Only for new VMs built on this Mac; nothing changes for your other VMs.
+- **`omacvm check` asks the Bridge whether it finds the VM** (#884, reported by @gabriel-wilkes): a new
+  line, "Bridge finds this VM", gives the Bridge's reason when it does not. Before, everything was ok
+  while Graphics, Touch ID and the control centre in the VM said "needs the Mac".
+- For developers: the runtime build takes virglrenderer's source from Buildroot's mirror, else from
+  GitLab, and the pinned checksum decides (#907 by @rubas); CI refreshes its package lists before the
+  guest tests (#906 by @rubas); a build test no longer fails now and then (#909 by @rubas).
+
 ## 3.8.1
 
 Screen recording fix. Needs the app update; nothing changes in the VM.

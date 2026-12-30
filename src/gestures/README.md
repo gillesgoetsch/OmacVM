@@ -58,7 +58,11 @@ its connection (only after the Mac's `X on`); the Mac takes it only from the VM 
 front while captured, at most once a second, and moves the way ⌃⌥ Esc does
 (`EscapeSwipe`), only to that side: no Space there = nothing at all. Hyprland's own
 swipe may have made a new empty workspace meanwhile: the guest goes back to the one
-the swipe began on. While the Mac Mission Control plugin's overview is up (feature
+the swipe began on. Omarchy 4.6's own swipes (`default/hypr/gestures.lua`: functions
+that run at the lift; 3 fingers left/right = `r-1`/`r+1`) go by their own way, not
+`workspace_swipe_invert`, and through empty workspaces: left of the lowest one only
+when `r-1` has nowhere to go; its 4 fingers take the window along and never swipe
+out. While the Mac Mission Control plugin's overview is up (feature
 `mission-control`: Hyprland's submap is `mac-mission-control`, `j/submap`), sideways
 swipes stay in the VM and none goes out (`E - -`, no `X`), on every display: Hyprland
 has one submap for the session. Tests: `mac/test-escape.c`, `guest/test-swipe-out.py` (a made-up
@@ -76,15 +80,18 @@ goes to the guest, together with macOS's own scroll events for them (`A`, its
 acceleration); macOS's scroll events no longer reach the VM app. After the
 lift, macOS's momentum follows (`W`) and the guest continues the same virtual
 touch with it, so apps see a finger glide and add no fling of their own. A
-pinch is macOS's call (`P`). Details: `AGENTS.md` (Architecture) and the full
-tuning log in `docs/experiments/trackpad-scrolling.md`.
+pinch needs two things: macOS calls it one (`P`), and the fingers' spacing
+changed by 5.5 mm or more and at least 1.3 times what their centre moved: a
+quick flick can get a `P` too (#901, `guest/test-glide.py`). Details:
+`AGENTS.md` (Architecture) and the full tuning log in
+`docs/experiments/trackpad-scrolling.md`.
 
 | Part | Where |
 |---|---|
 | Mac helper | `mac/omacvm-gestures.c` (+ `mac/scroll_ns.m`, `mac/scroll-model.h`): the built-in trackpad and every Magic Trackpad (MultitouchSupport also lists Magic Mice: told apart by a surface at least 100 mm wide; and a touch display, never taken: told apart by its HID usage, a touch screen), the one touching now sends its frames; looked for again every 10 s and 1 s after macOS adds a multi-touch device (one connected later or again, and the new device macOS makes for the built-in trackpad at a wake from deep sleep: the old one is let go); without any keys-only → `~/Applications/OmacVMGestures.app` (`org.omacvm.gestures`), LaunchAgent `org.omacvm.gestures`, log `~/Library/Logs/omacvm-gestures.log`. Listens on `127.0.0.1:47830` and `192.168.77.1:47830` (OmacVM.app, its fast network: those clients count as the app's). Needs Accessibility + Input Monitoring. Options: `--keys-only` (no trackpad for any VM), `-v`, `--record` (`~/Library/Logs/omacvm-input.tsv`, Glide analysis) |
 | Guest daemon | `guest/omacvm-gestures` → `/usr/local/bin/omacvm-gestures` (python-evdev, root), `guest/omacvm-gestures.service` (systemd, reads `/etc/omacvm/env`). Creates "Apple Inc. Magic Trackpad (OmacVM)" (Apple vendor id) and "OmacVM keyboard (Mac shortcuts)" (Cmd as Super); connects to the Mac. Glide settings: `OMACVM_GLIDE_*` (defaults = the tuned values) |
 | Its Hyprland settings ("Glide" in the code) | `guest/glide.sh <user> on\|off` → `~/.config/hypr/omacvm_glide.lua` (required from `hyprland.lua`), `--disable-smooth-scrolling` for Chromium/Chrome, and `WaylandUnscaledTouchpadScrolling` in their last `--disable-features` (`guest/glide-flags.py`: with it, Chromium scrolls a touchpad a fifth as far; `docs/experiments/trackpad-scrolling.md`, 30) |
-| Hyprland | `~/.config/hypr/input.lua`: `hl.gesture({ fingers = 3/4, direction = "horizontal", action = "workspace" })`; `hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)", tap_to_click = false })`: the virtual trackpad never taps (taps and clicks come from the Mac; on Omarchy 4.5 the start of a pinch was a two-finger tap, a right click) |
+| Hyprland | `~/.config/hypr/input.lua`: `hl.gesture({ fingers = 3/4, direction = "horizontal", action = "workspace" })`; `hl.device({ name = "apple-inc.-magic-trackpad-(omacvm)", tap_to_click = false })`, and the same for its copies `...-1` to `...-9` (another app makes them, #902): the virtual trackpad never taps (taps and clicks come from the Mac; on Omarchy 4.5 the start of a pinch was a two-finger tap, a right click). `~/.config/hypr/omacvm_gestures.lua` (`guest/omacvm_gestures.lua`, loaded in `hyprland.lua` above `require("default.hypr.omarchy")`): Omarchy 4.6 sets gestures of its own (`default/hypr/gestures.lua`) before these lines and the Mission Control plugin's, and Hyprland keeps the first. The file loads Omarchy's in its place (`package.preload`, so Omarchy's own switch and 4.5 need no case), notes what it sets, and unsets one when a later line asks for the same fingers and way, whoever wrote it. An `unset` of one that is gone already is dropped, else it would be a config error. Nothing reads the user's files. Omarchy's migration (`1793179949.sh`) switches its gestures off on a VM that had OmacVM's lines before 4.6: there the file does nothing. The daemon's reader follows the same rule (`gives_way`). Off: `gestures_off` in `src/guest/off.sh`. Tests: `guest/test-omarchy-swipes.py`, `guest/test-install-gestures.sh` |
 | Probe | `probe/probe.c`: raw frame + event-tap feasibility probe (`./probe 30` observe, `./probe 30 block` drop gestures) |
 
 Install / remove on the Mac: `mac/install.sh`, `mac/uninstall.sh` (or

@@ -23,6 +23,11 @@ switch and tooltip of OmacVM.app's Extra brightness row; 4.5's and 4.6's
   output to its reveal itself, and a display panel that sets each display by
   name (`panels/monitor/Model.js` here too); PasswordlessLogin among the
   indicators; the tray's drawer runs its own animation, and a left click on
-  its chevron opens the tray's list.
+  its chevron opens the tray's list. Also its Hyprland gestures and what loads
+  them (`default/hypr`, `config/hypr`; the same in 4.6.1 to 4.6.3) and the
+  migration that switches them off for who had gestures before
+  (`migrations/1793179949.sh`), for `src/gestures/guest/test-swipe-out.py`,
+  `src/gestures/guest/test-omarchy-swipes.py` and
+  `src/tests/workspace-swipes.sh`.
 
-Same paths as in Omarchy (`shell/plugins/...`). Omarchy's MIT licence: `LICENSE`.
+Same paths as in Omarchy (`shell/plugins/...`, `default/hypr/...`). Omarchy's MIT licence: `LICENSE`.
