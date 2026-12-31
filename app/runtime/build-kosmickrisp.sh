@@ -135,18 +135,20 @@ obtain() {
   local name=$1 url=$2 sha=$3 dest="$work/$1"
   if [[ -n $archive_cache && -f $archive_cache/$name ]]; then
     install -m 0644 "$archive_cache/$name" "$dest"
-  elif ! take_kept "$sha" "$dest"; then
+  elif take_kept "$sha" "$dest"; then
+    return
+  else
     log "downloading $name"
     curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
       --retry 3 --connect-timeout 20 --output "$dest" "$url"
   fi
   [[ $(shasum -a 256 "$dest" | cut -d' ' -f1) == "$sha" ]] || die "checksum mismatch: $name"
-  keep "$dest"
+  [[ -n $archive_cache ]] || keep "$dest"
 }
 obtain "$mesa_archive_name" "$mesa_url" "$mesa_sha256"
 obtain "$meson_archive_name" "$meson_url" "$meson_sha256"
 obtain "$ninja_archive_name" "$ninja_url" "$ninja_sha256"
-keep_only "$work"
+[[ -n $archive_cache ]] || keep_only "$work"
 
 tar -xzf "$work/$mesa_archive_name" -C "$work"
 tar -xzf "$work/$meson_archive_name" -C "$work"

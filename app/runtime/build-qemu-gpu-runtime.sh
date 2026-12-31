@@ -23,8 +23,8 @@ Set OMARCHY_RUNTIME_BUILD_JOBS to a positive integer to bound compilation.
 Set OMACVM_RUNTIME_KOSMICKRISP=1 to add KosmicKrisp (build-kosmickrisp.sh), which
 Venus uses on macOS 26 and newer; without it the runtime has MoltenVK only.
 The downloaded archives stay in .build/archives, so the next build downloads
-only what changed. With --archive-dir, they all come from DIR instead. Every
-archive is checksum-verified before use.
+only what changed. With --archive-dir, reuse already-downloaded pinned archives
+from DIR instead. Every archive is checksum-verified before use.
 EOF
 }
 
