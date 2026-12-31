@@ -1,6 +1,6 @@
 # 0078: A Bridge command is one small program, not a job for the events service
 
-Status: accepted, built (`bridge-commands`, 3.9.1), always on.
+Status: accepted, built (`bridge-commands`), always on.
 
 ## Context
 
