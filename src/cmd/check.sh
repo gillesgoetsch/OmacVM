@@ -519,7 +519,7 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
   if [[ $mgoff != 1 && $mgc =~ ^[1-9][0-9]*$ && $mgcm =~ ^[0-9]+$ && $mgca =~ ^[0-9]+$ ]]; then
     case $(mgv cold_act) in
       cold) mgw="every 5 minutes the VM gives back files it no longer uses: $(gb "$mgcm") this run, last at $(date -r "$mgca" +%H:%M)" ;;
-      nogens) mgw="the VM keeps files it no longer uses (its kernel does not show their age as expected) and gives back only scattered free memory" ;;
+      nogens) mgw="the VM keeps files it no longer uses (its kernel does not show which are the oldest) and gives back only scattered free memory" ;;
       *) mgw="the VM's last look for files it no longer uses did not finish ($(date -r "$mgca" +%H:%M))" ;;
     esac
     what="${what:+$what; }$mgw"

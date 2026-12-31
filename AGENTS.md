@@ -793,7 +793,8 @@ The less obvious ones, with causes and where the fix lives, are in
   one at a time; never while macOS compresses the VM, which must decompress
   what moves). That step (`giveback.sh cold`, ADR 0080) replaces the idle one
   there and also runs while someone works: the files nothing used for 5 to 10
-  minutes go. Do not evict by the age of a generation in `lru_gen`: a file
+  minutes go (from Linux 7.4: before that a new generation turns their order
+  around, so no file goes), and its compaction stops after 2 s. Do not evict by the age of a generation in `lru_gen`: a file
   just read goes into the oldest one, so that takes the files in use first. Do not
   inflate the balloon to give memory back: on macOS inflating frees nothing
   (`MADV_DONTNEED`, held -2 MB) and deflating adds a second count (+913 MB);

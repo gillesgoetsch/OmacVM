@@ -21,14 +21,15 @@
 # a file just read goes into the oldest one. So each step opens a new
 # generation, which moves all files nothing uses into the oldest, and writes
 # down how many pages that has. New ones queue up behind them, so 5 minutes
-# later exactly that many go and what came in since stays. A stock kernel
-# answers act=stock, one with another format act=nogens.
+# later exactly that many go and what came in since stays. Before Linux 7.4 a
+# new generation turns their order around, so there, and with another format of
+# the file, nothing goes (act=nogens). A stock kernel answers act=stock.
 # Compaction (idle, cold and compact): free page reporting hands only free
 # blocks of page_reporting_order (256 KiB) and up to QEMU; free memory in
 # smaller blocks stays on the Mac. compact_memory moves pages in use to join
 # them, so it runs only when 256 MB or more is in such blocks (cold: 1/32 of
 # the VM more than the last one left) and the VM does not wait for memory (PSI
-# memory some avg10 <= 0.10), at most 10 s (SIGKILL stops it); never while
+# memory some avg10 <= 0.10), at most 10 s, cold 2 s (SIGKILL stops it); never while
 # macOS compresses the VM (moving pages makes macOS decompress them: not shown
 # to be safe there, ADR 0059).
 # The whole script stays under 25 s (the app waits 30 s), and only one runs at
@@ -101,7 +102,9 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
   act=cold
   case $(cat "$R/sys/kernel/mm/lru_gen/enabled" 2>/dev/null) in
     ''|0x0000) act=stock ;;
-    *) steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v sink="${OMACVM_GIVEBACK_TELL:-cat > '$GEN'}" -v seen="$R/run/omacvm-giveback.seen" -v stat="$R/proc/vmstat" -v zones="$R/proc/zoneinfo" \
+    *) steps=nogens
+      if awk -F. '{ exit $1 * 100 + $2 < 704 }' "$R/proc/sys/kernel/osrelease"; then
+      steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v sink="${OMACVM_GIVEBACK_TELL:-cat > '$GEN'}" -v seen="$R/run/omacvm-giveback.seen" -v stat="$R/proc/vmstat" -v zones="$R/proc/zoneinfo" \
          -v age=$(( A * 1000 )) -v mb=$(( 1048576 / pg )) -v room=$(( (before - total / 8) * 1048576 / pg )) -v least=$(( total * 4096 / pg )) -v secs=$(( B - 17 )) '
       # Reads the file. Any line the kernel docs do not have ends it all.
       function look(l, a, n, c, id, ok, r) {
@@ -166,7 +169,7 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
         # Not one new generation: the kernel does not take the commands.
         if (asked) { print "nogens"; exit }
         print gone() > seen; print steps + 0
-      }' 2>/dev/null)
+      }' 2>/dev/null); fi
       case $steps in ''|*[!0-9]*) act=${steps:-killed}; steps=0 ;; esac
       # Compaction leaves some small blocks each time, so it is due again when 1/32 of the VM more is there than it left.
       sf=$(small); sf=${sf:-0}; sfa=$sf; psi=$(avg10 memory); left=$(cat "$LEFT" 2>/dev/null); case $left in ''|*[!0-9]*) left=0 ;; esac
@@ -175,7 +178,9 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
   esac
 fi
 case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|cold:cold|cold:nogens|compact:compact)
-  c=$(( B - ($(ms) - t0) / 1000 )); [ "$c" -le 10 ] || c=10
+  # cold: someone may be working.
+  m=10; [ "$mode" != cold ] || m=2
+  c=$(( B - ($(ms) - t0) / 1000 )); [ "$c" -le $m ] || c=$m
   if [ "$sf" -lt "$due" ]; then cpt=small
   elif [ "$lk" = 0 ] || [ ! -e "$R/proc/sys/vm/compact_memory" ] || ! command -v timeout >/dev/null 2>&1; then cpt=no
   elif [ -z "$psi" ]; then cpt=nopsi
@@ -185,7 +190,9 @@ case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|cold:cold|cold
     c0=$(ms)
     timeout -s KILL "$c" sh -c 'echo 1 > "$1"' sh "$R/proc/sys/vm/compact_memory" 2>/dev/null
     case $? in 0) cpt=ran ;; 137) cpt=cap ;; *) cpt=fail ;; esac
-    cms=$(( $(ms) - c0 )); sfa=$(small); [ "$mode" != cold ] || echo "$sfa" > "$LEFT"
+    cms=$(( $(ms) - c0 )); sfa=$(small)
+    # Stopped after it joined a lot: the next step goes on with the rest.
+    case $mode:$cpt:$(( sf - sfa > 255 )) in cold:cap:1) ;; cold:*) echo "$sfa" > "$LEFT" ;; esac
   fi ;;
 esac
 rf=$(awk -v p="$pg" '$1 == "workingset_refault_file" { print int($2 * p / 1048576) }' "$R/proc/vmstat" 2>/dev/null)

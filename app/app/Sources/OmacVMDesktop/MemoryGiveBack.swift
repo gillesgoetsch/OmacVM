@@ -64,8 +64,9 @@ import Foundation
 ///
 /// On the memory-optimized kernel (MGLRU) the `cold` step replaces the idle
 /// give-back: every 5 minutes, also while someone works, the VM gives back the
-/// files nothing read for 5 to 10 minutes, and compacts its free memory when
-/// 1/32 of the VM more than last time is in small blocks (giveback.sh cold).
+/// files nothing read for 5 to 10 minutes (from Linux 7.4), and compacts its
+/// free memory when 1/32 of the VM more than last time is in small blocks
+/// (giveback.sh cold).
 /// It frees only what the VM does not use, so it has no gap to the others, and
 /// they have none to it.
 /// Foundation only: `swift run desktop-tests`.
@@ -109,14 +110,17 @@ public struct MemoryGiveBack: Sendable {
         public var cpu: UInt64
         /// macOS's memory pressure is normal (not warn or critical).
         public var normal: Bool
+        /// What macOS holds compressed of QEMU now, without its graphics.
+        public var ownCompressed: UInt64
         public init(time: TimeInterval, footprint: UInt64, resident: UInt64, compressed: UInt64,
-                    cpu: UInt64 = 0, normal: Bool = true) {
+                    cpu: UInt64 = 0, normal: Bool = true, ownCompressed: UInt64 = 0) {
             self.time = time
             self.footprint = footprint
             self.resident = resident
             self.compressed = compressed
             self.cpu = cpu
             self.normal = normal
+            self.ownCompressed = ownCompressed
         }
         public var taken: UInt64 { footprint > resident ? footprint - resident : 0 }
     }
@@ -293,11 +297,9 @@ public struct MemoryGiveBack: Sendable {
 
     /// The `cold` step may also compact: macOS's pressure is normal and it has
     /// compressed under `minTaken` of the VM (compaction moves pages, which
-    /// macOS would have to decompress). The VM's graphics are outside QEMU's
-    /// resident memory too, but no compaction touches them.
-    public func coldCompacts(_ s: Sample, graphics: UInt64) -> Bool {
-        s.normal && s.taken < minTaken + graphics
-    }
+    /// macOS would have to decompress). Not `taken`: that has the VM's
+    /// graphics in it, which no compaction touches.
+    public func coldCompacts(_ s: Sample) -> Bool { s.normal && s.ownCompressed < minTaken }
 
     /// The VM answered the `cold` step (nil: not, or not readable). A stock
     /// kernel is asked again after 2 hours, as the VM may start another one.
@@ -552,7 +554,7 @@ public struct MemoryGiveBack: Sendable {
     /// qemu.log's line once the `cold` step found MGLRU.
     public static func coldLine(_ r: Result) -> String {
         "OmacVM: the VM runs the memory-optimized kernel: every 5 minutes it gives back " + (r.act == "nogens"
-            ? "scattered free memory, but not its unused files (the kernel does not show their age as expected)"
+            ? "scattered free memory, but not its unused files (this kernel does not show which are the oldest)"
             : "the files nothing read for 5 to 10 minutes, and scattered free memory")
     }
 

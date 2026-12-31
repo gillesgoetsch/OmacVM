@@ -68,6 +68,7 @@ mkroot() {   # DIR ACTIVE_FILE_MB INACTIVE_FILE_MB [FEATURES] [ORDER] [SMALL_FRE
   echo "${5:-6}" > "$d/sys/module/page_reporting/parameters/page_reporting_order"
   echo "${4:-0000110100000000000000000000000000000000000000000000000000000000}" > "$d/sys/bus/virtio/drivers/virtio_balloon/virtio3/features"
   : > "$d/sys/fs/cgroup/memory.reclaim"
+  mkdir -p "$d/proc/sys/kernel"; echo 7.4.0-4-aarch64-thp > "$d/proc/sys/kernel/osrelease"
   echo 0 > "$d/proc/sys/vm/drop_caches"; echo keep > "$d/proc/sys/vm/compact_memory"
   echo keep > "$d/sys/block/zram0/disksize"; echo keep > "$d/proc/swaps"
   psi "$d" 0.00 0.00
@@ -295,6 +296,15 @@ started "$T/m"; touch "$T/m/odd"
 expect "  another format after the first command: no second one" "nogens 1" "$(key "$(cold "$T/m")" act) $(wc -l < "$T/m/told" | tr -d ' ')"
 mkcold "$T/m"; touch "$T/m/deaf"
 expect "  the kernel refuses the commands" "nogens 3200 900 50" "$(key "$(cold "$T/m")" act) $(files "$T/m")"
+for v in 6.18.4 7.3.10-1-aarch64-thp; do
+  started "$T/m"; echo "$v" > "$T/m/proc/sys/kernel/osrelease"
+  expect "  Linux $v, whose new generation turns the order around: no file goes, compaction still" "nogens 0 3200 900 50 small" \
+    "$(out=$(cold "$T/m"); echo "$(key "$out" act) $(wc -c < "$T/m/told" | tr -d ' ') $(files "$T/m") $(key "$out" cpt)")"
+done
+for v in 7.4-rc1 7.10.2 8.0.1; do
+  started "$T/m"; echo "$v" > "$T/m/proc/sys/kernel/osrelease"
+  expect "  Linux $v: the files" "cold 0 0 50" "$(out=$(cold "$T/m"); echo "$(key "$out" act) $(files "$T/m")")"
+done
 mkcold "$T/m"; echo 0x0000 > "$T/m/sys/kernel/mm/lru_gen/enabled"
 expect "  MGLRU off, or a stock kernel without it: nothing" "stock 0 keep stock" \
   "$(key "$(cold "$T/m")" act) $(wc -c < "$T/m/told" | tr -d ' ') $(cm "$T/m") $(rm -r "$T/m/sys/kernel"; key "$(cold "$T/m")" act)"
@@ -320,6 +330,16 @@ mkroot "$T/x" 2850 12700
 rm "$T/x/proc/sys/vm/compact_memory"; mkfifo "$T/x/proc/sys/vm/compact_memory"
 start=$(date +%s); out=$(run "$T/x" compact 0 4); took=$(( $(date +%s) - start ))
 expect "a blocking compact_memory: killed at the cap, the script ends" "cap yes" "$(key "$out" cpt) $( (( took >= 3 && took <= 7 )) && echo yes)"
+# cold: after 2 s, as someone may be working. The next step goes on when that joined a lot.
+mkcold "$T/x2"; rm "$T/x2/proc/sys/vm/compact_memory"; mkfifo "$T/x2/proc/sys/vm/compact_memory"
+out=$(cold "$T/x2")
+expect "  cold: killed after 2 s, and nothing joined: not again before 1/32 of the VM more" "cap yes 1191" \
+  "$(key "$out" cpt) $( (( $(key "$out" cpt_ms) >= 1900 && $(key "$out" cpt_ms) <= 5000 )) && echo yes) $(cat "$T/x2/run/omacvm-giveback.left")"
+echo 100 > "$T/x2/run/omacvm-giveback.left"; mkroot "$T/x3" 0 12700 "" "" 600
+( sleep 1; cat "$T/x3/proc/buddyinfo" > "$T/x2/proc/buddyinfo" ) & half=$!
+out=$(cold "$T/x2"); wait "$half"
+expect "  cold: 591 MB joined in that time: the next step goes on" "cap 1191 600 100" \
+  "$(key "$out" cpt) $(key "$out" small) $(key "$out" small_to) $(cat "$T/x2/run/omacvm-giveback.left")"
 # One at a time: a retry while the first still runs in the VM (the app stopped waiting) does nothing.
 ( run "$T/x" compact 0 6 > "$T/x.first" ) & first=$!
 sleep 1.5
@@ -364,7 +384,7 @@ expect "  \$f is memory.reclaim, \$1 compact_memory under timeout -s KILL, \$L t
   "$(grep -c '^    act=reclaim; f=$R/sys/fs/cgroup/memory.reclaim; left=$want$' "$S") $(grep -c -F "timeout -s KILL \"\$c\" sh -c 'echo 1 > \"\$1\"' sh \"\$R/proc/sys/vm/compact_memory\"" "$S") $(grep -c '^L=$R/run/omacvm-giveback.lock$' "$S")"
 expect "  no swap, zram, reporting order or balloon writes" "" \
   "$(grep -v '^[[:space:]]*#' "$S" | grep -n -e swapoff -e swapon -e zram -e 'page_reporting_order *"* *>' -e 'balloon.*>')"
-expect "the command the app sends stays small (under 8 KB)" yes "$( (( $(grep -v '^[[:space:]]*#' "$S" | wc -c) < 8192 )) && echo yes)"
+expect "the command the app sends stays small (under 9 KB)" yes "$( (( $(grep -v '^[[:space:]]*#' "$S" | wc -c) < 9216 )) && echo yes)"
 
 # omacvm check's "VM memory" row (src/cmd/check.sh) from the app's logs/memory-giveback; never a failure. The Mac side: macOS only.
 if [[ $(uname -s) == Darwin ]]; then
@@ -420,8 +440,8 @@ if [[ $(uname -s) == Darwin ]]; then
   expect "the memory-optimized kernel's unused files" \
     "VM memory: 42.0 GB; give-back while macOS compresses: on; every 5 minutes the VM gives back files it no longer uses: 9.5 GB this run, last at 10:12" "$(vmrow "$V")"
   sed -i.bak 's/^cold_act=.*/cold_act=nogens/' "$V/logs/memory-giveback"
-  expect "  a kernel that does not show their age" \
-    "VM memory: 42.0 GB; give-back while macOS compresses: on; the VM keeps files it no longer uses (its kernel does not show their age as expected) and gives back only scattered free memory" "$(vmrow "$V")"
+  expect "  a kernel that does not show which are the oldest" \
+    "VM memory: 42.0 GB; give-back while macOS compresses: on; the VM keeps files it no longer uses (its kernel does not show which are the oldest) and gives back only scattered free memory" "$(vmrow "$V")"
   sed -i.bak 's/^cold_act=.*/cold_act=killed/' "$V/logs/memory-giveback"
   expect "  the last one did not finish" \
     "VM memory: 42.0 GB; give-back while macOS compresses: on; the VM's last look for files it no longer uses did not finish (10:12)" "$(vmrow "$V")"
@@ -438,7 +458,7 @@ expect "the app carries the script from its bundle" 1 "$(grep -c '"Contents/Reso
 expect "the app runs it through runAndWait, with \"compressing\", \"idle\" and \"compact\"" "1 1 1 1 1" \
   "$(grep -c '\["-c", script, "giveback", mode\], seconds: 30)' "$G") $(grep -c 'GuestAgent.runAndWait(socketPath: socket, "/bin/sh", \["-c", script, "giveback", mode\]' "$G") $(grep -c 'askVM("compressing", script, s)' "$G") $(grep -c 'askVM("idle", script, s)' "$G") $(grep -c 'askVM("compact", script, s)' "$G")"
 expect "  and with \"cold\", or \"coldcache\" when compaction could hurt" "1 1" \
-  "$(grep -c 'askVM(giveBack.coldCompacts(s, graphics: graphics) ? "cold" : "coldcache", script, s)' "$G") $(grep -c 'case "cold", "coldcache": coldAnswered(outcome, cap)' "$G")"
+  "$(grep -c 'askVM(giveBack.coldCompacts(s) ? "cold" : "coldcache", script, s)' "$G") $(grep -c 'case "cold", "coldcache": coldAnswered(outcome, cap)' "$G")"
 expect "a silent agent: one line in qemu.log, not one per 30 s (the policy: desktop-tests)" "1 1 1" \
   "$(grep -c "did not answer: trying again" "$G") $(grep -B1 "did not answer: trying again" "$G" | grep -c 'if giveBack.misses == 1 {') $(grep -c 'giveBack.noAnswer(at:' "$G")"
 # While macOS compresses the VM, only with a QEMU that gives the pages back (MemoryGiveBack.pagesGoBack, read from
@@ -447,8 +467,10 @@ expect "the app reads its QEMU at the start, sets pagesGoBack and logs the line"
   "$(grep -c 'qemuGivesPagesBack(binary: Paths.qemu, environment: ProcessInfo.processInfo.environment)' "$G") $(grep -c 'let on = MemoryGiveBack.thisQEMUGivesPagesBack' "$G") $(grep -c 'giveBack.pagesGoBack = on' "$G") $(grep -c 'log(MemoryGiveBack.startLine(pagesGoBack: on))' "$G")"
 expect "the app's give-back starts with pagesGoBack off; OMACVM_GIVEBACK_IDLE from its environment" "1 1" \
   "$(grep -c 'private var giveBack = MemoryGiveBack(ram: ProcessInfo.processInfo.physicalMemory,$' "$G") $(grep -c '^ *idle: MemoryGiveBack.idleOn(environment: ProcessInfo.processInfo.environment))$' "$G")"
+expect "macOS's warning goes first: before a look starts a give-back, and once the one under way is done" "1 1" \
+  "$(sed -n '/private func poll()/,/lookAtMemory()/p' "$G" | grep -c 'macOSShort(') $(sed -n '/private func vmAnswered/,/^    }/p' "$G" | grep -c 'if level > 1 { macOSShort(critical: level >= 4) }')"
 expect "every look: QEMU's CPU and macOS's pressure into the sample, seen even while a give-back runs" "1 1 1" \
-  "$(grep -c 'cpu: p.cpu, normal: HostMemory.pressureNormal())' "$G") $(grep -c '^        giveBack.seen(s)$' "$G") $(grep -B1 '^        guard !givingBack else { return }$' "$G" | grep -c 'settled(w, s)')"
+  "$(grep -c 'cpu: p.cpu, normal: HostMemory.pressure() == 1, ownCompressed: p.compressed)' "$G") $(grep -c '^        giveBack.seen(s)$' "$G") $(grep -B1 '^        guard !givingBack else { return }$' "$G" | grep -c 'settled(w, s)')"
 expect "the warning's drop done: the compaction-only call is due (MemoryGiveBack.dropped)" 1 "$(grep -c '^            giveBack.dropped()$' "$G")"
 # The marker: the text the reclaim fix (qemu-hvf-free-page-reclaim-reusable.patch, PR #603) must put into QEMU, and
 # that prepare-qemu-gpu-runtime.sh must find in a runtime with it (else the app keeps the give-back off). Without the

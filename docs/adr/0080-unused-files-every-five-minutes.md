@@ -1,8 +1,9 @@
 # 0080: On the memory-optimized kernel the VM gives back unused files every 5 minutes
 
 Status: accepted, built (`memory-cold-cache`), no setting. Only for VMs with
-the memory-optimized kernel (MGLRU). Every other VM keeps the idle give-back
-of ADR 0059. This record replaces what 0059 says about that kernel.
+the memory-optimized kernel (MGLRU). Before Linux 7.4 the step only compacts and
+no file goes. Every other VM keeps the idle give-back of ADR 0059. This record
+replaces what 0059 says about that kernel.
 Sizes are binary (1 GB = 1024 MB). All rows are from 2026-12-31.
 
 ## Context
@@ -47,6 +48,25 @@ the page belongs to, which is the first one that read it. A library that only
 other cgroups still use goes once and then belongs to the one that reads it
 back.
 
+## Before Linux 7.4 the order is wrong
+
+The step needs one more thing from the kernel. When a new generation folds the
+oldest one into the next, the files must keep their order, so that the oldest
+still go first. Up to 7.3 `inc_min_seq` in `mm/vmscan.c` takes them one by one
+from the old end and puts each at the old end of the next generation. That turns
+them around, and the newest go first from then on. Linux 7.4 moves them from the
+other side and keeps the order ("mm/mglru: move folios from oldest gen to
+second-oldest gen from head to tail"). Linux 7.3.10 still has the old code.
+
+We ran the same script in QEMU's emulator on both kernels. The VM had 3 GB. It
+read two files of 150 MB, waited for two steps, then read three more with a step
+after each and one more. This was still in the cache at the end:
+
+| | read 1st | 2nd | 3rd | 4th | 5th |
+|---|---|---|---|---|---|
+| Linux 7.4 | 0 MB | 0 MB | 58 MB | 150 MB | 150 MB |
+| Linux 7.3.10 | 66 MB | 144 MB | 0 MB | 0 MB | 150 MB |
+
 ## Decision
 
 - **One step every 5 minutes** (`giveback.sh cold`), asked by the app's
@@ -86,6 +106,8 @@ back.
   count. That can only lower the count and can't make the script evict more.
   After the kernel reclaims on its own, a run can evict less than it could or
   nothing at all, leaving the rest for the next run 5 minutes later.
+- **Before Linux 7.4 no file goes** (`act=nogens`), and only the compaction
+  runs. A count can't say which files are the oldest there.
 - **So a file goes 5 to 10 minutes after it came into the cache.** Mapped
   files stay while their cgroup uses them. A file that is only read with
   `read()` can go although it was read again a moment ago, because a read of a
@@ -104,19 +126,24 @@ back.
   elsewhere, and a fixed limit would compact every time. Still not while the VM
   waits for memory (PSI), macOS's pressure is above normal, or macOS has
   compressed min(2 GB, a quarter of the Mac) or more of the VM (`giveback.sh
-  coldcache`). The VM's graphics no longer count there, as compaction doesn't
-  move them.
+  coldcache`). For that the app asks macOS what it holds compressed of QEMU
+  (`task_info`), not what QEMU has outside its resident memory, because the VM's
+  graphics count there and compaction doesn't move them.
+- **A compaction stops after 2 s**, since someone may be working. One that joined
+  256 MB or more by then goes on at the next step.
+- **macOS's memory warning goes first.** The app looks for one before it starts
+  a step and again when a step is done.
 - **The idle give-back stops** once the VM has answered as the
   memory-optimized kernel. A stock kernel answers `act=stock`. It is asked
   again every 2 hours, as the VM may restart with another one, and keeps the
   idle give-back.
 - **If the file is missing, has another format or takes no commands**, the VM
-  answers `act=nogens` and only the compaction runs. The step reads the file
+  answers `act=nogens` too. The step reads the file
   again after each eviction and stops at the first line it doesn't know.
 - **What shows**: a line in qemu.log once the kernel is known and one for each
   step that gave back 256 MB or more; `cold=`, `cold_mb=`, `cold_at=` and
   `cold_act=` in `logs/memory-giveback`; and `omacvm check`'s "VM memory"
-  line, which also says when the kernel doesn't show the ages.
+  line, which also says when no file goes.
 
 ## Why 5 minutes
 

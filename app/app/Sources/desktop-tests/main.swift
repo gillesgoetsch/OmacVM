@@ -666,12 +666,14 @@ var co = MemoryGiveBack(ram: 24 * GB, pagesGoBack: true, idle: false), ck = Memo
 expect(coldLooks(&co, from: 0, to: 2000) == nil && coldLooks(&ck, from: 0, to: 2000) == nil,
        "OMACVM_GIVEBACK_IDLE=0, or a QEMU that keeps given-back pages: no cold step")
 // Compaction moves pages, which macOS would have to decompress. Graphics are outside the resident memory too, but stay.
-expect(cs.coldCompacts(sample(0, fp: 20, res: 13.5, comp: 0), graphics: 5 * GB) && !cs.coldCompacts(sample(0, fp: 20, res: 13, comp: 0), graphics: 5 * GB),
-       "the step may compact with 1.5 GB of the VM compressed beside 5 GB of graphics, not with 2 GB")
+var some = sample(0, fp: 20, res: 13.5, comp: 0); some.ownCompressed = 3 * GB / 2
+var much = sample(0, fp: 20, res: 18, comp: 0); much.ownCompressed = 2 * GB
+expect(cs.coldCompacts(some) && !cs.coldCompacts(much),
+       "the step may compact with 1.5 GB of the VM compressed beside 5 GB of graphics, not with 2 GB compressed")
 var short = sample(0, fp: 14, res: 13.5, comp: 0); short.normal = false
-expect(!cs.coldCompacts(short, graphics: 0), "  nor when macOS's pressure is not normal")
+expect(!cs.coldCompacts(short), "  nor when macOS's pressure is not normal")
 expect(MemoryGiveBack.coldLine(stepAnswer("act=cold")) == "OmacVM: the VM runs the memory-optimized kernel: every 5 minutes it gives back the files nothing read for 5 to 10 minutes, and scattered free memory"
-       && MemoryGiveBack.coldLine(stepAnswer("act=nogens")).hasSuffix("scattered free memory, but not its unused files (the kernel does not show their age as expected)"),
+       && MemoryGiveBack.coldLine(stepAnswer("act=nogens")).hasSuffix("scattered free memory, but not its unused files (this kernel does not show which are the oldest)"),
        "qemu.log's line once the kernel is known")
 expect(MemoryGiveBack.coldStepLine(stepAnswer("act=cold got=200 small=300 small_to=300 cpt=small")) == nil, "under 256 MB back: no line")
 expect(MemoryGiveBack.coldStepLine(stepAnswer("act=cold got=3000 cache=9000 cache_to=6000 small=300 small_to=300 cpt=small"))
