@@ -136,7 +136,7 @@ branch):
   until an `fstrim`.
 
   Again with 3.9.0's home disk and its 2 queues, with SQLite's default
-  journal, a file made and deleted with each commit (an M5 Max Mac, macOS
+  journal, a file made and deleted with each commit (an Apple silicon Mac, macOS
   27.3.1, 12 vCPUs, Omarchy 4.6, Linux 7.3.7; the two in turns, median of 6
   rounds, 16 for the default journal, lowest to highest; a tree of 96,003
   files, 1.8 GB):
