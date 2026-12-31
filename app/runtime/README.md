@@ -496,7 +496,8 @@ state and aborts on one that leaves a buffer.
 
 Build: `./build-qemu-gpu-runtime.sh` (about 70 seconds, needs only the Command
 Line Tools; the firmware about 2 minutes more the first time, then kept in
-`.build/edk2`). Output: `.build/qemu-gpu-runtime` and `.build/firmware`.
+`.build/edk2`). The downloaded sources stay in `.build/archives`, so a rebuild
+after a changed patch downloads nothing. Output: `.build/qemu-gpu-runtime` and `.build/firmware`.
 
 QEMU is GPL-2.0. Anyone who gets a built app must also be able to get this
 source and the patches.
