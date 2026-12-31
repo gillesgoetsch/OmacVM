@@ -632,6 +632,7 @@ def is_46(stock):
 
 SHELL_45 = SHELL_DIR / "omarchy-ac2690cd/shell/plugins/bar/Bar.qml"
 SHELL_46 = SHELL_DIR / "omarchy-1b37ae97/shell/plugins/bar/Bar.qml"
+SHELL_NEXT = SHELL_DIR / "omarchy-cce27cc9/shell/plugins/bar/Bar.qml"   # the quattro branch after 4.6
 
 
 class RealOmarchy(unittest.TestCase):
@@ -639,12 +640,13 @@ class RealOmarchy(unittest.TestCase):
     from October 2026 (notch floor from display-cutouts.json, a thickness per
     screen, the centre's hover area up to the anchor widget), Omarchy
     4.5.0's (each bar surface spans its screen, a widget pool, three centre
-    sections) and 4.6.0's (each bar surface is only its strip)."""
+    sections), 4.6.0's (each bar surface is only its strip) and the quattro
+    branch's after 4.6."""
 
     def setUp(self):
-        self.assertEqual(len(SHELLS), 4, SHELLS)
-        self.assertEqual(sum(is_45(b.read_text()) for b in SHELLS), 2)
-        self.assertEqual([b for b in SHELLS if is_46(b.read_text())], [SHELL_46])
+        self.assertEqual(len(SHELLS), 5, SHELLS)
+        self.assertEqual(sum(is_45(b.read_text()) for b in SHELLS), 3)
+        self.assertEqual([b for b in SHELLS if is_46(b.read_text())], [SHELL_46, SHELL_NEXT])
         self.dir = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
 
@@ -747,8 +749,8 @@ class RealOmarchy(unittest.TestCase):
         self.assertEqual(full.count("ScreenMoveRemap {"), stock.count("ScreenMoveRemap {"))
 
     def pools(self):
-        """Omarchy 4.5's and 4.6's bars (a widget pool per bar surface)."""
-        for bar in (SHELL_45, SHELL_46):
+        """The bars from Omarchy 4.5 on (a widget pool per bar surface)."""
+        for bar in (SHELL_45, SHELL_46, SHELL_NEXT):
             with self.subTest(omarchy=bar.parts[-5]):
                 yield bar.read_text()
 
@@ -763,10 +765,20 @@ class RealOmarchy(unittest.TestCase):
         self.assertEqual(full.count("notchLayout: barWindow.notchLayout"), 1)
         self.assertEqual(full.count("notchLayout: centerRoot.notchLayout"), 1)
         sections = full[full.index("  component CenterSections: Item {"):full.index("  component CenterBox: Item {")]
-        self.assertIn(": (sections.notchLayout ? root.notchLeft - Style.space(6) - width : centerBox.x - width)", sections)
+        anew = "aroundNotch" in sections   # after 4.6: Omarchy's own notch layout, which ours stands before
+        self.assertIn(": (sections.notchLayout ? root.notchLeft - Style.space(6) - width : %s)"
+                      % ("sections.aroundNotch ? sections.notchStart - width : centerBox.x - width" if anew
+                         else "centerBox.x - width"), sections)
+        middle = "Math.round((sections.width - width) / 2)"
         self.assertIn("x: root.vertical ? 0 : (sections.notchLayout ? root.notchRight + Style.space(6) : "
-                      "sections.besideRight ? beginList.width : Math.round((sections.width - width) / 2))", sections)
-        self.assertIn('fixedEdge: sections.notchLayout ? "start" : sections.besideRight ? "end" : "center"', sections)
+                      "sections.besideRight ? beginList.width : %s)"
+                      % ("(sections.aroundNotch ? sections.notchEnd : %s)" % middle if anew else middle), sections)
+        self.assertIn('fixedEdge: sections.notchLayout ? "start" : sections.besideRight ? "end" : %s\n'
+                      % ('(sections.aroundNotch ? "start" : "center")' if anew else '"center"'), sections)
+        if anew:
+            # A drag over the housing or just left of it falls left of it.
+            self.assertIn("beginGap: sections.notchLayout ? root.notchRight - root.notchLeft + 2 * Style.space(6) : ", sections)
+            self.assertEqual(full.count("notchSpan: barWindow.notchLayout ? 0 : barWindow.notchSpan\n"), 1)
         self.assertIn("x: root.vertical ? Math.round((sections.width - width) / 2) : centerBox.x + centerBox.width", sections)
         self.assertEqual(full.count("drawn: !barWindow.centerBesideRight"), 1)
         self.assertEqual(full.count("active: barWindow.centerBesideRight"), 1)
@@ -915,7 +927,9 @@ console.log(JSON.stringify(out))
     def test_unknown_form_stops_and_writes_nothing(self):
         for name, stock in self.each():
             f = self.dir / "Bar.qml"
-            visible = "    visible: cutoutWaitOver || !cutoutPending\n" if is_46(stock) else "    visible: !remapGuard.remapping"
+            visible = ("    visible: !remapGuard.remapping" if not is_46(stock) else
+                       "    visible: !reanchoring && (cutoutWaitOver || !cutoutPending)\n" if "    property bool reanchoring" in stock
+                       else "    visible: cutoutWaitOver || !cutoutPending\n")
             self.assertEqual(stock.count(visible), 1)
             changed = stock.replace(visible, visible.rstrip("\n") + " && root.ready" + visible[len(visible.rstrip("\n")):], 1)
             f.write_text(changed)
@@ -1771,7 +1785,7 @@ console.log(JSON.stringify(out));
 
     def test_45_only_fullpanels_zone_changes(self):
         # 4.6 reserves the thickness its surface settled to.
-        for bar, thickness in ((SHELL_45, "thickness"), (SHELL_46, "surfaceThickness")):
+        for bar, thickness in ((SHELL_45, "thickness"), (SHELL_46, "surfaceThickness"), (SHELL_NEXT, "surfaceThickness")):
             with self.subTest(omarchy=bar.parts[-5]):
                 full = self.full(bar.read_text())
                 self.assertEqual(self.expr(full, "exclusiveZone"),
@@ -2516,8 +2530,12 @@ class Omarchy46(unittest.TestCase):
     remap, its Variants of bar windows has an id (panels), and the indicators
     show their hidden ones by their own hover."""
 
+    BAR = SHELL_46
+    VISIBLE = "(cutoutWaitOver || !cutoutPending)"
+    MIST = "root.requestedTransparent && !root.barHidden"
+
     def setUp(self):
-        self.stock = SHELL_46.read_text()
+        self.stock = self.BAR.read_text()
         self.assertTrue(is_46(self.stock))
         d = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
@@ -2539,7 +2557,7 @@ class Omarchy46(unittest.TestCase):
         self.assertNotIn("remapGuard", self.full)
         # Ours remaps on an output move and at the end of the notch park.
         self.assertEqual(self.full.count("      id: notchRemap\n"), 1)
-        self.assertIn("    visible: (cutoutWaitOver || !cutoutPending) && !notchRemap.remapping\n", self.full)
+        self.assertIn("    visible: %s && !notchRemap.remapping\n" % self.VISIBLE, self.full)
 
     def test_omarchys_own_conditions_stay(self):
         win = self.window(self.full)
@@ -2581,9 +2599,9 @@ class Omarchy46(unittest.TestCase):
         # delegate so mapping does not trigger a visible binding loop.
         start = self.full.index("      BarMistPanel {\n")
         delegate = self.full[start:self.full.index("      }\n", start) + 8]
-        self.assertIn('        visible: root.requestedTransparent && !root.barHidden && '
-                      '["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0\n', delegate)
+        self.assertIn('        visible: %s && ["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0\n' % self.MIST, delegate)
         mist = self.full[self.full.index("  component BarMistPanel: PanelWindow {"):self.full.index("  component BarPanel: PanelWindow {")]
+        self.assertIn("    visible: %s\n" % self.MIST, mist)
         self.assertNotIn("notchRoleFor(screen)", mist)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -2857,6 +2875,21 @@ var same = notchIndicatorOpen; notchIndicatorTick(); out.push(["kept", notchIndi
         self.assertEqual(r["off"], ["Virtual-1 bar false", "Virtual-2 bar false"])
         self.assertEqual(r["open"], {"Virtual-2": True})
         self.assertTrue(r["kept"])
+
+
+class OmarchyNext(Omarchy46):
+    """The quattro branch after 4.6 (December 2026): 4.6's bar, which unmaps
+    while its edge changes and gives a solid bar the theme's border and
+    texture."""
+
+    BAR = SHELL_NEXT
+    VISIBLE = "(!reanchoring && (cutoutWaitOver || !cutoutPending))"
+    MIST = "!reanchoring && root.requestedTransparent && !root.barHidden"
+
+    def test_a_solid_bars_border_goes_with_the_bar(self):
+        strip = self.full[self.full.index("      id: barStrip\n"):]
+        surface = strip[strip.index("      BorderSurface {\n"):strip.index('texture: solid ? Border.texture("bar") : null\n')]
+        self.assertIn("        visible: !barWindow.notchClear\n", surface)
 
 
 class PeekStep(unittest.TestCase):
@@ -3217,10 +3250,10 @@ TRAYS = sorted((ROOT / "src/tests/omarchy-shell").glob("*/shell/plugins/bar/widg
 
 
 class TrayShape(unittest.TestCase):
-    """What the patch finds Omarchy's tray by is still there (omarchy-mac's, upstream's, 4.5's and 4.6's Tray.qml)."""
+    """What the patch finds Omarchy's tray by is still there (omarchy-mac's, upstream's, 4.5's, 4.6's and the branch's after it)."""
 
     def test_shape(self):
-        self.assertEqual(len(TRAYS), 4, TRAYS)
+        self.assertEqual(len(TRAYS), 5, TRAYS)
         for f in TRAYS:
             with self.subTest(omarchy=f.parts[-6]):
                 q = f.read_text()

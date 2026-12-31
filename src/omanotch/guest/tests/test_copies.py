@@ -25,6 +25,7 @@ SHELLS = ROOT / "src/tests/omarchy-shell"
 MAC, UPSTREAM = "omarchy-mac-ba546a61", "omarchy-a06ec133"
 UP45 = "omarchy-ac2690cd"   # Omarchy 4.5.0
 UP46 = "omarchy-1b37ae97"   # Omarchy 4.6.0
+NEXT = "omarchy-cce27cc9"   # the quattro branch after 4.6
 USER = "tester"
 PIN = "import QtQuick 6.11 // omacvm #376: QtQuick's own Color (Qt 6.12) would hide Omarchy's"
 
@@ -212,8 +213,8 @@ class Copies(unittest.TestCase):
 
     def test_unchanged_copy_follows_an_update(self):
         # Also the move of a 4.0 VM to Omarchy 4.5 (OmacVM.app's Move to Omarchy 4.5)
-        # and Omarchy's update from 4.5 to 4.6.
-        for old, new in ((MAC, UPSTREAM), (UPSTREAM, MAC), (MAC, UP45), (UPSTREAM, UP45), (UP45, UP46)):
+        # and Omarchy's updates from 4.5 to 4.6 and past it.
+        for old, new in ((MAC, UPSTREAM), (UPSTREAM, MAC), (MAC, UP45), (UPSTREAM, UP45), (UP45, UP46), (UP46, NEXT)):
             with self.subTest(f"{old} -> {new}"):
                 self.reset(old)
                 self.follow(install=True)
@@ -787,6 +788,13 @@ class Copies(unittest.TestCase):
         def stock(which, name):
             entry = "Bar.qml" if name == "bar" else "Background.qml"
             return {entry: (SHELLS / which / "shell/plugins" / name / entry).read_bytes()}
+        self.shell("bar", NEXT)
+        self.assertEqual(self.m.unloadable({"Bar.qml": self.patched("bar", NEXT)}), [])
+        self.assertEqual(self.m.unloadable({"Background.qml": self.patched("background", NEXT)}), [])
+        # OmacVM's own plugins name only what this Omarchy has, too.
+        for plugin in sorted(ROOT.glob("src/*/plugins/omacvm.*/")):
+            files = {f.name: f.read_bytes() for f in plugin.glob("*.qml")}
+            self.assertEqual(self.m.unloadable(files), [], plugin.name)
         self.shell("bar", UP46)
         self.assertEqual(self.m.unloadable(stock(UP46, "bar")), [])
         self.assertEqual(self.m.unloadable({"Bar.qml": self.patched("bar", UP46)}), [])

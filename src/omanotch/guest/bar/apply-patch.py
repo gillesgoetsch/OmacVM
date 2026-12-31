@@ -114,6 +114,12 @@ notch role's window takes the strip's size at once (no settle), the parked
 bar's mist goes with it, and the indicators keep their own hover: the
 strip and the bar's own hover add theirs to the indicators of the bars
 they are for (setIndicatorItemHovered) by the same rule as on 4.5.
+
+Omarchy's quattro branch after 4.6 (December 2026) unmaps a bar while it
+changes its edge (reanchoring), gives a solid bar a theme's border and texture
+and lays the centre around a display notch itself (aroundNotch, only for a
+display that display-cutouts.json knows, never a VM's). It takes the 4.6
+form, with these lines' own variants.
 """
 import os
 import sys
@@ -201,7 +207,7 @@ PIECES_46 = COMMON + LATER + [
     '    implicitHeight: surfaceVertical ? 0 : (barWindow.notchRole === "" ? surfaceThickness : barWindow.parkedSize)\n',
     "    readonly property bool resizeDue: presented && barWindow.notchRole === \"\" && ",  # 3. the strip's size
     "  readonly property var notchBarVariants: panels\n",                    # 2. the bar windows
-    "        visible: root.requestedTransparent && !root.barHidden && [\"parked\", \"notch\"].indexOf(root.notchRoleFor(modelData)) < 0\n",  # 3. the mist
+    "root.requestedTransparent && !root.barHidden && [\"parked\", \"notch\"].indexOf(root.notchRoleFor(modelData)) < 0\n",  # 3. the mist
     "  function notchPeekOn(win, who, on) {\n",                              # 10. the indicators' own hover
     "          onPeekingChanged: root.notchPeekOn(barWindow, notchBarPeek, peeking)\n",  # 10.
     "root.notchPeekOn(null, \"omanotch-strip\", open) }\n",                  # 10. Omanotch's strip
@@ -439,37 +445,23 @@ def centre_45(text):
     the sections beside the right one), which a VM's displays never get; this
     one keeps the strip as it looked on 4.0 and leaves the right side's room
     to the right section."""
-    text = replace_once(text, '''    // False where a display notch has moved the center sections beside the
-    // right one.
-    property bool drawn: true
-
-    CenterGestureArea { anchors.fill: parent }
-
-    CenterSections {
-      anchors.fill: parent
-      window: centerRoot.window
-      pool: centerRoot.pool
-      active: centerRoot.drawn
-    }
-''', '''    // False where a display notch has moved the center sections beside the
-    // right one.
-    property bool drawn: true
+    text = replace_once(text, '''    property bool drawn: true
+''', '''    property bool drawn: true
     // omarchy-notch-bar: keep the camera housing free, and how wide the
     // sections beside it are at rest [left of it, right of it], for Skip the
     // notch.
     property bool notchLayout: false
     readonly property var notchBeside: notchSections.notchBeside
-
-    CenterGestureArea { anchors.fill: parent }
-
-    CenterSections {
+''')
+    text = replace_once(text, '''    CenterSections {
+      anchors.fill: parent
+''', '''    CenterSections {
       id: notchSections
       anchors.fill: parent
-      window: centerRoot.window
-      pool: centerRoot.pool
-      active: centerRoot.drawn
+''')
+    text = replace_once(text, '''      active: centerRoot.drawn
+''', '''      active: centerRoot.drawn
       notchLayout: centerRoot.notchLayout
-    }
 ''')
     text = replace_once(text, '''    property bool besideRight: false
 ''', '''    property bool besideRight: false
@@ -488,17 +480,32 @@ def centre_45(text):
     // counted open (its width grows while the drawer slides open).
     readonly property real notchRest: boxList.notchRest
 ''')
-    text = replace_once(text, '''      x: root.vertical ? Math.round((sections.width - width) / 2) : centerBox.x - width
-''', '''      x: root.vertical ? Math.round((sections.width - width) / 2)
-        : (sections.notchLayout ? root.notchLeft - Style.space(6) - width : centerBox.x - width)
-''')
-    text = replace_once(text, '''      fixedEdge: sections.besideRight ? "end" : "center"
+    text = replace_variant(text, [(f'''      x: root.vertical ? Math.round((sections.width - width) / 2) : {x}
+''', f'''      x: root.vertical ? Math.round((sections.width - width) / 2)
+        : (sections.notchLayout ? root.notchLeft - Style.space(6) - width : {x.strip("()")})
+''') for x in ("centerBox.x - width", "(sections.aroundNotch ? sections.notchStart - width : centerBox.x - width)")],
+        "the place of the section left of the centre")
+    # The branch after 4.6 also tells a drag how far left of the box that
+    # section ends (beginGap).
+    text = replace_variant(text, [('''      fixedEdge: sections.besideRight ? "end" : "center"
       crossSize: root.vertical ? sections.width : sections.height
       x: root.vertical ? 0 : (sections.besideRight ? beginList.width : Math.round((sections.width - width) / 2))
 ''', '''      fixedEdge: sections.notchLayout ? "start" : sections.besideRight ? "end" : "center"
       crossSize: root.vertical ? sections.width : sections.height
       x: root.vertical ? 0 : (sections.notchLayout ? root.notchRight + Style.space(6) : sections.besideRight ? beginList.width : Math.round((sections.width - width) / 2))
-''')
+'''), ('''      fixedEdge: sections.besideRight ? "end" : (sections.aroundNotch ? "start" : "center")
+      beginGap: sections.aroundNotch ? sections.notchEnd - sections.notchStart : 0
+      allowBegin: beginList.enabled
+      allowEnd: endList.enabled
+      crossSize: root.vertical ? sections.width : sections.height
+      x: root.vertical ? 0 : (sections.besideRight ? beginList.width : (sections.aroundNotch ? sections.notchEnd : Math.round((sections.width - width) / 2)))
+''', '''      fixedEdge: sections.notchLayout ? "start" : sections.besideRight ? "end" : (sections.aroundNotch ? "start" : "center")
+      beginGap: sections.notchLayout ? root.notchRight - root.notchLeft + 2 * Style.space(6) : sections.aroundNotch ? sections.notchEnd - sections.notchStart : 0
+      allowBegin: beginList.enabled
+      allowEnd: endList.enabled
+      crossSize: root.vertical ? sections.width : sections.height
+      x: root.vertical ? 0 : (sections.notchLayout ? root.notchRight + Style.space(6) : sections.besideRight ? beginList.width : (sections.aroundNotch ? sections.notchEnd : Math.round((sections.width - width) / 2)))
+''')], "the place of the centre box")
     return text
 
 
@@ -2279,7 +2286,8 @@ def main():
 ''')
     cutout = "!remapGuard.remapping && (cutoutWaitOver || !cutoutPending)"
     stock_visible = [("!remapGuard.remapping", auto), (cutout, auto), (cutout, zone),
-                     ("cutoutWaitOver || !cutoutPending", zone_46)]
+                     ("cutoutWaitOver || !cutoutPending", zone_46),
+                     ("!reanchoring && (cutoutWaitOver || !cutoutPending)", zone_46)]
     window = '''    // omarchy-notch-bar: notchRemap, see below.
     visible: VISIBLE && !notchRemap.remapping
     // omarchy-notch-bar: role of this copy ("notch", "parked" or "").
@@ -2414,18 +2422,19 @@ EXCLUSION
         # than PanelWindow.screen, which changes as the window maps and causes
         # a visible binding loop in Quickshell. FullPanel's bar is its strip:
         # the mist's depth from it.
+        anew = "!reanchoring && " if "    visible: !reanchoring && root.requestedTransparent && !root.barHidden\n" in text else ""
         text = replace_once(text, '''      BarMistPanel {
         required property var modelData
 
         screen: modelData
       }
-''', '''      BarMistPanel {
+''', f'''      BarMistPanel {{
         required property var modelData
 
         screen: modelData
         // omarchy-notch-bar: not under a bar parked in the notch strip, nor on NOTCH.
-        visible: root.requestedTransparent && !root.barHidden && ["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0
-      }
+        visible: {anew}root.requestedTransparent && !root.barHidden && ["parked", "notch"].indexOf(root.notchRoleFor(modelData)) < 0
+      }}
 ''')
         text = replace_once(text, '''    return Math.round(thicknessFor(screen) * 1.5)
 ''', '''    // omarchy-notch-bar: none under the parked bar or on NOTCH (the mist
@@ -2439,7 +2448,8 @@ EXCLUSION
     # The bar's content: in its window (4.0), or in the strip along the edge
     # of a window that spans the screen (4.5) or is the strip (4.6), where a
     # notch role's strip is its whole window. 4.6 fills a clear bar while its
-    # Quake console is down; FullPanel's bar hidden stays clear.
+    # Quake console is down; FullPanel's bar hidden stays clear. The branch
+    # after 4.6 gives a solid bar the theme's border and texture.
     strip_46 = '''      height: root.vertical ? parent.height : barWindow.thickness
 
       Rectangle {
@@ -2461,6 +2471,19 @@ EXCLUSION
         anchors.fill: parent
         sourceComponent: root.vertical ? verticalBar : horizontalBar
 '''
+    strip_next = strip_46.replace('''      Rectangle {
+        anchors.fill: parent
+        color: root.transparent ? "transparent" : (root.glassy ? root.glassBackground : root.background)
+''', '''      // A theme's edge and texture belong to a solid bar: over a clear one they
+      // would be lines across the wallpaper.
+      BorderSurface {
+        readonly property bool solid: !root.transparent && !root.glassy
+
+        anchors.fill: parent
+        color: root.transparent ? "transparent" : (root.glassy ? root.glassBackground : root.background)
+        borderSpec: solid ? Border.surfaceSpec("bar", "border", root.background, 0) : Border.none()
+        texture: solid ? Border.texture("bar") : null
+''')
     text = replace_variant(text, [('''    Loader {
       anchors.fill: parent
       sourceComponent: root.vertical ? verticalBar : horizontalBar
@@ -2495,7 +2518,7 @@ EXCLUSION
         anchors.bottomMargin: barWindow.notchPadBottom
         visible: !barWindow.notchClear
         sourceComponent: root.vertical ? verticalBar : horizontalBar
-'''), (strip_46, strip_46
+''')] + [(strip, strip
         .replace("      height: root.vertical ? parent.height : barWindow.thickness\n",
                  "      // omarchy-notch-bar: a notch role's window is its strip (parkedSize).\n"
                  "      height: root.vertical ? parent.height : (barWindow.notchRole === \"\" ? barWindow.thickness : parent.height)\n")
@@ -2508,7 +2531,8 @@ EXCLUSION
                  "        anchors.topMargin: barWindow.notchPadTop\n"
                  "        anchors.bottomMargin: barWindow.notchPadBottom\n"
                  "        visible: !barWindow.notchClear\n"
-                 "        sourceComponent:"))], "the bar's content")
+                 "        sourceComponent:"))
+        for strip in (strip_46, strip_next)], "the bar's content")
 
     # 4. Pass the layout mode to the horizontal centre section (from about
     #    October 2026 Omarchy also gives it its entries there), and Skip the
@@ -2613,7 +2637,43 @@ EXCLUSION
           notchShift: notchSkipBar.notchSkip ? { items: notchSkipBar.notchSkip.left, animate: notchSkipBar.notchSkipSettled } : null
           window: barWindow
           pool: horizontalPool
-          anchors.left: parent.left''')], "the horizontal bar's centre section")
+          anchors.left: parent.left'''), ('''      Item {
+        anchors.fill: parent
+
+        WidgetPool { id: horizontalPool }
+
+        CenterModules {
+          anchors.fill: parent
+          window: barWindow
+          pool: horizontalPool
+          drawn: !barWindow.centerBesideRight
+          notchSpan: barWindow.notchSpan
+          leftEnd: leftModules.x + leftModules.width + Style.space(4)
+          rightStart: rightModules.x - Style.space(4)
+        }
+
+        LeftModules {
+          id: leftModules
+          window: barWindow''', '''      Item {
+''' + skip_bar.replace("notchLeftList", "leftModules") + '''
+        WidgetPool { id: horizontalPool }
+
+        CenterModules {
+          id: notchCentre
+          anchors.fill: parent
+          window: barWindow
+          pool: horizontalPool
+          drawn: !barWindow.centerBesideRight
+          notchLayout: barWindow.notchLayout
+          notchSpan: barWindow.notchLayout ? 0 : barWindow.notchSpan
+          leftEnd: leftModules.x + leftModules.width + Style.space(4)
+          rightStart: rightModules.x - Style.space(4)
+        }
+
+        LeftModules {
+          id: leftModules
+          notchShift: notchSkipBar.notchSkip ? { items: notchSkipBar.notchSkip.left, animate: notchSkipBar.notchSkipSettled } : null
+          window: barWindow''')], "the horizontal bar's centre section")
     skip_right = '''          notchShift: notchSkipBar.notchSkip ? { items: notchSkipBar.notchSkip.right, animate: notchSkipBar.notchSkipSettled } : null
 '''
     text = replace_variant(text, [('''        RightModules {
