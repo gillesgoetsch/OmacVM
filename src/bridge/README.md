@@ -232,7 +232,8 @@ changes made on the Mac only to clients that asked with `GET /events?osd=externa
 
 In the VM, the bar widgets and the OSD follower share one stream:
 `omacvm-bridge events` connects to `omacvm-bridge-events` (a user service
-started by its socket), which keeps a single `omacvm-bridge events --direct`
+started by its socket; each reader is one `omacvm-bridge-http` that sleeps until
+an event comes), which keeps a single `omacvm-bridge events --direct`
 to the Mac (the proof and the token as for every request). A new reader
 first gets the latest event of each kind, as from the Mac. The Mac stream is
 opened with `?osd=external` while a reader asks for it (reopened when that

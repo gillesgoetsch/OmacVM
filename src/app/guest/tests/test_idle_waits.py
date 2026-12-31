@@ -128,22 +128,24 @@ class BridgeEvents(unittest.TestCase):
                 svc.wait(5)
 
     def test_reader_waits_without_a_timer(self):
-        """`omacvm-bridge events` on the session socket: with socat (Omarchy's
-        base packages) it gets the events, stays connected and hardly wakes
-        (curl woke every second). Linux with socat only."""
-        import shutil
+        """`omacvm-bridge events` on the session socket: one process, which
+        gets the events, stays connected and hardly wakes (curl woke every
+        second). Linux only (/proc)."""
         import socket
         import tempfile
         import time
-        if not os.path.exists("/proc/self/status") or not shutil.which("socat"):
-            self.skipTest("Linux with socat only (the guest)")
+        if not os.path.exists("/proc/self/status"):
+            self.skipTest("no /proc here (Linux: the guest)")
         with tempfile.TemporaryDirectory() as d:
+            http = os.path.join(d, "omacvm-bridge-http")
+            subprocess.run(["cc", "-O2", "-I", str(ROOT / "src/omanotch/guest/notchcast"), "-o", http,
+                            str(ROOT / "src/bridge/guest/omacvm-bridge-http.c")], check=True)
             stub = os.path.join(d, "client")
             with open(stub, "w") as f:
                 f.write('#!/bin/sh\nprintf "event: wifi\\ndata: {}\\n\\n"\nexec sleep 60\n')
             os.chmod(stub, 0o755)
             sock = os.path.join(d, "s")
-            env = dict(os.environ, OMACVM_BRIDGE_EVENTS_SOCKET=sock, OMACVM_BRIDGE_CLIENT=stub)
+            env = dict(os.environ, OMACVM_BRIDGE_EVENTS_SOCKET=sock, OMACVM_BRIDGE_CLIENT=stub, OMACVM_BRIDGE_HTTP=http)
             svc = subprocess.Popen([sys.executable, str(ROOT / "src/bridge/guest/omacvm-bridge-events")],
                                    env=env, stderr=subprocess.DEVNULL)
             reader = None
@@ -156,13 +158,15 @@ class BridgeEvents(unittest.TestCase):
                                           stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
                 got = b""
                 while b"data: {}" not in got:
-                    got += reader.stdout.read1(4096)
+                    chunk = reader.stdout.read1(4096)
+                    self.assertTrue(chunk, "the reader ended")
+                    got += chunk
                 time.sleep(0.5)
-                socat = subprocess.run(["pgrep", "-P", str(reader.pid), "-x", "socat"], capture_output=True, text=True).stdout.split()
-                self.assertEqual(len(socat), 1, "the reader is socat")
+                self.assertEqual(os.readlink(f"/proc/{reader.pid}/exe"), http, "the shell became omacvm-bridge-http")
+                self.assertEqual(subprocess.run(["pgrep", "-P", str(reader.pid)], capture_output=True).stdout, b"", "and has no child")
 
                 def switches():
-                    with open(f"/proc/{socat[0]}/status") as f:
+                    with open(f"/proc/{reader.pid}/status") as f:
                         return sum(int(line.split()[1]) for line in f if "ctxt_switches" in line)
                 before = switches()
                 time.sleep(3)

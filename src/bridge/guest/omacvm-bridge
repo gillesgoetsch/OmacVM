@@ -93,25 +93,9 @@ case ${1:-} in
       case $a in --external) q="?osd=external" ;; --direct) direct=1 ;; *) echo "events: --external, --direct" >&2; exit 2 ;; esac
     done
     # One stream per session (omacvm-bridge-events.socket); nobody listening
-    # there (curl's 7): straight to the Mac, as before.
+    # there: straight to the Mac.
     SOCK=${OMACVM_BRIDGE_EVENTS_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$EUID}/omacvm-bridge-events.sock}
-    if (( ! direct )) && [[ -S $SOCK ]]; then
-      if command -v socat >/dev/null; then
-        # socat (in Omarchy's base packages) waits for the stream without a
-        # timer of its own; curl's transfer loop wakes every second, five
-        # readers in every session. The response's header lines pass through:
-        # the readers take only SSE lines. shut-none: the request's end is no
-        # end of the connection (the stream would close). Exit 1: nobody listening.
-        rc=0
-        printf 'GET /events%s HTTP/1.1\r\nHost: omacvm-bridge\r\nConnection: close\r\n\r\n' "$q" |
-          socat -t 2000000000 - "UNIX-CONNECT:$SOCK,shut-none" 2>/dev/null || rc=$?
-        (( rc == 1 )) || exit "$rc"
-      else
-        rc=0; curl -sN --fail --unix-socket "$SOCK" "http://omacvm-bridge/events$q" || rc=$?
-        (( rc == 7 )) || exit "$rc"
-      fi
-    fi
-    req "$URL/events$q" ;;
+    if (( direct )); then req "$URL/events$q"; else req -s "$SOCK" "$URL/events$q"; fi ;;
   volume) level volume volume "${2:-}"; post /audio/volume "$V" ;;
   mute) switch mute "${2:-}"; post /audio/mute "{\"muted\": $V}" ;;
   mic-volume) level mic-volume volume "${2:-}" ', "scope": "input"'; post /audio/volume "$V" ;;

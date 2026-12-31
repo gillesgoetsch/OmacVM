@@ -6,12 +6,14 @@
 #    the client asked;
 # 3. a Bridge that hangs, breaks off or is not there ends in an error, soon;
 # 4. a command starts no other program;
-# 5. which network the Mac is on (the VM's routes).
+# 5. which network the Mac is on (the VM's routes);
+# 6. `events` reads from the session's omacvm-bridge-events, one stream from
+#    the Mac for every reader, and straight from the Mac without it.
 #   src/tests/bridge-client.sh     (OMACVM_TEST_CFLAGS=-fsanitize=address,undefined)
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
 G=$R/src/bridge/guest
-T=$(mktemp -d); trap '{ kill ${PID:-} && wait ${PID:-}; } 2>/dev/null; rm -rf "$T"' EXIT
+T=$(mktemp -d); trap '{ kill ${PID:-} ${EV:-}; wait; } 2>/dev/null; rm -rf "$T"' EXIT
 fail=0
 is() { if [[ $2 == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1: want '$2', got '$3'"; fail=1; fi; }   # WHAT WANT GOT
 
@@ -65,6 +67,9 @@ class H(socketserver.BaseRequestHandler):
             f.write(" ".join([method, path, h.get("content-type", "-"), h.get("x-omarchy-theme", "-"), shown]) + "\n")
         if mode == "late": time.sleep(30)
         if mode == "error": return s.sendall(answer(409, b'{"error":"no"}\n'))
+        if mode == "events":
+            s.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nretry: 3000\n\nevent: wifi\ndata: {}\n\n")
+            time.sleep(4); return
         if mode == "cut": return s.sendall(answer(200, b'{"ok":', 40))
         if mode == "large": return s.sendall(answer(200, b"y" * 300000))
         out = answer(200, b'{"ok":true}\n')
@@ -212,6 +217,21 @@ routes fast "both: the lower metric" 1 1 "$user" "$fast"
 routes user "both: the lower metric's card has no link" 0 1 "$fast" "$user"
 routes user "a VPN's half of the address space is no default route" 1 1 "$user" 'fast\t00000000\t014DA8C0\t0003\t0\t0\t0\t00000080\t0\t0\t0'
 routes fast "a card without a carrier file counts" 1 1 'other\t00000000\t014DA8C0\t0003\t0\t0\t50\t00000000\t0\t0\t0' "$user"
+
+# 6. Without the socket, then with the service, then with a socket nobody serves.
+SOCK=$T/omacvm-bridge-events.sock
+run ok events --external; is "events without the service: from the Mac" "0|GET /events?osd=external - - " "$RC|$SENT"
+printf '#!/bin/bash\nexec "%s" "%s" "$@"\n' "$BASH_BIN" "$G/omacvm-bridge" > "$T/client"; chmod +x "$T/client"
+echo events > "$T/mode"; : > "$T/requests"
+OMACVM_BRIDGE_CLIENT=$T/client python3 "$G/omacvm-bridge-events" 2> "$T/events.log" & EV=$!
+for _ in $(seq 100); do [[ -S $SOCK ]] && break; sleep 0.1; done
+OMACVM_BRIDGE_TOKEN_FILE=$T/none bridge events > "$T/reader1" & r1=$!
+bridge events > "$T/reader2" & r2=$!
+wait "$r1"; rc1=$?; wait "$r2"; rc2=$?
+is "events: two readers, one stream from the Mac, over when it ends" "0 0 GET /events - - " "$rc1 $rc2 $(cat "$T/requests")"
+for n in 1 2; do is "reader $n: the Mac's lines alone" "retry: 3000~~event: wifi~data: {}~~~" "$(tr '\n' '~' < "$T/reader$n")"; done
+kill "$EV"; wait "$EV" 2>/dev/null
+run ok events; is "events with a socket nobody serves: from the Mac" "0|GET /events - - " "$RC|$SENT"
 
 (( fail == 0 )) && echo "bridge-client: all ok"
 exit $fail

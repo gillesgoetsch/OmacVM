@@ -1,8 +1,10 @@
 // omacvm-bridge-http: one request to OmacVM Bridge on the Mac, for omacvm-bridge
 // (which knows the commands). The only program a command starts.
 //
-//   omacvm-bridge-http -a ADDR -t TOKEN_FILE [-m SECONDS] [-d JSON | -f FILE] [-H HEADER] URL
+//   omacvm-bridge-http -a ADDR -t TOKEN_FILE [-s SOCKET] [-m SECONDS] [-d JSON | -f FILE] [-H HEADER] URL
 //     -a  the Mac address the Bridge's proof has to name
+//     -s  GET it from this Unix socket (omacvm-bridge-events, no token), or from
+//         the Mac when nobody listens there
 //     -m  give up on the answer after this long (without it: when the Bridge ends it)
 //     -d  POST this JSON; -f: POST this file as it is; neither: GET
 //
@@ -32,6 +34,7 @@
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include "hmac-sha256.h"
@@ -125,6 +128,19 @@ static int dial(long long deadline) {
     }
     freeaddrinfo(ai);
     return fd;
+}
+
+// The session's own socket; -1 when nobody listens, or takes no more (EAGAIN).
+static int dial_session(const char *file) {
+    struct sockaddr_un sun = {.sun_family = AF_UNIX};
+    if (strlen(file) >= sizeof sun.sun_path) return -1;
+    strcpy(sun.sun_path, file);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    if (!connect(fd, (struct sockaddr *)&sun, sizeof sun)) return fd;
+    close(fd);
+    return -1;
 }
 
 // -1 when the Mac took no more: it may have answered already (busy, too large).
@@ -242,13 +258,14 @@ static int answer(int fd, long long deadline) {
 }
 
 int main(int argc, char **argv) {
-    const char *addr = NULL, *token_file = NULL, *json = NULL, *file = NULL, *header = "";
+    const char *addr = NULL, *token_file = NULL, *json = NULL, *file = NULL, *header = "", *session = NULL;
     char token[4096];
     long long timeout = 0;
     int o;
-    while ((o = getopt(argc, argv, "a:t:m:d:f:H:")) != -1) switch (o) {
+    while ((o = getopt(argc, argv, "a:t:s:m:d:f:H:")) != -1) switch (o) {
             case 'a': addr = optarg; break;
             case 't': token_file = optarg; break;
+            case 's': session = optarg; break;
             case 'm': timeout = atoll(optarg) * 1000; break;
             case 'd': json = optarg; break;
             case 'f': file = optarg; break;
@@ -256,13 +273,18 @@ int main(int argc, char **argv) {
             default: return 2;
         }
     if (optind != argc - 1 || !addr || !token_file) {
-        fputs("usage: omacvm-bridge-http -a ADDR -t TOKEN_FILE [-m SECONDS] [-d JSON | -f FILE] [-H HEADER] URL\n", stderr);
+        fputs("usage: omacvm-bridge-http -a ADDR -t TOKEN_FILE [-s SOCKET] [-m SECONDS] [-d JSON | -f FILE] [-H HEADER] URL\n", stderr);
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
     url = argv[optind];
     parse_url();
     if (header[strcspn(header, "\r\n")]) fail(2, "a header is one line");
+    int fd = session ? dial_session(session) : -1;
+    if (fd >= 0) {
+        dprintf(fd, "GET %s HTTP/1.1\r\nHost: omacvm-bridge\r\nConnection: close\r\n\r\n", path);
+        return answer(fd, 0);
+    }
     read_token(token_file, token, sizeof token);
     long long length = json ? (long long)strlen(json) : 0;
     int in = -1;
@@ -277,7 +299,7 @@ int main(int argc, char **argv) {
              origin, url);
 
     long long start = now_ms(), deadline = timeout ? start + timeout : 0;
-    int fd = dial(start + CONNECT_MS);
+    fd = dial(start + CONNECT_MS);
     if (fd < 0) fail(7, "%s: %s", url, strerror(errno));
     char *head, body[128] = "";
     if (json || file)

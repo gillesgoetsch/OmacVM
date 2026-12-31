@@ -37,6 +37,11 @@ the Bridge that answers at once. Old and new ran in turn, 100 times each for
 | processes, one command | 20 | 1 |
 | processes, ten in a row | 200 | 10 |
 
+The readers of `omacvm-bridge events` use the program as well, on the session's
+socket (`-s`). A pair of bash and socat for each reader became one process. With
+the service's own stream that is 7 processes with 0.8 MB (PSS) where bash and
+socat alone took 9.8 MB.
+
 ## Not chosen
 
 - **Commands through `omacvm-bridge-events`.** Its open connection cannot take
@@ -50,6 +55,10 @@ the Bridge that answers at once. Old and new ran in turn, 100 times each for
 - **One proof for several requests.** A proof says who listened a moment ago.
   On 127.0.0.1 another Mac program can take the port as soon as the Bridge
   quits, and would then get the token. The proof costs one round trip.
+- **The bar's widgets on the socket themselves** (Quickshell's `Socket`). Each
+  of them would need its own way to the Mac for when the socket is gone, which
+  `omacvm-bridge events` has. What is left to save is one small sleeping
+  process for each reader.
 - **OpenSSL's libcrypto for the HMAC.** An OpenSSL update with a new library
   version would break the program until the next `omacvm apply`.
 - **All of `omacvm-bridge` in C.** Starting bash is what is left of the time,
