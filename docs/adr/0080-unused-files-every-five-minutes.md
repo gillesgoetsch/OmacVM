@@ -130,7 +130,8 @@ after each and one more. This was still in the cache at the end:
   (`task_info`), not what QEMU has outside its resident memory, because the VM's
   graphics count there and compaction doesn't move them.
 - **A compaction stops after 2 s**, since someone may be working. One that joined
-  256 MB or more by then goes on at the next step.
+  256 MB or more by then goes on at the next step while 1/32 of the VM or more
+  is still in small blocks.
 - **macOS's memory warning goes first.** The app looks for one before it starts
   a step and again when a step is done.
 - **The idle give-back stops** once the VM has answered as the

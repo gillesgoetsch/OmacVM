@@ -191,8 +191,8 @@ case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|cold:cold|cold
     timeout -s KILL "$c" sh -c 'echo 1 > "$1"' sh "$R/proc/sys/vm/compact_memory" 2>/dev/null
     case $? in 0) cpt=ran ;; 137) cpt=cap ;; *) cpt=fail ;; esac
     cms=$(( $(ms) - c0 )); sfa=$(small)
-    # Stopped after it joined a lot: the next step goes on with the rest.
-    case $mode:$cpt:$(( sf - sfa > 255 )) in cold:cap:1) ;; cold:*) echo "$sfa" > "$LEFT" ;; esac
+    # Stopped after it joined a lot: the next step goes on while 1/32 of the VM is left.
+    case $mode:$cpt:$(( sf - sfa > 255 )) in cold:cap:1) echo 0 > "$LEFT" ;; cold:*) echo "$sfa" > "$LEFT" ;; esac
   fi ;;
 esac
 rf=$(awk -v p="$pg" '$1 == "workingset_refault_file" { print int($2 * p / 1048576) }' "$R/proc/vmstat" 2>/dev/null)

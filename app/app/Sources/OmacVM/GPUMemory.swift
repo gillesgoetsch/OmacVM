@@ -195,6 +195,13 @@ final class GPUMemoryWatch {
         if let w = alert?.window, w.isVisible { NSApp.abortModal(); w.orderOut(nil) }
     }
 
+    /// macOS tells only some processes about a warning, one at a time, so this
+    /// looks for itself.
+    private func lookAtPressure() {
+        let level = HostMemory.pressure()
+        if level > 1 { macOSShort(critical: level >= 4) }
+    }
+
     private func macOSShort(critical: Bool) {
         let now = Self.now
         let trigger: MemoryGiveBack.Trigger = critical ? .critical : .warning
@@ -248,7 +255,7 @@ final class GPUMemoryWatch {
         if giveBack.pagesGoBack { qemuKeepsPages() }
         guard let p = HostMemory.process(qemuPID), let c = HostMemory.compressed() else { return }
         let s = MemoryGiveBack.Sample(time: Self.now, footprint: p.footprint, resident: p.resident, compressed: c,
-                                      cpu: p.cpu, normal: HostMemory.pressure() == 1, ownCompressed: p.compressed)
+                                      cpu: p.cpu, normal: HostMemory.pressure() == 1)
         lastSample = s
         giveBack.seen(s)
         if let w = settling, s.time >= w.due { settled(w, s) }
@@ -282,9 +289,7 @@ final class GPUMemoryWatch {
         case "cold", "coldcache": coldAnswered(outcome, cap)
         default: gaveBack(outcome, s, cap)
         }
-        // macOS's warning found this one under way (macOSShort): now.
-        let level = HostMemory.pressure()
-        if level > 1 { macOSShort(critical: level >= 4) }
+        lookAtPressure()   // macOS's warning found this one under way (macOSShort): now
     }
 
     /// The VM's answer from `outcome`, or nil with one qemu.log line saying why.
@@ -342,7 +347,7 @@ final class GPUMemoryWatch {
     private func coldStep(_ s: MemoryGiveBack.Sample) {
         guard let script = MemoryGiveBack.script else { return }
         givingBack = true
-        askVM(giveBack.coldCompacts(s) ? "cold" : "coldcache", script, s)
+        askVM(giveBack.coldCompacts(s, compressed: HostMemory.compressed(of: qemuPID)) ? "cold" : "coldcache", script, s)
     }
 
     private func coldAnswered(_ outcome: GuestAgent.Outcome, _ cap: Int) {
@@ -509,14 +514,10 @@ final class GPUMemoryWatch {
     }
 
     private func poll() {
-        let graphics = GPUMemory.read(for: config)
-        // macOS tells only some processes about a warning, one at a time; QEMU
-        // also looks for itself once a second and writes what it sees. Before
-        // a give-back starts, which would hold up the drop.
-        if let m = graphics, m.pressure != "normal" { macOSShort(critical: m.pressure == "critical") }
+        lookAtPressure()   // before a give-back starts, which would hold up the drop
         lookAtMemory()
         lookAtStalls()
-        guard let m = graphics else { return }
+        guard let m = GPUMemory.read(for: config) else { return }
         if m.lost > lostSeen {
             // Several can be lost between two looks (the desktop, then a browser).
             let count = min(m.lost - lostSeen, m.lostRecent.count)

@@ -5,9 +5,8 @@ import Darwin
 /// only; both are plain calls for the app's own child, no privileges.
 enum HostMemory {
     /// QEMU's footprint (what Activity Monitor shows), its resident size
-    /// (bytes), its CPU time (all threads, nanoseconds) and what macOS has
-    /// compressed of it (bytes); nil once it has ended.
-    static func process(_ pid: pid_t) -> (footprint: UInt64, resident: UInt64, cpu: UInt64, compressed: UInt64)? {
+    /// (bytes) and its CPU time (all threads, nanoseconds); nil once it has ended.
+    static func process(_ pid: pid_t) -> (footprint: UInt64, resident: UInt64, cpu: UInt64)? {
         var info = rusage_info_v4()
         let r = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
@@ -15,12 +14,12 @@ enum HostMemory {
         guard r == 0 else { return nil }
         // The CPU times are Mach absolute time units (on Apple silicon not nanoseconds).
         let ns = (info.ri_user_time &+ info.ri_system_time) &* UInt64(timebase.numer) / UInt64(max(timebase.denom, 1))
-        return (info.ri_phys_footprint, info.ri_resident_size, ns, compressed(of: pid))
+        return (info.ri_phys_footprint, info.ri_resident_size, ns)
     }
 
     /// What macOS holds compressed of a process of this user, without its
     /// graphics; the most there can be when macOS does not say.
-    private static func compressed(of pid: pid_t) -> UInt64 {
+    static func compressed(of pid: pid_t) -> UInt64 {
         var task = mach_port_name_t()
         guard task_name_for_pid(mach_task_self_, pid, &task) == KERN_SUCCESS else { return .max }
         defer { mach_port_deallocate(mach_task_self_, task) }

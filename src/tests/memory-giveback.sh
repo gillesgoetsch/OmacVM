@@ -338,7 +338,7 @@ expect "  cold: killed after 2 s, and nothing joined: not again before 1/32 of t
 echo 100 > "$T/x2/run/omacvm-giveback.left"; mkroot "$T/x3" 0 12700 "" "" 600
 ( sleep 1; cat "$T/x3/proc/buddyinfo" > "$T/x2/proc/buddyinfo" ) & half=$!
 out=$(cold "$T/x2"); wait "$half"
-expect "  cold: 591 MB joined in that time: the next step goes on" "cap 1191 600 100" \
+expect "  cold: 591 MB joined in that time: the next step goes on" "cap 1191 600 0" \
   "$(key "$out" cpt) $(key "$out" small) $(key "$out" small_to) $(cat "$T/x2/run/omacvm-giveback.left")"
 # One at a time: a retry while the first still runs in the VM (the app stopped waiting) does nothing.
 ( run "$T/x" compact 0 6 > "$T/x.first" ) & first=$!
@@ -458,7 +458,7 @@ expect "the app carries the script from its bundle" 1 "$(grep -c '"Contents/Reso
 expect "the app runs it through runAndWait, with \"compressing\", \"idle\" and \"compact\"" "1 1 1 1 1" \
   "$(grep -c '\["-c", script, "giveback", mode\], seconds: 30)' "$G") $(grep -c 'GuestAgent.runAndWait(socketPath: socket, "/bin/sh", \["-c", script, "giveback", mode\]' "$G") $(grep -c 'askVM("compressing", script, s)' "$G") $(grep -c 'askVM("idle", script, s)' "$G") $(grep -c 'askVM("compact", script, s)' "$G")"
 expect "  and with \"cold\", or \"coldcache\" when compaction could hurt" "1 1" \
-  "$(grep -c 'askVM(giveBack.coldCompacts(s) ? "cold" : "coldcache", script, s)' "$G") $(grep -c 'case "cold", "coldcache": coldAnswered(outcome, cap)' "$G")"
+  "$(grep -c 'askVM(giveBack.coldCompacts(s, compressed: HostMemory.compressed(of: qemuPID)) ? "cold" : "coldcache", script, s)' "$G") $(grep -c 'case "cold", "coldcache": coldAnswered(outcome, cap)' "$G")"
 expect "a silent agent: one line in qemu.log, not one per 30 s (the policy: desktop-tests)" "1 1 1" \
   "$(grep -c "did not answer: trying again" "$G") $(grep -B1 "did not answer: trying again" "$G" | grep -c 'if giveBack.misses == 1 {') $(grep -c 'giveBack.noAnswer(at:' "$G")"
 # While macOS compresses the VM, only with a QEMU that gives the pages back (MemoryGiveBack.pagesGoBack, read from
@@ -468,9 +468,9 @@ expect "the app reads its QEMU at the start, sets pagesGoBack and logs the line"
 expect "the app's give-back starts with pagesGoBack off; OMACVM_GIVEBACK_IDLE from its environment" "1 1" \
   "$(grep -c 'private var giveBack = MemoryGiveBack(ram: ProcessInfo.processInfo.physicalMemory,$' "$G") $(grep -c '^ *idle: MemoryGiveBack.idleOn(environment: ProcessInfo.processInfo.environment))$' "$G")"
 expect "macOS's warning goes first: before a look starts a give-back, and once the one under way is done" "1 1" \
-  "$(sed -n '/private func poll()/,/lookAtMemory()/p' "$G" | grep -c 'macOSShort(') $(sed -n '/private func vmAnswered/,/^    }/p' "$G" | grep -c 'if level > 1 { macOSShort(critical: level >= 4) }')"
+  "$(sed -n '/private func poll()/,/lookAtMemory()/p' "$G" | grep -c 'lookAtPressure()') $(sed -n '/private func vmAnswered/,/^    }/p' "$G" | grep -c 'lookAtPressure()')"
 expect "every look: QEMU's CPU and macOS's pressure into the sample, seen even while a give-back runs" "1 1 1" \
-  "$(grep -c 'cpu: p.cpu, normal: HostMemory.pressure() == 1, ownCompressed: p.compressed)' "$G") $(grep -c '^        giveBack.seen(s)$' "$G") $(grep -B1 '^        guard !givingBack else { return }$' "$G" | grep -c 'settled(w, s)')"
+  "$(grep -c 'cpu: p.cpu, normal: HostMemory.pressure() == 1)' "$G") $(grep -c '^        giveBack.seen(s)$' "$G") $(grep -B1 '^        guard !givingBack else { return }$' "$G" | grep -c 'settled(w, s)')"
 expect "the warning's drop done: the compaction-only call is due (MemoryGiveBack.dropped)" 1 "$(grep -c '^            giveBack.dropped()$' "$G")"
 # The marker: the text the reclaim fix (qemu-hvf-free-page-reclaim-reusable.patch, PR #603) must put into QEMU, and
 # that prepare-qemu-gpu-runtime.sh must find in a runtime with it (else the app keeps the give-back off). Without the

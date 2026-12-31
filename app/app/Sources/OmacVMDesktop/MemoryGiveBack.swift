@@ -110,17 +110,14 @@ public struct MemoryGiveBack: Sendable {
         public var cpu: UInt64
         /// macOS's memory pressure is normal (not warn or critical).
         public var normal: Bool
-        /// What macOS holds compressed of QEMU now, without its graphics.
-        public var ownCompressed: UInt64
         public init(time: TimeInterval, footprint: UInt64, resident: UInt64, compressed: UInt64,
-                    cpu: UInt64 = 0, normal: Bool = true, ownCompressed: UInt64 = 0) {
+                    cpu: UInt64 = 0, normal: Bool = true) {
             self.time = time
             self.footprint = footprint
             self.resident = resident
             self.compressed = compressed
             self.cpu = cpu
             self.normal = normal
-            self.ownCompressed = ownCompressed
         }
         public var taken: UInt64 { footprint > resident ? footprint - resident : 0 }
     }
@@ -299,7 +296,7 @@ public struct MemoryGiveBack: Sendable {
     /// compressed under `minTaken` of the VM (compaction moves pages, which
     /// macOS would have to decompress). Not `taken`: that has the VM's
     /// graphics in it, which no compaction touches.
-    public func coldCompacts(_ s: Sample) -> Bool { s.normal && s.ownCompressed < minTaken }
+    public func coldCompacts(_ s: Sample, compressed: UInt64) -> Bool { s.normal && compressed < minTaken }
 
     /// The VM answered the `cold` step (nil: not, or not readable). A stock
     /// kernel is asked again after 2 hours, as the VM may start another one.
