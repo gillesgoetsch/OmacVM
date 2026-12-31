@@ -205,7 +205,9 @@ if [[ -z ${OMACVM_APP_COPY:-} ]] && app=$(app_bundle); then
   if app_version_lt "$have" "$want"; then
     # awk reads to the end: an early exit would stop app_list with SIGPIPE.
     running=$(app_list | awk -F'\t' '$3 == "running" && !f { print $1; f = 1 }')
-    if [[ -n $running ]]; then
+    if app_own_build "$app"; then
+      info "OmacVM.app $have is a build of your own, signed with your certificate: not updated ($want is out)"
+    elif [[ -n $running ]]; then
       info "OmacVM.app: '$running' runs in it, not updated ($have; $want is out). Shut the VM down, then: omacvm update"
     # The app's path as it is (pgrep -f took it as a regex: "Omarchy (2).app").
     elif procs=$(ps -ax -o args= 2>/dev/null) && [[ $procs == *"$app/Contents/"* ]]; then

@@ -534,6 +534,14 @@ app_devid() {   # TEAM...: Developer ID Application of one of the teams, issued 
   echo "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and ($ou)"
 }
 
+# Built and signed by somebody for themselves: with a certificate, but not a
+# Developer ID, which every release has (a renamed copy and a build without an
+# identity are ad hoc). A release never replaces it. The app asks the same
+# (CodeCheck.ownCertificate).
+app_own_build() {   # APP
+  codesign --verify -R='certificate leaf[subject.CN] exists and !(anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists)' "$1" 2>/dev/null
+}
+
 app_version_lt() {   # A B: A is older than B (2.10.0 is newer than 2.9.1)
   awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, ".")
     for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 }

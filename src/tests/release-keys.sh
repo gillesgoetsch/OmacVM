@@ -275,6 +275,13 @@ printf 'x' >> "$T/www/v9.9.9/OmacVM-9.9.9.zip"
 expect "zip changed after the feed was signed: refused" yes "$([[ $(download 9.9.9) == *"checksum"* ]] && echo yes || echo no)"
 release 9.9.9 "$A" '"722686Y34B"'
 expect "an ad hoc app: refused (no team the feed names)" yes "$([[ $(download 9.9.9) == *"Developer ID the signed feed names (722686Y34B)"* ]] && echo yes || echo no)"
+# omacvm update leaves a build of your own alone: signed with a certificate
+# that is no Developer ID, as Apple's own tools are too.
+own() { app_own_build "$1" && echo own || echo no; }
+expect "a certificate that is no Developer ID: an own build" own "$(own /bin/ls)"
+expect "an ad hoc app, as a renamed release is: no own build" no "$(own "$A")"
+if [[ -n ${OMACVM_TEST_DEVID_APP:-} ]]; then expect "a Developer ID: no own build" no "$(own "$OMACVM_TEST_DEVID_APP")"; fi
+
 # ---- the fast network's root service: whose QEMU it trusts (src/net/mac/install.sh --trust) ----
 # A copy of the scripts it needs, fetching feeds from the test server.
 tree() {   # DIR: src/ under DIR

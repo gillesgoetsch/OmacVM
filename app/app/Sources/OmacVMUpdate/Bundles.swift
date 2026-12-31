@@ -44,6 +44,23 @@ public enum CodeCheck {
             + "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and (\(ou))"
     }
 
+    /// Signed with a certificate that is not a Developer ID, such as an Apple
+    /// Development one. A release has a Developer ID, and a renamed copy or a
+    /// build without an identity is ad hoc, so somebody built this one for
+    /// themselves. src/lib/app.sh (app_own_build) asks the same.
+    public static let ownCertificate = "certificate leaf[subject.CN] exists and !(anchor apple generic and "
+        + "certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists)"
+
+    /// The app is somebody's own build (ownCertificate). Reads its signature
+    /// alone, not every file under it.
+    public static func ownBuild(_ app: URL) -> Bool {
+        var code: SecStaticCode?
+        var req: SecRequirement?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(ownCertificate as CFString, [], &req) == errSecSuccess else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), req) == errSecSuccess
+    }
+
     /// nil when the code at URL is intact (nested code too) and meets the
     /// requirement; else why not.
     public static func problem(_ url: URL, requirement: String?) -> String? {
