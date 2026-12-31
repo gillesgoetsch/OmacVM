@@ -32,6 +32,8 @@
 //   POST /bluetooth/settings   opens the Mac's Bluetooth settings (pairing)
 //   POST /wallpaper        image body: the Mac's wallpaper (and lock-screen background)
 //   GET  /timezone         {"zone": "Europe/Zurich"}: the Mac's time zone, which the VM follows (omacvm-timezone)
+//   GET  /sensors          the load of the Mac's processors and GPU, its power, memory, GPU temperature and fans
+//                          (sensors.swift)
 //   POST /notifications/dismiss  the Mac's banners and alerts on screen close, while an OmacVM.app
 //                          VM is in front: {"closed": N} (notifications.swift)
 //   GET  /logo             the mode the lit Apple logo on the lid plays: {"mode": "auto"|"off"},
@@ -174,6 +176,7 @@ let relaySocket = RelaySocket(path: env["OMACVM_BRIDGE_RELAY_SOCKET"] ?? support
 let osdEvents = OSDEvents()
 let mediaKeys = MediaKeys()
 let externalBrightness = ExternalBrightness(unsafeFile: supportDir + "/ddc-unsafe.json") { config.externalBrightness }
+let macSensors = MacSensors()   // opens nothing before the first GET /sensors
 let menuBar = MenuBar()
 
 log("starting (pid \(getpid()), token \(tokenPath))")

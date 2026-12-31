@@ -137,7 +137,8 @@ bridge_off() {
   local nl=$ROOT$H/.local/state/omacvm/nightlight-indicator c=$ROOT$H/.config/omarchy/shell.json tmp
   off_any $b/omacvm-bridge $b/omacvm-bridge-osd $b/omacvm-bridge-events $e/omacvm-bridge-osd.service \
     $e/omacvm-bridge-events.socket $e/omacvm-bridge-events.service $b/omarchy-toggle-nightlight \
-    $o/omarchy-toggle-nightlight $b/omacvm-timezone /etc/systemd/system/omacvm-timezone.service ||
+    $o/omarchy-toggle-nightlight $b/omacvm-timezone /etc/systemd/system/omacvm-timezone.service $b/omacvm-activity $b/omacvm-mac-monitor \
+    /usr/local/share/applications/omacvm-activity.desktop ||
     bridge_widgets_in_bar || return 0
   log "bridge: off"
   # The time zone stays as it is now; it no longer follows the Mac.
@@ -166,9 +167,11 @@ bridge_off() {
     rm -f "$tmp"
     home_run rm -f "$nl" "$nl.set"
   fi
-  for p in omarchy-toggle-nightlight omarchy-network-qr omarchy-network-password omacvm-bridge omacvm-bridge-osd omacvm-bridge-events; do
+  for p in omarchy-toggle-nightlight omarchy-network-qr omarchy-network-password omacvm-bridge omacvm-bridge-osd omacvm-bridge-events \
+    omacvm-activity omacvm-mac-monitor; do
     rm -f "$ROOT$b/$p"
   done
+  rm -f "$ROOT/usr/local/share/applications/omacvm-activity.desktop"
   # Omarchy's own toggle again for the menu and the keys, at once (no reload:
   # the folder stays on PATH, empty or gone).
   rm -f "$ROOT$o/omarchy-toggle-nightlight"

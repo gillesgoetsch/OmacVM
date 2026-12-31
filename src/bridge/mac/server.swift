@@ -422,6 +422,8 @@ func handle(_ fd: Int32, peer: String) {
     respond(fd, 200, hub.current("bluetooth"))
   case ("GET", "/timezone"):
     respond(fd, 200, hub.current("timezone"))
+  case ("GET", "/sensors"):
+    respond(fd, 200, macSensors.read())
   case ("POST", let p) where p.hasPrefix("/bluetooth/"):
     guard let obj = (body.isEmpty ? [:] : try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
       respond(fd, 400, ["error": "body must be a JSON object"]); return
@@ -482,7 +484,7 @@ func handle(_ fd: Int32, peer: String) {
     logoRequest(fd, peer: peer, method: method, body: Data(body))
   case ("POST", "/power"), ("POST", "/join"), ("POST", "/disconnect"):
     respond(fd, 501, ["error": "Wi-Fi control is not implemented yet (stage 2)"])
-  case (_, "/state"), (_, "/scan"), (_, "/audio"), (_, "/display"), (_, "/bluetooth"), (_, "/timezone"), (_, "/wifi/password"), (_, "/events"),
+  case (_, "/state"), (_, "/scan"), (_, "/audio"), (_, "/display"), (_, "/bluetooth"), (_, "/timezone"), (_, "/sensors"), (_, "/wifi/password"), (_, "/events"),
        (_, "/display/external"), (_, "/display/external-brightness"), (_, "/notifications/dismiss"):
     respond(fd, 405, ["error": "method not allowed"])
   default:

@@ -16,13 +16,14 @@ camera come through OmacVM.app's own ports.)
 | VM popups | `guest/omacvm-bridge-osd`, user service: the Mac's volume/brightness changes as Omarchy's own OSD |
 | Shared event stream | `guest/omacvm-bridge-events`, user socket `omacvm-bridge-events.socket` (`$XDG_RUNTIME_DIR/omacvm-bridge-events.sock`): one `/events` connection to the Mac per VM; `omacvm-bridge events` reads from it, so the widgets and the OSD keep their interface (see Events) |
 | Night light | `guest/omarchy-toggle-nightlight` in `/usr/local/bin`, linked from `/usr/local/lib/omacvm/omarchy-overrides`. Omarchy's `envs.lua` puts its own bin first on the session's PATH, so `../guest/omacvm_vm.lua` puts that folder ahead of it. Then Omarchy's menu (Nightlight) switches the Mac's Night Shift, and on Omarchy 4.0 so does Super+Ctrl+N. On 4.5 Super+Ctrl+N is Omarchy's Network panel and stays so: the menu and the bar's Night Shift drive the Mac there. Bridge off: the link goes, Omarchy's own toggle runs again |
+| Mac Activity | `guest/omacvm-activity` (launcher: Mac Activity): `guest/omacvm-mac-monitor`, a box with what `GET /sensors` says, above btop in one tmux window |
 | Bar widgets | `plugins/omacvm.bluetooth`, `plugins/omacvm.wifi`, `plugins/omacvm.audio` (clones of Omarchy's Bluetooth, network and audio widgets; Super+Ctrl+B opens the Bluetooth one), `plugins/omacvm.nightshift` |
 
 Only Apple frameworks: CoreWLAN, CoreLocation, CoreAudio, IOBluetooth,
 CoreBluetooth (the permission), IOKit, AppKit, Security, and the private
 DisplayServices and CoreBrightness (brightness, Night Shift, True Tone,
-keyboard light, the Apple logo's light), and IOKit's private IOAVService (DDC/CI to external
-displays, `external-brightness.swift`). Bluetooth power and forgetting a device use IOBluetooth's
+keyboard light, the Apple logo's light), IOKit's private IOAVService (DDC/CI to external
+displays, `external-brightness.swift`), the SMC and IOReport (Sensors, below). Bluetooth power and forgetting a device use IOBluetooth's
 private `IOBluetoothPreferenceSetControllerPowerState` and
 `-[IOBluetoothDevice remove]` (as `blueutil` does), looked up at run time.
 
@@ -51,7 +52,7 @@ never gets the token, not even by passing on a proof from the Bridge on
 192.168.77.1. The client wraps all of it:
 
 ```bash
-omacvm-bridge state | scan [--cached] | audio | display | bluetooth | timezone | events
+omacvm-bridge state | scan [--cached] | audio | display | bluetooth | timezone | sensors | events
 omacvm-bridge volume +5 | mute | mic-volume 60 | output <uid>
 omacvm-bridge brightness -5 | night-shift toggle | night-shift strength 70 | true-tone off
 omacvm-bridge external | external-brightness [--output Virtual-N] [+5 | -5 | 40]
@@ -132,6 +133,25 @@ curl "${H[@]}" -d '{"enabled": false}'         $B/display/true-tone
 
 `enabled` is Night Shift's manual switch (tinting now); the schedule stays as
 set in macOS.
+
+### Sensors
+
+`GET /sensors` (`sensors.swift`): what a VM cannot see of the Mac it runs on.
+
+```json
+{"cpu": {"load": 9}, "gpu": {"load": 98, "watts": 20.13, "celsius": 71}, "watts": 44.2,
+ "memory": {"used": 41553494016, "total": 68719476736},
+ "fans": [{"rpm": 5200, "max": 8400}, {"rpm": 5410, "max": 9072}]}
+```
+
+`cpu.load` and `gpu.load` are percent of all cores and of the GPU's time,
+`gpu.watts` the GPU's power, and `watts` the whole Mac's. The loads and
+`gpu.watts` are the mean since the last answer, or over half a second when
+nobody asked in the last 10 s. A second request within a second gets the same
+answer. What a Mac does not have is left out, such as `fans` on a MacBook Air.
+Fans, temperature and `watts` come from the SMC, `gpu.load` and `gpu.watts`
+from macOS's private IOReport, looked up at run time. It needs no permission,
+and the Bridge reads nothing until a VM asks.
 
 ### External displays
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mac Activity
+Comment=The Mac's load, power, memory and fans above btop
+Exec=omarchy-launch-or-focus-tui omacvm-activity
+Icon=btop
+Terminal=false
+Categories=System;Monitor;
+Keywords=btop;mac;gpu;fan;temperature;activity monitor;

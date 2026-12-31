@@ -421,6 +421,10 @@ if [[ $BRIDGE == on ]]; then
   if jq -e .night_shift >/dev/null 2>&1 <<<"$disp"; then
     ok "Night Shift / True Tone" "$(jq -r '"night shift \(if .night_shift.enabled then "on" else "off" end), true tone \(if .true_tone.enabled then "on" else "off" end)"' <<<"$disp")"
   else bad "Night Shift / True Tone" "no answer from the Bridge"; fi
+  sensors=$(as_user omacvm-bridge sensors 2>/dev/null)
+  if jq -e .memory >/dev/null 2>&1 <<<"$sensors"; then
+    ok "Mac Activity" "$(jq -r '"GPU \(.gpu.load // "?") %" + (if .gpu.celsius then ", \(.gpu.celsius) °C" else "" end) + (if .fans then ", fans \([.fans[].rpm | tostring] | join(" ")) rpm" else "" end)' <<<"$sensors")"
+  else bad "Mac Activity" "no answer from the Bridge (one from before it: omacvm update)"; fi
   if as_user bash -c 'timeout 4 omacvm-bridge events 2>/dev/null | grep -m1 -q "^event:"'; then ok "live updates" "event stream"
   else bad "live updates" "no events from the Bridge"; fi
   # The widgets and the OSD share one stream (omacvm-bridge-events); a second
