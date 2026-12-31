@@ -111,10 +111,10 @@ and/or `{"swipe_out": true|false}` only. Mac-wide as well.)
   yes the app's relay (never the 127.0.0.1 fallback: 409 `old-bridge`)
   checks its own signed feed and Developer ID as for any update (ADR 0033)
   and downloads; then it answers 202 `restarting` and shuts the VM down 5 s
-  later, or answers `busy`, `app-cannot-update`, `not-newer`, `needs-macos`
-  or `app-check` with the next step in plain words. The control centre
-  waits up to 5 minutes; past 4 the app answers "try again" and nothing
-  shuts down. Before asking, the control centre writes
+  later, or answers `busy`, `app-cannot-update`, `own-build`, `not-newer`,
+  `needs-macos` or `app-check` with the next step in plain words. The
+  control centre waits up to 5 minutes; past 4 the app answers "try again"
+  and nothing shuts down. Before asking, the control centre writes
   `~/.cache/omacvm/update-after-restart`; after the restart `omacvm notify`
   (30 s after login) opens it and it runs the VM's `update` job without
   asking again (the marker counts for an hour), or says the app was not

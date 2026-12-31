@@ -528,18 +528,19 @@ APP_KEYS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../release/keys.py
 # Who made the download: the release's update feed (OmacVM-appcast.json),
 # signed with OmacVM's release key (main or spare, src/release/keys.py),
 # gives the zip's SHA-256 and the Developer ID teams it may be signed by.
+APP_DEVID='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 app_devid() {   # TEAM...: Developer ID Application of one of the teams, issued by Apple
   local t ou=""
   for t in "$@"; do ou+="${ou:+ or }certificate leaf[subject.OU] = \"$t\""; done
-  echo "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and ($ou)"
+  echo "$APP_DEVID and ($ou)"
 }
 
 # Built and signed by somebody for themselves: with a certificate, but not a
 # Developer ID, which every release has (a renamed copy and a build without an
-# identity are ad hoc). A release never replaces it. The app asks the same
-# (CodeCheck.ownCertificate).
+# identity are ad hoc). A release never replaces it, also not one whose files
+# were changed after it was signed. The app asks the same (CodeCheck.ownBuild).
 app_own_build() {   # APP
-  codesign --verify -R='certificate leaf[subject.CN] exists and !(anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists)' "$1" 2>/dev/null
+  codesign --verify --ignore-resources -R="certificate leaf[subject.CN] exists and !($APP_DEVID)" "$1" 2>/dev/null
 }
 
 app_version_lt() {   # A B: A is older than B (2.10.0 is newer than 2.9.1)

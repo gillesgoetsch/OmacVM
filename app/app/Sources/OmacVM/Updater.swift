@@ -782,7 +782,7 @@ final class Updater: ObservableObject {
     /// not touched yet: shutDownForRestart does that. vmName: the VM that
     /// asked (the relay), which must be the one this launcher runs.
     func prepareRestart(vmName: String?) async -> RestartCheck {
-        if let why = unavailableReason { return .cannot(why) }
+        if let why = unavailableReason { return ownBuild ? .ownBuild(why) : .cannot(why) }
         if restarting || swapping { return .busy("an update runs") }
         if checking { return .busy("a check for updates runs") }
         if let why = restartBlocker() { return .busy(why) }
@@ -924,7 +924,10 @@ final class Updater: ObservableObject {
         if case .ready = r { shutDownForRestart(); return }
         log("restart-update not started: \(r.answer.text)")
         if case .busy(let why) = r { notice = Self.sentence(why) }
-        if case .cannot(let why) = r { notice = why }
+        switch r {
+        case .cannot(let why), .ownBuild(let why): notice = why
+        default: break
+        }
     }
 
     /// The VM ended (any status). During a restart-update: install now; the

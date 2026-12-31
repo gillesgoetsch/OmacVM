@@ -41,6 +41,7 @@ do {
     expect(RestartCheck.upToDate("3.0.1").answer.code == "not-newer", "up to date: not-newer")
     expect(RestartCheck.busy("a VM is being built").answer.code == "busy", "busy")
     expect(RestartCheck.cannot("no key").answer.code == "app-cannot-update", "cannot update")
+    expect(RestartCheck.ownBuild("yours").answer.code == "own-build", "an own build: not sent to Check Now")
     expect(RestartCheck.needsMacOS("3.0.2", "26.0").answer.text.contains("macOS 26.0"), "needs macOS")
     expect(RestartCheck.failed("offline").answer.status == 502, "failed: 502")
     expect(RestartCheck.slow.answer.status == 504, "slow: 504, nothing shuts down")

@@ -152,6 +152,8 @@ public enum RestartCheck: Equatable, Sendable {
     case busy(String)
     /// This copy cannot update itself (no release key, not writable, ...).
     case cannot(String)
+    /// Somebody's own build: Check Now on the Mac does not replace it either.
+    case ownBuild(String)
     /// The check took longer than the control centre waits.
     case slow
 
@@ -163,6 +165,7 @@ public enum RestartCheck: Equatable, Sendable {
         case .failed(let why): return (502, "app-check", "the Mac could not get the new OmacVM.app: \(why)")
         case .busy(let why): return (409, "busy", "OmacVM.app is busy (\(why)): try again in a minute")
         case .cannot(let why): return (409, "app-cannot-update", why)
+        case .ownBuild(let why): return (409, "own-build", why)
         case .slow: return (504, "app-check", "the Mac is still downloading OmacVM.app: try u again in a few minutes")
         }
     }
