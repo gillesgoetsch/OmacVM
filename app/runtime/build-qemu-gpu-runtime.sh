@@ -2367,4 +2367,4 @@ else
   rm -f "$native_dir/.build/qemu-gpu-runtime.test-hooks"
 fi
 
-log "Pinned patched runtime is ready; scratch source and archives will now be removed"
+log "Pinned patched runtime is ready; scratch source will now be removed"
