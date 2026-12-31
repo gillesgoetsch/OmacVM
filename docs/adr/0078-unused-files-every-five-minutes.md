@@ -42,7 +42,10 @@ pages by itself (`lru_gen/enabled` 0x0003 or 0x0007), opening a generation
 walks the page tables and moves the used ones to the youngest. A VM on Apple
 silicon shows 0x0001. There Linux looks at a mapped page when it is about to
 evict it and keeps it if it was used. In the emulator a file that was mapped
-and touched all the time stayed both ways.
+and touched all the time stayed both ways. Both count only the processes of
+the cgroup that the page belongs to, which is the first one that read it. A
+library that only other cgroups still use goes once and then belongs to the
+one that reads it back.
 
 ## Decision
 
@@ -67,8 +70,8 @@ and touched all the time stayed both ways.
   first, new files too, before it takes an old one from the lower. The count
   covers both. So when new files came in, the step leaves out as many pages as
   the lower zone has files, and those wait for a step with few new ones (under
-  an eighth of them). While someone reads many new files, up to 3 GB of old
-  ones stay that way.
+  an eighth of them). While an app reads many new files, up to 3 GB of old ones
+  in its cgroup stay that way.
 - **What the count can't see.** Files deleted in between leave it too high.
   The files of an app that closed go to the end of the parent cgroup's queue
   that is evicted first. The kernel moves some pages to a younger generation
@@ -77,7 +80,7 @@ and touched all the time stayed both ways.
   protects without counting them, so the step asks for a sixteenth at a time
   (8 MB or more) and looks again.
 - **So a file goes 5 to 10 minutes after it came into the cache.** Mapped
-  files in use stay. A file that is only read with `read()` can go although it
+  files stay while their cgroup uses them. A file that is only read with `read()` can go although it
   was read again a moment ago, because a read of a cached page counts up but
   doesn't move the page. MGLRU mostly passes over files that are read again
   and again, but it promises that for none. A file that went and came back is
@@ -85,8 +88,8 @@ and touched all the time stayed both ways.
   disk again about once in 10 minutes at most.
 - **An eighth of the VM always stays as cache**, 1.8 GB of 14 and 6 GB of 48.
   While macOS compresses, ADR 0059's give-back still goes down to 1 GB.
-- **A step evicts for 8 s at most.** What it doesn't get to is still the oldest
-  at the next one. A 14 GB VM never needed that long. A 48 GB VM with a full
+- **A step starts no eviction after 8 s.** What it doesn't get to is still the
+  oldest at the next one. A 14 GB VM never needed that long. A 48 GB VM with a full
   cache would take a few steps.
 - **Compaction in the same step**, when 1/32 of the VM more (448 MB of 14 GB,
   1.5 GB of 48) is in small blocks than the last compaction left. It has to be relative, because a compaction can

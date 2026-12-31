@@ -145,10 +145,10 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
           if (ms[id] < age) { print id, a[3], s, k > seen; keep[id]; continue }
           # New pages below it would go first.
           for (g = first[id]; g < s; g++) if (f[id, g] > 0) k = 0
-          # An eviction empties the top zone first, new pages too. With more than a few new ones the old in the lower zones wait.
-          if ((f[id, s] - k) * 8 > d) k -= d
           # What there is no time for is still the oldest at the next step.
-          while (k > 0 && room > 0 && now() < end) {
+          for (z = d; k > 0 && room > 0 && now() < end; ) {
+            # An eviction empties the top zone first, new pages too. With more than a few new ones the old in the lower zones wait.
+            if (z && (f[id, s] - k) * 8 > z) { k -= z; z = 0; continue }
             n = int(k / 16); if (n < 8 * mb) n = 8 * mb; if (n > k) n = k; if (n > room) n = room
             # Out of the generation: taken or, as in use, moved to a younger one. New pages coming in meanwhile hide some.
             was = f[id, s]; t = gone(); tell("- " id " " s " 0 " n); look(); t = gone() - t

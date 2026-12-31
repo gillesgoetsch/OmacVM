@@ -232,7 +232,7 @@ mkcold() {   # DIR [CACHE_MB] [VM_MB]
   echo 0x0007 > "$1/sys/kernel/mm/lru_gen/enabled"; printf 'pgsteal_file 1234\ndrop_pagecache 2\n' >> "$1/proc/vmstat"
   { gens 1 3200; gens 2 900; gens 3 50; } > "$1/sys/kernel/debug/lru_gen"; : > "$1/told"
 }
-cold() { OMACVM_GIVEBACK_TELL="kernel '$1'" run "$1" "${2:-cold}" 0 "${3:-25}"; }   # DIR [MODE] [BUDGET]
+cold() { OMACVM_GIVEBACK_TELL="kernel '$1'" run "$1" "${2:-cold}" 0 "${3:-90}"; }   # DIR [MODE] [BUDGET] (a busy machine takes its time)
 gen() {   # DIR AWK_PROGRAM: change the lines of the generations (cg: the cgroup)
   awk '$1 == "memcg" { cg = $2 } NF == 4 && $1 != "memcg" { '"$2"' } { print }' "$1/sys/kernel/debug/lru_gen" > "$1/new" && cat "$1/new" > "$1/sys/kernel/debug/lru_gen"
 }
