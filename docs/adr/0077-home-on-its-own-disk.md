@@ -187,8 +187,9 @@ branch):
   disk base-install.sh sets `GRUB_DISABLE_LINUX_PARTUUID=false`. Nothing in
   OmacVM reads a disk by its name.
 - **`omacvm check`** has a "home disk" line for such a VM: /home is on that
-  disk, on xfs, reads, is mounted with discard, and has 5 GiB free (the
-  "free space" line looks at / only).
+  disk, on xfs, reads, gives deleted space back (`discard`, or
+  `fstrim.timer` without it), and has 5 GiB free (the "free space" line
+  looks at / only).
 - **An existing VM** gets none: 3.9.0 offers the home disk for new VMs
   only. Steps by hand were in the pull request and came out again: a second
   try could put an older home over the newer one, and a mistake in fstab

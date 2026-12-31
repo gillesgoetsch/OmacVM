@@ -142,8 +142,10 @@ if grep -q '^home_disk_line()' "$T/fn.sh" && bash -n "$T/fn.sh"; then
     "fail	the home disk (nvme1n1) is attached, but /home is on /dev/nvme0n1p2[/@home] (btrfs): /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)" \
     "$(home_disk_line /dev/nvme1n1 '/dev/nvme0n1p2[/@home]' btrfs rw,noatime 1 0 0)"
   expect "xfs that stopped after an error: fail" fail "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard "" 1 1 | cut -f1)"
-  expect "mounted without discard: warn" \
-    "warn	/home on xfs on nvme1n1, mounted without discard: what is deleted there keeps its space on the Mac until the weekly trim" \
+  expect "mounted without discard, fstrim.timer on: ok" "ok	/home on xfs on nvme1n1 (data.img), 9.0 of 64.0 GiB free; weekly trim" \
+    "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime 1 $((9 * G)) $((64 * G)) 1)"
+  expect "mounted without discard, fstrim.timer off: warn, says how to turn it on" \
+    "warn	/home on xfs on nvme1n1, mounted without discard, and fstrim.timer is off: what is deleted there keeps its space on the Mac (systemctl enable --now fstrim.timer)" \
     "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime 1 $((9 * G)) $((64 * G)))"
   room="make it larger (VM window, Home disk › Change… with the VM shut down), or delete files in your home"
   expect "nearly full: warn, with the way out" "warn	only 4.9 of 64.0 GiB free on the home disk (nvme1n1): $room" \
