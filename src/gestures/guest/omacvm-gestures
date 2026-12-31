@@ -334,6 +334,10 @@ POINT_UNITS = env_float("OMACVM_GLIDE_POINT_UNITS", 2.45)
 # smooths macOS's momentum steps into a continuous movement.
 GLIDE = env_float("OMACVM_GLIDE_DISTANCE", 1.0)
 GLIDE_TAU = env_float("OMACVM_GLIDE_TAU", 0.025)
+# The smoothing starts empty, so with GLIDE_TAU from the start the page slows
+# down after each lift until it has filled up. It starts with this time
+# constant (s) and is back at GLIDE_TAU after 0.17 s.
+GLIDE_TAU_LIFT = 0.008
 # Top speed of the virtual fingers (units/s): 1000 mm/s, under libinput's
 # touch-jump limit (about 20 mm per 12 ms).
 MAX_RATE = env_float("OMACVM_GLIDE_MAX_RATE", 100000)
@@ -423,7 +427,7 @@ class Glide:
         if len(self.contacts) == 2 and len(self.hist) >= 2:
             # Two fingers lifted: stay down, macOS's momentum may follow.
             self.held = [list(c) for c in self.contacts]
-            self.lifted = now
+            self.lifted = self.tick = now
             self.pending = [0.0, 0.0]
             self.contacts = []
             return
@@ -541,15 +545,16 @@ class Glide:
             return
         dt = min(dt, 0.02)
         self.tick = now
+        tau = min(GLIDE_TAU, GLIDE_TAU_LIFT + (now - self.lifted) * 0.1)
         px, py = self.pending
         d = math.hypot(px, py)
         if d < 0.25:
             self.pending = [0.0, 0.0]
             return
         # The share of what is left that matches the time since the last tick:
-        # a continuous glide easing out exponentially (time constant GLIDE_TAU),
+        # a continuous glide easing out exponentially (time constant tau),
         # the same movement in every display frame however the ticks fall.
-        step = min(d * (1 - math.exp(-dt / GLIDE_TAU)), MAX_RATE * dt) if d > 1 else d
+        step = min(d * (1 - math.exp(-dt / tau)), MAX_RATE * dt) if d > 1 else d
         k = step / d
         sx, sy = px * k, py * k
         if not all(500 <= c[1] + sx <= PAD_W - 500 and 500 <= c[2] + sy <= PAD_H - 500 for c in self.held):
