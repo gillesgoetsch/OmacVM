@@ -26,7 +26,6 @@ res_env_set() {   # VM.ENV CPUS MB: those two lines, the rest as the app wrote i
 
 res_set() {   # NAME TYPE CPUS MB
   local d
-  RES_NOTE=""
   [[ $2 == app ]] || return 1
   d=$(app_dir "$1") && res_env_set "$d/vm.env" "$3" "$4" || return 1
   [[ $(res_get "$1" "$2") == "$3 $4" ]]

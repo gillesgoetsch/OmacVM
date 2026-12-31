@@ -335,7 +335,7 @@ fvar() {
   case $1 in
     bridge) echo BRIDGE ;; wallpaper) echo WALLPAPER ;; gestures) echo GESTURES ;;
     scroll-momentum) echo GLIDE ;; omanotch) echo OMANOTCH ;; mac-clock) echo MAC_CLOCK ;; camera) echo CAMERA ;; no-idle-lock) echo NO_IDLE_LOCK ;;
-    battery) echo BATTERY ;; logo-light) echo LOGO ;; external-brightness) echo EXT_BRIGHTNESS ;; chromium-video) echo CHROMIUM_VIDEO ;; gpu-compute) echo GPU_COMPUTE ;;
+    battery) echo BATTERY ;; logo-light) echo LOGO ;; external-brightness) echo EXT_BRIGHTNESS ;;
     autologin) echo AUTOLOGIN ;; thp-kernel) echo THP ;; control-centre) echo CONTROL ;;
     x86-apps) echo X86 ;;
   esac

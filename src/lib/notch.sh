@@ -18,7 +18,7 @@ notch_choice() {   # DIR -> native|fullpanel
   [[ $c == fullpanel ]] && echo fullpanel || echo native
 }
 
-notch_title() {   # MODE (NotchMode.title)
+notch_title() {   # MODE (as StartIn.title)
   case $1 in fullpanel) echo "Full screen including notch, no Omanotch needed (experimental)" ;; *) echo "Full screen, notch via Omanotch" ;; esac
 }
 

@@ -89,11 +89,11 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
       guard body.isEmpty else { throw PolicyError(400, "body", "no body for GET") }
       return .success(sub == "hello" ? .hello : sub == "status" ? .status : sub == "updates" ? .updates : .gpuMemory)
     case ("POST", "updates/check"):
-      if let o = try strictObject(body, allowed: []), !o.isEmpty { throw PolicyError(400, "unknown-key", "no keys") }
+      _ = try strictObject(body, allowed: [])
       return .success(.updatesCheck)
     case ("POST", "app-update"):
       // The VM never names a version: the Mac's own verified release counts.
-      if let o = try strictObject(body, allowed: []), !o.isEmpty { throw PolicyError(400, "unknown-key", "no keys") }
+      _ = try strictObject(body, allowed: [])
       return .success(.appUpdate)
     case ("POST", "settings/update-checks"):
       guard let o = try strictObject(body, allowed: ["enabled"]), let b = strictBool(o["enabled"]) else {
@@ -139,7 +139,7 @@ func controlRoute(method: String, path: String, body: Data, known: Set<String>) 
       }
       guard o["notch"] == nil else { throw PolicyError(400, "bad-body", "notch only with the notch action") }
       if action == .graphics {
-        guard o["features"] == nil, o["notch"] == nil, let g = o["graphics"] as? String, graphicsChoices.contains(g) else {
+        guard o["features"] == nil, let g = o["graphics"] as? String, graphicsChoices.contains(g) else {
           throw PolicyError(400, "bad-body", "send {\"action\": \"graphics\", \"graphics\": \"opengl\"|\"vulkan\"|\"auto\"}")
         }
         return .success(.startJob(JobRequest(action: .graphics, features: [g])))
