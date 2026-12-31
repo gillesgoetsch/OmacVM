@@ -39,7 +39,7 @@ older than some age. It does the wrong thing, by the source of Linux 7.3.7 and
 
 Mapped files (programs, libraries) are different. Where the CPU marks used
 pages by itself (`lru_gen/enabled` 0x0003 or 0x0007), opening a generation
-walks the page tables and moves the used ones to the youngest. The VM on an M5
+walks the page tables and moves the used ones to the youngest. The VM we measured
 shows 0x0001. There Linux looks at a mapped page when it is about to evict it
 and keeps it if it was used. In the emulator a file that was mapped and touched
 all the time stayed both ways. Both count only the processes of the cgroup that
@@ -138,7 +138,7 @@ eighth that stays grows with it.
 
 ## Measured
 
-All on 2026-12-31 on an M5 Max Mac with 36 GB, in a VM with 15 vCPUs and 14 GB
+All on 2026-12-31 on an Apple silicon Mac, in a VM with 15 vCPUs and 14 GB
 (Linux 7.4, `lru_gen/enabled` 0x0001, huge pages at `madvise`). Other jobs ran
 on the Mac (load 4 to 30), and each column is one run.
 
