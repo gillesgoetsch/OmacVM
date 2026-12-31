@@ -79,12 +79,16 @@ macOS 27.2.1, 6 vCPUs, 8 GB, Omarchy 4.5, Linux 7.2.11, a build of this
 branch):
 
 - **Interrupts**: each NVMe disk takes one MSI-X vector per queue and one
-  more, and Linux makes a queue per vCPU. A VM got 49 to 50 such vectors at
-  most; a device that gets none falls back to an old interrupt line it
-  shares with others. The VM still works, graphics included, but not as
-  meant. So the home disk has at most 2 queues (`max_ioqpairs=2`). Which
-  devices were without vectors of their own, every device of an app start in
-  a headless VM (Mac mini M4, Omarchy 4.6, Linux 7.3.7):
+  more, and Linux makes a queue per vCPU. The VM has 64 vectors, logged at
+  boot as `GICv2m: range ... SPI[80:143]`. A device that gets none falls back
+  to an old interrupt line it shares with others. The VM still works,
+  graphics included, but not as meant. So the home disk has at most 2 queues
+  (`max_ioqpairs=2`). To see what each device has reserved, check
+  `/sys/bus/pci/devices/*/msi_irqs` instead of `/proc/interrupts`. When the
+  app's USB switch is on, `qemu-xhci` reserves 16 vectors and uses one, so 15
+  don't show up there. Which devices were without vectors of their own, every
+  device of an app start in a headless VM (Mac mini M4, Omarchy 4.6, Linux
+  7.3.7):
 
   | vCPUs | no home disk | a queue per vCPU | at most 4 | at most 2 |
   |---|---|---|---|---|
@@ -97,6 +101,38 @@ branch):
 
   So at 32 vCPUs graphics shares its line without a home disk too: there the
   system disk's own 32 queues take the vectors.
+
+  On 31 December 2026 we measured 18 vCPUs and a 2-queue home disk on an
+  18-core M5 Max (macOS 27.3.1, OmacVM 3.9.0, Omarchy 4.6, 8 GB for the VM)
+  across Linux 7.3.7, 7.4.0 and the memory-optimized builds of 7.3.10 and
+  7.4.0. On every kernel, each device got every vector it asked for and no
+  line was shared. With USB, the Mac folder, drag and drop and the touch
+  screen on, 61 vectors were reserved and 46 appeared in `/proc/interrupts`.
+  Because the fast network needs rights the test Mac doesn't give, we checked
+  the remaining cases on Linux in an emulated QEMU 11.2 machine running Linux
+  7.4 without Apple's hypervisor, with the same interrupt controller model
+  and devices.
+
+  | vCPUs | Devices | Reserved | Measured on |
+  | ---: | --- | ---: | --- |
+  | 18 | Devices every VM has | 39 | M5 Max |
+  | 18 | + USB, Mac folder, drag and drop, touch screen | 61 | M5 Max |
+  | 18 | Everything on (with fast network slot) | 62 | Emulated |
+  | 18 | Everything on + second network card | 64 | Emulated |
+  | 24 | Devices every VM has | 45 | Emulated |
+  | 24 | Everything on | 68 needed | Emulated |
+  | 32 | Devices every VM has | 53 | Emulated |
+
+  At 18 vCPUs, when the fast network fails and the app plugs in the second
+  network card, all 64 vectors are taken. That card then has one vector for
+  sending and receiving together, which does no harm. At 24 vCPUs with
+  everything on, only the Mac folder and drag and drop get no vectors and
+  share an old line. The network and the random number device keep their own
+  vectors. With only the devices every VM has, every device gets its own
+  vectors at 24 and 32 vCPUs. Nothing has to change at 18 vCPUs. Above 20
+  vCPUs with everything on, `qemu-xhci` is the place to save 15 vectors for
+  free. It has no option for that and would need a QEMU patch, so we leave it
+  until someone with such a Mac has a problem.
 
   Fewer queues cost nothing measurable at 8 vCPUs with 8 programs at once
   (at most 2, 4 and 8 queues, medians): 69,000, 71,000 and 65,000 random
