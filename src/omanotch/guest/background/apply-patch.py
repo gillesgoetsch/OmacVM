@@ -47,7 +47,9 @@ Omarchy's Background.qml changed in October 2026: it decodes the wallpaper
 at the display's size itself (decodeWidth/decodeHeight, from the image's own
 size), draws stills through BackgroundMedia and can be suspended. Where a
 step's anchor differs, both forms are known: on the newer one the patch only
-makes that decode size the canvas's (strip and display together).
+makes that decode size the canvas's (strip and display together). After 4.6
+it takes the output's size while the window has none yet (effectiveHeight):
+there the strip's or the display's height is added to it.
 
 The patch is versioned like the bar patch; an older version, or a file with
 the version line but a piece of the patch missing (PIECES, #354), is restored
@@ -66,7 +68,8 @@ VERSION_LINE = f"// omarchy-notch-bar background patch v{VERSION}"
 # All of them must be there for a file with VERSION_LINE to count as patched
 # (pieces(): step 6's only where it changes the file).
 # A tuple: one of its lines, for a step that differs between Omarchy's forms.
-DECODED = "      readonly property int decodeWidth: sized ? Math.ceil(notchCanvas.width * "  # 5., newer form
+DECODED = ("      readonly property int decodeWidth: sized ? Math.ceil(notchCanvas.width * ",  # 5., newer form
+           "      readonly property int decodeHeight: sized ? Math.ceil((effectiveHeight + (notchCanvas.peer ? ")  # after 4.6
 LATE_JOIN = "      // omarchy-notch-bar: a late output joins a running reveal.\n"
 OWN_LATE_JOIN = "!incomingReady() || root.revealProgress >= 1 || maskReady"
 PIECES = [
@@ -77,12 +80,12 @@ PIECES = [
     ("        id: base\n        anchors.fill: notchCanvas\n        sourceSize: panel.notchImageSize\n        retainWhileLoading: true\n",
      "        id: base\n        anchors.fill: notchCanvas\n        path: "),
     ("        id: oldFrame\n        anchors.fill: notchCanvas\n        sourceSize: panel.notchImageSize\n        retainWhileLoading: true\n",
-     DECODED),
+     *DECODED),
     "        id: incomingLayer\n        anchors.fill: notchCanvas\n",
     "        id: revealMask\n        anchors.fill: notchCanvas\n",
-    ("      readonly property size notchImageSize: ", DECODED),
+    ("      readonly property size notchImageSize: ", *DECODED),
     ("          id: incomingFrame\n          anchors.fill: parent\n          sourceSize: panel.notchImageSize\n",
-     "      readonly property int decodeHeight: sized ? Math.ceil(notchCanvas.height * "),
+     "      readonly property int decodeHeight: sized ? Math.ceil(notchCanvas.height * ", DECODED[1]),
     LATE_JOIN,                                                                    # 6. late outputs
 ]
 
@@ -251,6 +254,12 @@ def main():
         anchors.fill: notchCanvas
 ''')
 
+    # A theme's frame around the desktop (after 4.6) goes around both, no line
+    # between them; a click still lands where it did.
+    if "Style.bar.frame" in text:
+        text = replace_once(text, "        }\n      }\n\n      DesktopClicks { service: root }\n",
+                            "        }\n      }\n\n      DesktopClicks { service: root; anchors.fill: notchCanvas }\n")
+
     # 5. Decode the image at the size it is shown at (see the docstring); never
     #    0x0, which would mean the image's own size. Omarchy from about
     #    October 2026 does that itself, at the display's size: there it
@@ -261,6 +270,11 @@ def main():
     if text.count(stock_decode) == 1:
         text = text.replace(stock_decode, "      // omarchy-notch-bar: the canvas's size (strip and display together).\n" +
                             stock_decode.replace("(width *", "(notchCanvas.width *").replace("(height *", "(notchCanvas.height *"))
+    elif "Math.ceil(effectiveHeight * effectiveDpr)" in text:
+        text = replace_once(text, "      readonly property int decodeHeight: sized ? Math.ceil(effectiveHeight * effectiveDpr) : 0\n",
+                            "      // omarchy-notch-bar: the canvas's height (strip and display together).\n"
+                            "      readonly property int decodeHeight: sized ? Math.ceil((effectiveHeight + (notchCanvas.peer ? "
+                            "notchCanvas.peer.height : 0)) * effectiveDpr) : 0\n")
     else:
         text = replace_once(text, "      property bool maskReady: false\n", """      property bool maskReady: false
       // omarchy-notch-bar: the wallpaper at the size it is shown at.
