@@ -29,7 +29,8 @@
 #                                       restarted for: the installed kernel(s)
 #   omacvm-virtio-gpu-build --remove    the builds and the modprobe rule go
 # A kernel without headers is skipped; a build whose stamp (the patches'
-# sha256 and the kernel) is current is not built again. Deep colour is the
+# sha256 and the kernel) is current is not built again, and an older one stays
+# in use until the new one is there. Deep colour is the
 # base; the cursor plane and the damage fix go on top: one
 # that does not apply or build on a kernel is left out of that kernel's build
 # (its file "without" and --status say which), and the others stay.
@@ -276,21 +277,18 @@ refresh_initramfs() {
     say "mkinitcpio -P failed (log: /var/log/omacvm-virtio-gpu-mkinitcpio.log); the stock driver loads at boot until the next one"
 }
 
-kernel_state() {   # KERNEL: "built for K ..." (0), or "not built for K: why" / "out of date for K ..." (1)
+kernel_state() {   # KERNEL: "built for K ..." (0), or "not built for K: why" / "out of date for K ...: why" (1)
   local k=$1 why
   if current "$k"; then
     why=$(paste -sd';' "$root/$k/without" 2>/dev/null) || true
     echo "built for $k${why:+ without ${why//;/; without }}"; return 0
   fi
-  if [[ ! -d $mods/$k/build ]]; then
-    # A build from other patches, which the loader no longer takes: there,
-    # but not built again (no headers), which is not "not built".
-    if [[ -f $root/$k/virtio-gpu.ko ]]; then echo "out of date for $k (another patch), and no kernel headers to build it again"; return 1; fi
-    why="no kernel headers"
-  elif [[ -s $root/$k/error ]]; then why="build failed: $(head -n1 "$root/$k/error")"
-  elif [[ -f $root/$k/virtio-gpu.ko ]]; then why="out of date (another patch)"
-  else why="not built yet"; fi
-  echo "not built for $k: $why"
+  why="not built yet"
+  if [[ ! -d $mods/$k/build ]]; then why="no kernel headers"
+  elif [[ -s $root/$k/error ]]; then why="build failed: $(head -n1 "$root/$k/error")"; fi
+  # A whole build from other patches, which the loader goes on using.
+  if [[ -s $root/$k/stamp ]]; then echo "out of date for $k (another patch), the new one: $why"
+  else echo "not built for $k: $why"; fi
   return 1
 }
 
