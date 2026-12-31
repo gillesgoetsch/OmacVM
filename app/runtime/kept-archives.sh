@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sourced by build-qemu-gpu-runtime.sh and build-kosmickrisp.sh. The pinned
 # archives they download stay in kept_archives (a folder in .build for each),
-# so a rebuild after a changed patch asks no server and works offline.
+# so a rebuild after a changed patch asks none of their servers again.
 
 # SHA FILE: puts the archive of an earlier build at FILE, if it is the pinned one.
 take_kept() {
