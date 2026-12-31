@@ -3,12 +3,6 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## Unreleased
-
-- **A build of your own stays yours.** An OmacVM.app that you built and signed with your own
-  certificate no longer puts the release over itself, with Check Now, `u` in the control centre or
-  `omacvm update`. Each of them says why. A copy under another name still updates.
-
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
