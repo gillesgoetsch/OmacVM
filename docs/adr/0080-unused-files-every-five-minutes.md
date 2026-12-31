@@ -79,6 +79,13 @@ back.
   are read from the disk once more. The kernel also passes over pages it
   protects without counting them, so the step asks for a sixteenth at a time
   (8 MB or more) and looks again.
+  What the kernel reclaimed on its own is one number for the whole VM, just
+  like the number of file pages in the lower memory zone that the script
+  leaves out when new files came in. Because it can't tell which cgroup those
+  pages belong to, the script subtracts both in full from every cgroup's
+  count. That can only lower the count and can't make the script evict more.
+  After the kernel reclaims on its own, a run can evict less than it could or
+  nothing at all, leaving the rest for the next run 5 minutes later.
 - **So a file goes 5 to 10 minutes after it came into the cache.** Mapped
   files stay while their cgroup uses them. A file that is only read with
   `read()` can go although it was read again a moment ago, because a read of a
@@ -170,6 +177,18 @@ file written 3 minutes before.
   hour. Evicting 2 GB took under 1 s.
 - **What a compaction can't join.** Half of the 1.1 GB left lay beside pages of
   the kernel that can't move. On btrfs a step joined only 2.1 GB to 1.7 GB.
+
+After those runs, the script got one more change so it notices new files
+arriving during an eviction instead of checking only once at the start. On
+2026-12-31 we ran the final script by hand on the same Mac in an 8 GB VM with
+12 vCPUs and Linux 7.4, over three runs 5 minutes apart with files on btrfs.
+The second run evicted 1.6 GB of a 2 GB file in 0.4 s while a 400 MB file
+written in between stayed intact and the remaining 0.4 GB of the old file
+waited under the lower memory zone rule. Before the third run the VM had
+already given back 2 GB another way, so that run evicted nothing as described
+above. The case that last change covers, new files arriving during an
+eviction, has only happened in tests and the emulator so far, not in a real
+VM.
 
 Not measured: a VM with 48 GB, where a compaction has three times the memory to
 go through, huge pages at `always` and the stock kernel on a real VM (both only
