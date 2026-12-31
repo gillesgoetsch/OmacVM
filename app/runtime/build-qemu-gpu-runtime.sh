@@ -2038,12 +2038,19 @@ patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-linear-input
   die "vkr: a linear image with INPUT_ATTACHMENT is not refused (linear-input-attachment patch)"
 # A device the Mac's driver lost holds new Venus devices back for a while, so a VM app that is
 # started again and again after a lost device does not go straight back to the driver. Its
-# rules on their own first; made against the fully patched tree, so it comes last.
+# rules on their own first; made against the tree with all the checks above.
 "$native_dir/Tests/virgl/test-venus-restart-guard.sh"
 patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-device-lost-backoff.patch"
 grep -q 'if (!vkr_device_restart_ok(ctx)) {' "$virgl_source/src/venus/vkr_device.c" && \
   [[ $(grep -c 'vkr_device_note_lost(' "$virgl_source/src/venus/vkr_queue.c") == 8 ]] || \
   die "vkr_device.c, vkr_queue.c: lost devices do not hold new ones back (device-lost-backoff patch)"
+# A context finds the objects it named last without the hash table and its mutex (ADR 0079).
+# Ids leave the table in one place only, which clears the slot too: a second one would leave a
+# freed object to be found.
+patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-object-cache.patch"
+[[ $(grep -rhF --include='*.[ch]' '_mesa_hash_table_remove(ctx->object_table' "$virgl_source/src/venus" | grep -c .) == 1 ]] && \
+  grep -q 'likely(vkr_locked_context == dec->ctx)' "$virgl_source/src/venus/vkr_cs.h" || \
+  die "vkr_context.h, vkr_cs.h: an id leaves the object table past vkr_context_drop_id_locked, or the slots are read without the dispatch lock (object-cache patch)"
 # The tap set capset bit 19 for its own CORE_PROFILE_ONLY; upstream's bit 19 is
 # QUERY_FORMAT_MODIFIER (GBM only), and Mesa 26.3 then sent GET_PIPE_RESOURCE_LAYOUT for every
 # shared texture, which this build refuses: every desktop GL context was lost. After the

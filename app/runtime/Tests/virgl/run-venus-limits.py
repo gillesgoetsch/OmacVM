@@ -152,7 +152,10 @@ gmalloc_cases = ("f-cmds-ok f-cmds-dup f-cmds-other-pool f-sets-ok f-sets-dup f-
                  "u-set-interface-only-ok u-set-execute-kept "
                  # recording charges moved to a pool, a teardown with zombies, secondaries
                  # (virgl-venus-host-memory.patch, virgl-venus-encoder-cap.patch)
-                 "h-rec-spare-ok h-release-end h-pass-secondary-ok")
+                 "h-rec-spare-ok h-release-end h-pass-secondary-ok "
+                 # objects a ring named and the stream destroyed (virgl-venus-object-cache.patch)
+                 "t-object-cache-destroyed t-object-cache-held t-object-cache-pool "
+                 "t-object-cache-same-id-ok t-object-cache-rings-ok")
 # test-venus-image-limits under libgmalloc: plane binds, where a driver reads a plane's memory
 # slot by the guest's plane aspect
 image_gmalloc_cases = ("bind-plane-info bind-disjoint-no-plane bind-disjoint-planes-ok "

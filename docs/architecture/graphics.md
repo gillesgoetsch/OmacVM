@@ -707,6 +707,11 @@ Patches (all in `app/runtime/patches`, one per concern):
   a primary holds the secondaries it executed in the same way (MoltenVK reads them
   when it encodes the primary at the submit); a freed held secondary stays in the
   driver as a zombie holding its pool, and a destroyed pool with one waits for it.
+- `virgl-venus-object-cache.patch` (ADR 0079): a context finds the objects it
+  named last in a table of 1024 slots instead of the hash table behind a mutex.
+  Only a thread that holds the dispatch lock uses the slots, and ids leave both
+  tables in one function (`vkr_context_drop_id_locked`). The `t-object-cache-`
+  cases of `Tests/virgl/test-venus-commands.c`.
 - `virgl-set-type-without-egl.patch`: Vulkan windows. Hyprland imports a
   Venus image (a Metal heap) as a dma-buf (`PIPE_RESOURCE_SET_TYPE` in its
   virgl context). macOS OpenGL cannot import it, and the old EINVAL ended

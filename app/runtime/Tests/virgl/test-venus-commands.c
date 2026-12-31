@@ -707,6 +707,20 @@ static struct vkr_device_memory *allocate(VkDeviceSize size, uint32_t type)
    return object(id);
 }
 
+static void bind_new_memory(struct vkr_buffer *buf)
+{
+   VkMemoryRequirements req = { 0 };
+   struct vn_command_vkGetBufferMemoryRequirements r = { .device = DEVH, .buffer = (VkBuffer)buf,
+                                                        .pMemoryRequirements = &req };
+   D->dispatch_vkGetBufferMemoryRequirements(D, &r);
+   struct vkr_device_memory *mem = allocate(req.size, memory_type(req.memoryTypeBits));
+   struct vn_command_vkBindBufferMemory b = { .device = DEVH, .buffer = (VkBuffer)buf,
+                                              .memory = (VkDeviceMemory)mem };
+   D->dispatch_vkBindBufferMemory(D, &b);
+   if (b.ret != VK_SUCCESS)
+      broken("vkBindBufferMemory");
+}
+
 static struct vkr_buffer *buffer(VkDeviceSize size)
 {
    const uint64_t id = next_id++;
@@ -722,16 +736,7 @@ static struct vkr_buffer *buffer(VkDeviceSize size)
    struct vkr_buffer *buf = object(id);
    if (c.ret != VK_SUCCESS || !buf)
       broken("vkCreateBuffer");
-   VkMemoryRequirements req = { 0 };
-   struct vn_command_vkGetBufferMemoryRequirements r = { .device = DEVH, .buffer = (VkBuffer)buf,
-                                                        .pMemoryRequirements = &req };
-   D->dispatch_vkGetBufferMemoryRequirements(D, &r);
-   struct vkr_device_memory *mem = allocate(req.size, memory_type(req.memoryTypeBits));
-   struct vn_command_vkBindBufferMemory b = { .device = DEVH, .buffer = (VkBuffer)buf,
-                                              .memory = (VkDeviceMemory)mem };
-   D->dispatch_vkBindBufferMemory(D, &b);
-   if (b.ret != VK_SUCCESS)
-      broken("vkBindBufferMemory");
+   bind_new_memory(buf);
    return buf;
 }
 
@@ -5479,14 +5484,19 @@ static void e_create_buffer(uint64_t id)
    e_u64(id);
 }
 
-static void e_fill(void *cmd, struct vkr_buffer *buf)
+static void e_fill_ids(uint64_t cmd, uint64_t buf)
 {
    e_cmd(VK_COMMAND_TYPE_vkCmdFillBuffer_EXT);
-   e_u64(ID(cmd));
-   e_u64(ID(buf));
+   e_u64(cmd);
+   e_u64(buf);
    e_u64(0);
    e_u64(256);
    e_u32(7);
+}
+
+static void e_fill(void *cmd, struct vkr_buffer *buf)
+{
+   e_fill_ids(ID(cmd), ID(buf));
 }
 
 static void *pipeline_cache(void)
@@ -5555,14 +5565,133 @@ static void *watchdog(void *arg)
  *     waits give the lock up, else a deadlock (stopped after 5 s).
  *   -compile-no-delay-ok: with a pipeline create paused, the stream's unrelated
  *     vkDestroyBuffer takes < 1 ms (median of 3).
- *   -teardown-paused-ok: the context ends while the ring is paused in a create: within 15 s. */
+ *   -teardown-paused-ok: the context ends while the ring is paused in a create: within 15 s.
+ *   -object-cache-: a ring names an object, so its context's cache of recent objects has it,
+ *     and the stream takes it away (virgl-venus-object-cache.patch). The ring's next call
+ *     must not find it: -destroyed (a buffer), -held (a view a recorded command buffer keeps
+ *     as a zombie, whose memory is still good), -pool (command buffers that go with their
+ *     pool). -same-id-ok: a new buffer under the destroyed one's id is what the ring finds.
+ *     -rings-ok: two rings and the stream make and destroy buffers whose ids share the
+ *     cache's slots, all at once. No entry differs from the object table at any end. */
+static bool object_cached(uint64_t id)
+{
+   const bool locked = vkr_context_lock(ctx);
+   const struct vkr_object_cache_entry *e = &ctx->object_cache[id % VKR_OBJECT_CACHE_SIZE];
+   const bool there = e->id == id && e->obj == object(id);
+   vkr_context_unlock(ctx, locked);
+   return there;
+}
+
+static bool object_cache_true(void)
+{
+   bool ok = true;
+   const bool locked = vkr_context_lock(ctx);
+   for (uint32_t i = 0; i < VKR_OBJECT_CACHE_SIZE; i++) {
+      const struct vkr_object_cache_entry *e = &ctx->object_cache[i];
+      if (e->id && object(e->id) != e->obj) {
+         step("slot %u has an object %llu the table does not", i, (unsigned long long)e->id);
+         ok = false;
+      }
+   }
+   vkr_context_unlock(ctx, locked);
+   return ok;
+}
+
+static void ring_run(struct test_ring *r)
+{
+   ring_write_n(r);
+   if (!ring_done_n(r, 10000))
+      broken("a ring did not finish");
+}
+
+static int object_cache_case(const char *c, struct world *w)
+{
+   if (IS("t-object-cache-rings-ok")) {
+      ring_start_n(&rings[1]);
+      const uint64_t base = (next_id / VKR_OBJECT_CACHE_SIZE + 1) * VKR_OBJECT_CACHE_SIZE;
+      for (int round = 0; round < 100 && !ended(); round++) {
+         for (int who = 0; who < 3; who++) {
+            for (uint64_t i = 0; i < 100; i++) {
+               const uint64_t id = base * (who + 1) + i;
+               e_create_buffer(id);
+               e_destroy(VK_COMMAND_TYPE_vkDestroyBuffer_EXT, id);
+            }
+            if (who < 2)
+               ring_write_n(&rings[who]);
+            else
+               e_submit();
+         }
+         if (!ring_done_n(&rings[0], 10000) || !ring_done_n(&rings[1], 10000))
+            broken("a ring did not finish");
+      }
+      return ended() ? FATAL : object_cache_true() ? WORKS : ERROR;
+   }
+
+   const bool same = IS("t-object-cache-same-id-ok"), of_pool = IS("t-object-cache-pool");
+   void *cmds[1] = { w->cmd };
+   void *cmd_pool = of_pool ? pool_with_buffers(1, cmds) : NULL;
+   const uint64_t buf = ID(w->buf);
+   uint64_t cmd = ID(cmds[0]), id = of_pool ? cmd : buf;
+   begin(cmds[0]);
+   if (IS("t-object-cache-held")) {
+      void *v = view(w->img, 1);
+      void *fb = framebuffer(w->rp, &v, 1, 64, 64, 1);
+      id = ID(v);
+      begin_pass(w->cmd, w->rp, fb, 64, 64);
+      end_pass(w->cmd);
+      e_destroy(VK_COMMAND_TYPE_vkDestroyImageView_EXT, id);
+      ring_run(&rings[0]);
+      if (ended() || zombies() != 1)
+         broken("the view is not held");
+   } else {
+      for (int round = 0; round < (same ? 3 : 1); round++) {
+         if (round) {
+            /* the destroy made the last one invalid */
+            void *fresh = command_buffer();
+            begin(fresh);
+            cmd = ID(fresh);
+         }
+         e_fill_ids(cmd, buf);
+         ring_run(&rings[0]);
+         if (ended() || !object_cached(id))
+            broken("the ring's object is not in the cache");
+         if (of_pool)
+            e_destroy(VK_COMMAND_TYPE_vkDestroyCommandPool_EXT, ID(cmd_pool));
+         else
+            e_destroy(VK_COMMAND_TYPE_vkDestroyBuffer_EXT, buf);
+         if (same) {
+            /* the first one gets the destroyed one's memory, so the slot's old pointer is
+             * not the new buffer by chance */
+            e_create_buffer(next_id++);
+            e_create_buffer(buf);
+         }
+         e_submit();
+         if (same)
+            bind_new_memory(object(buf));
+      }
+   }
+   if (ended() || !object_cache_true())
+      return ERROR;
+   if (same)
+      return WORKS;
+   step("the ring names object %llu again", (unsigned long long)id);
+   if (IS("t-object-cache-held"))
+      e_destroy(VK_COMMAND_TYPE_vkDestroyImageView_EXT, id);
+   else
+      e_fill_ids(cmd, buf);
+   ring_run(&rings[0]);
+   return ended() && strstr(log_text, "failed to look up object") ? WORKS : ERROR;
+}
+
 static int case_threads(const char *c)
 {
    setup(0);
    struct world w;
-   make_world(&w, true);
+   make_world(&w, strncmp(c, "t-object-cache-", 15));
    vkr_test_pause_hook = pause_hook;
    ring_start();
+   if (!strncmp(c, "t-object-cache-", 15))
+      return object_cache_case(c, &w);
    if (IS("t-pipeline-destroy-layout") || IS("t-pipeline-destroy-module") || IS("t-same-id") ||
        IS("t-compile-no-delay-ok") || IS("t-teardown-paused-ok")) {
       const uint64_t pipe = next_id++;
@@ -8238,6 +8367,9 @@ static const struct test_case cases[] = {
    { "t-same-id", E_REFUSE, "taken" },
    { "t-command-free-buffer", E_WORKS }, { "t-same-command-buffer", E_WORKS }, { "t-export-free-memory", E_WORKS },
    { "t-wait-ring-nested-ok", E_WORKS }, { "t-compile-no-delay-ok", E_WORKS }, { "t-teardown-paused-ok", E_WORKS },
+   /* the cache of recent objects (virgl-venus-object-cache.patch) */
+   { "t-object-cache-destroyed", E_WORKS }, { "t-object-cache-held", E_WORKS }, { "t-object-cache-pool", E_WORKS },
+   { "t-object-cache-same-id-ok", E_WORKS }, { "t-object-cache-rings-ok", E_WORKS },
    /* a structure type twice in a chain (virgl-venus-chain-repeats.patch) */
    { "r-repeat-multiview", E_REFUSE, "twice in the chain of VkRenderPassCreateInfo" },
    { "r-repeat-multiview-short", E_REFUSE, "twice in the chain of VkRenderPassCreateInfo" },
