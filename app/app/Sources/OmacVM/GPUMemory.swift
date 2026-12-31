@@ -347,7 +347,7 @@ final class GPUMemoryWatch {
     private func coldStep(_ s: MemoryGiveBack.Sample) {
         guard let script = MemoryGiveBack.script else { return }
         givingBack = true
-        askVM(giveBack.coldCompacts(s, compressed: HostMemory.compressed(of: qemuPID)) ? "cold" : "coldcache", script, s)
+        askVM(giveBack.coldCompacts(s) ? "cold" : "coldcache", script, s)
     }
 
     private func coldAnswered(_ outcome: GuestAgent.Outcome, _ cap: Int) {

@@ -665,12 +665,15 @@ expect(cn.off && coldLooks(&cn, from: 7805, to: 20000) == nil, "a balloon that d
 var co = MemoryGiveBack(ram: 24 * GB, pagesGoBack: true, idle: false), ck = MemoryGiveBack(ram: 24 * GB)
 expect(coldLooks(&co, from: 0, to: 2000) == nil && coldLooks(&ck, from: 0, to: 2000) == nil,
        "OMACVM_GIVEBACK_IDLE=0, or a QEMU that keeps given-back pages: no cold step")
-// Compaction moves pages, which macOS would have to decompress. Graphics are outside the resident memory too, but stay.
-let withGraphics = sample(0, fp: 20, res: 13.5, comp: 0)
-expect(cs.coldCompacts(withGraphics, compressed: 3 * GB / 2) && !cs.coldCompacts(withGraphics, compressed: 2 * GB),
-       "the step may compact with 1.5 GB of the VM compressed beside 5 GB of graphics, not with 2 GB compressed")
-var short = sample(0, fp: 14, res: 13.5, comp: 0); short.normal = false
-expect(!cs.coldCompacts(short, compressed: 0), "  nor when macOS's pressure is not normal")
+// Compaction moves pages, which macOS would have to decompress: not while it compresses.
+var cc = withFix(24 * GB)
+for t in stride(from: 0.0, through: 60, by: 5) { cc.seen(sample(t, fp: 20, res: 12, comp: 40)) }
+expect(cc.coldCompacts(sample(60, fp: 20, res: 12, comp: 40.2)), "the step may compact with 8 GB of the VM outside its resident memory")
+expect(!cc.coldCompacts(sample(60, fp: 20, res: 12, comp: 40.3)), "  not when macOS compressed 0.3 GB in the last minute")
+var short = sample(60, fp: 20, res: 12, comp: 40); short.normal = false
+expect(!cc.coldCompacts(short), "  nor when macOS's pressure is not normal")
+for t in stride(from: 65.0, through: 130, by: 5) { cc.seen(sample(t, fp: 20, res: 12, comp: 40.3)) }
+expect(cc.coldCompacts(sample(130, fp: 20, res: 12, comp: 40.3)), "  again a minute after macOS stopped")
 expect(MemoryGiveBack.coldLine(stepAnswer("act=cold")) == "OmacVM: the VM runs the memory-optimized kernel: every 5 minutes it gives back the files nothing read for 5 to 10 minutes, and scattered free memory"
        && MemoryGiveBack.coldLine(stepAnswer("act=nogens")).hasSuffix("scattered free memory, but not its unused files (this kernel does not show which are the oldest)"),
        "qemu.log's line once the kernel is known")

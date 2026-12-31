@@ -124,11 +124,13 @@ after each and one more. This was still in the cache at the end:
   1.5 GB of 48) is in small blocks than the last compaction left. It has to be
   relative, because a compaction can leave more than the 256 MB that start one
   elsewhere, and a fixed limit would compact every time. Still not while the VM
-  waits for memory (PSI), macOS's pressure is above normal, or macOS has
-  compressed min(2 GB, a quarter of the Mac) or more of the VM (`giveback.sh
-  coldcache`). For that the app asks macOS what it holds compressed of QEMU
-  (`task_info`), not what QEMU has outside its resident memory, because the VM's
-  graphics count there and compaction doesn't move them.
+  waits for memory (PSI), macOS's pressure is above normal, or macOS compressed
+  256 MB or more in the last minute, of any process (`giveback.sh coldcache`).
+  What it holds compressed of the VM from earlier doesn't count. We first left
+  the compaction out from 2 GB on. On a 36 GB Mac macOS held that much of a VM
+  with 16 or 24 GB at every step of an hour of work, so none compacted. One that
+  we started by hand there, with 6.3 GB of the VM compressed, took 0.8 s and
+  joined 4.8 GB in small blocks to 2.5 GB.
 - **A compaction stops after 2 s**, since someone may be working. One that joined
   256 MB or more by then goes on at the next step while 1/32 of the VM or more
   is still in small blocks.

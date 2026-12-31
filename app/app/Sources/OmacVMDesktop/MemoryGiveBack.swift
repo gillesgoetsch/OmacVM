@@ -151,8 +151,8 @@ public struct MemoryGiveBack: Sendable {
     private var idleNext: TimeInterval?
     /// The VM's refaults (MB, since it started) and what it gave at the last idle step.
     private var idleRefault: (rf: Int, got: Int)?
-    /// QEMU's CPU time over the last minute (`seen`).
-    private var cpuSeen: [(time: TimeInterval, cpu: UInt64)] = []
+    /// The looks of the last minute (`seen`): QEMU's CPU time and what macOS compressed.
+    private var lastMinute: [(time: TimeInterval, cpu: UInt64, compressed: UInt64)] = []
     /// The compaction-only call after the warning's drop is due (`compactAfterDrop`).
     public private(set) var compactDue = false
     /// The VM's kernel has MGLRU: `cold` runs instead of `idle`.
@@ -255,8 +255,8 @@ public struct MemoryGiveBack: Sendable {
     /// Every look, before `compressing` and `idle`, also while a give-back
     /// runs: QEMU's CPU time, for "quiet".
     public mutating func seen(_ s: Sample) {
-        cpuSeen.append((s.time, s.cpu))
-        while cpuSeen.count > 1 && s.time - cpuSeen[1].time >= Self.quietWindow { cpuSeen.removeFirst() }
+        lastMinute.append((s.time, s.cpu, s.compressed))
+        while lastMinute.count > 1 && s.time - lastMinute[1].time >= Self.quietWindow { lastMinute.removeFirst() }
         if idleNext == nil { idleNext = s.time + Self.idleGap }
         if coldNext == nil { coldNext = s.time + Self.coldGap }
     }
@@ -264,7 +264,7 @@ public struct MemoryGiveBack: Sendable {
     /// QEMU used at most `quietCPU` of a core over the last minute (a whole
     /// minute of looks; CPU time that went back counts as busy).
     public var quiet: Bool {
-        guard let first = cpuSeen.first, let last = cpuSeen.last, last.time - first.time >= Self.quietWindow,
+        guard let first = lastMinute.first, let last = lastMinute.last, last.time - first.time >= Self.quietWindow,
               last.cpu >= first.cpu else { return false }
         return Double(last.cpu - first.cpu) / 1e9 <= Self.quietCPU * (last.time - first.time)
     }
@@ -292,11 +292,15 @@ public struct MemoryGiveBack: Sendable {
         return s.time >= n
     }
 
-    /// The `cold` step may also compact: macOS's pressure is normal and it has
-    /// compressed under `minTaken` of the VM (compaction moves pages, which
-    /// macOS would have to decompress). Not `taken`: that has the VM's
-    /// graphics in it, which no compaction touches.
-    public func coldCompacts(_ s: Sample, compressed: UInt64) -> Bool { s.normal && compressed < minTaken }
+    /// The `cold` step may also compact: macOS's pressure is normal and it
+    /// compressed under 256 MB in the last minute (compaction moves pages,
+    /// which macOS would have to decompress). What it compressed earlier does
+    /// not count: a VM with most of the Mac's memory always has some GB
+    /// compressed, and compacting it then still gives memory back.
+    public func coldCompacts(_ s: Sample) -> Bool {
+        guard s.normal, let first = lastMinute.first else { return false }
+        return s.compressed < first.compressed + Self.small
+    }
 
     /// The VM answered the `cold` step (nil: not, or not readable). A stock
     /// kernel is asked again after 2 hours, as the VM may start another one.

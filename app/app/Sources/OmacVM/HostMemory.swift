@@ -17,20 +17,6 @@ enum HostMemory {
         return (info.ri_phys_footprint, info.ri_resident_size, ns)
     }
 
-    /// What macOS holds compressed of a process of this user, without its
-    /// graphics; the most there can be when macOS does not say.
-    static func compressed(of pid: pid_t) -> UInt64 {
-        var task = mach_port_name_t()
-        guard task_name_for_pid(mach_task_self_, pid, &task) == KERN_SUCCESS else { return .max }
-        defer { mach_port_deallocate(mach_task_self_, task) }
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<integer_t>.stride)
-        let kr = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(task, task_flavor_t(TASK_VM_INFO), $0, &count) }
-        }
-        return kr == KERN_SUCCESS ? info.compressed : .max
-    }
-
     private static let timebase: mach_timebase_info_data_t = {
         var t = mach_timebase_info_data_t()
         mach_timebase_info(&t)
