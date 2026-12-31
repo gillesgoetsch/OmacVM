@@ -142,24 +142,34 @@ All on 2026-12-31 on an M5 Max Mac with 36 GB, in a VM with 15 vCPUs and 14 GB
 (Linux 7.4, `lru_gen/enabled` 0x0001, huge pages at `madvise`). Other jobs ran
 on the Mac (load 4 to 30), and each column is one run.
 
-File work on xfs (the Linux source unpacked and searched, `/usr` read), once
-with this change and once with the app before it. macOS began to compress the
-VM within seconds both times, so ADR 0059's give-back took 6.7 and 8.1 GB of
-files first. What the VM held on the Mac after that:
+We unpacked and searched the Linux source and read `/usr` on xfs, once with
+this change and once with the previous version of the app. macOS began to
+compress the VM within seconds both times. ADR 0059's give-back took 6.7 GB of
+files with the change and 8.1 GB without it. The table shows how much memory
+the VM held on the Mac after that.
 
 | | without | with the change |
 |---|---|---|
 | 10 minutes after the start | 6.6 GB | 7.0 GB |
-| a minute later, with the change after a step | 6.6 GB | 5.7 GB |
+| 40 s later, with the change after a step | 6.6 GB | 5.7 GB |
 | 3 minutes after a browser with 16 tabs closed | 7.5 GB | 6.1 GB |
 | 40 s later, with the change after a step | 7.5 GB | 5.1 GB |
 
-The first step took 1.4 GB of files (3.6 GB to 2.3 GB) and compacted for 0.3 s,
-the one 5 minutes later 0.4 GB of files. The one after the browser compacted
-2.3 GB in small blocks to 1.1 GB in 0.5 s. Without the change 1.2 GB stayed in
-small blocks. macOS compressed the VM once more there, 11 minutes after the
-start, and the give-back of ADR 0059 took 1.6 GB of files, among them a 400 MB
-file written 3 minutes before.
+macOS compressed the VM a second time in both runs. Without the change, that
+happened 11 minutes after the start, before we opened the browser. ADR 0059's
+give-back took 1.6 GB of files, including a 400 MB file written 3 minutes
+earlier. That left the VM with 5.5 GB on the Mac. With the change, the second
+give-back took 2.6 GB of files while the browser was open. So the last two
+rows don't compare like with like. The second give-back accounts for the 1.4
+GB gap between runs 3 minutes after we closed the browser.
+
+To see what the steps did, look at the two drops in the run with the change,
+from 7.0 to 5.7 GB and from 6.1 to 5.1 GB. The first step took 1.4 GB of files
+(3.6 GB to 2.3 GB) and compacted for 0.3 s. The step 5 minutes later took
+another 0.4 GB of files. The step after we closed the browser compacted 2.3 GB
+in small blocks to 1.1 GB in 0.5 s. At the end of the run without the change,
+the VM still held 3.4 GB of files and 1.2 GB in small blocks. With the change,
+it held 1.3 GB of files and 1.1 GB in small blocks.
 
 - **Files in use.** A 400 MB file written 2 minutes before the first of these
   steps stayed whole, and half of it went at the next one (7 minutes old). In
