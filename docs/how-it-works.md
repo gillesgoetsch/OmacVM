@@ -91,7 +91,10 @@ Gestures, `notchcast` in the VM.
   (`page_reporting_order` 6; the kernel's default is 2 MiB blocks, which
   leaves most of a freed page cache in it). From 3.2.12 it also goes back to
   the Mac: QEMU tells macOS it may take those pages (ADR 0062). 3.2.11's QEMU
-  kept holding them until the VM stopped (ADR 0059).
+  kept holding them until the VM stopped (ADR 0059). An idle VM gives back
+  files it has not used lately. With the memory-optimized kernel it does so
+  every 5 minutes, also while you work: what nothing used for 5 to 10 minutes
+  goes (ADR 0078).
 
 ## The wallpaper
 

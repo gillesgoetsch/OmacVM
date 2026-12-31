@@ -1275,6 +1275,9 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   is on from 3.2.12 (QEMU's free page reclaim, ADR 0062); 3.2.11 had it off.
   From 3.2.18 the VM also gives back when it is idle, and gathers its
   scattered free memory so that the Mac can take it back (compaction).
+  After 3.9.0 a VM with the memory-optimized kernel does both every 5
+  minutes, also while you work: files that nothing used for 5 to 10 minutes
+  go (ADR 0078).
   After a stall of 10 s or more for memory the VM shows a note that says so
   (once per 30 minutes; Update VM puts the note in). The memory cause has
   been shown only in tests so far (simulated stalls), so the note has not

@@ -61,6 +61,13 @@ import Foundation
 /// outside its resident memory (as for idle), one compaction-only call
 /// (giveback.sh compact): compaction moves pages in use, so never while
 /// macOS is short of memory, compresses the VM, or the VM is busy.
+///
+/// On the memory-optimized kernel (MGLRU) the `cold` step replaces the idle
+/// give-back: every 5 minutes, also while someone works, the VM gives back the
+/// files nothing read for 5 to 10 minutes, and compacts its free memory when
+/// 512 MB more than last time is in small blocks (giveback.sh cold). It frees
+/// only what the VM does not use, so it has no gap to the others, and they
+/// have none to it.
 /// Foundation only: `swift run desktop-tests`.
 public struct MemoryGiveBack: Sendable {
     public static let mib: UInt64 = 1 << 20
@@ -83,6 +90,9 @@ public struct MemoryGiveBack: Sendable {
     /// 4-10 % (a hidden 4 GB VM on the M1 Max: 9.5 %), a video 31-60 %.
     public static let quietCPU = 0.20
     public static let quietWindow: TimeInterval = 60
+    /// The `cold` step: every 5 minutes. The same as giveback.sh's age (A),
+    /// which has to pass between two steps, or the later one does nothing.
+    public static let coldGap: TimeInterval = 300
 
     public enum Trigger: String, Sendable { case compressing, warning, critical, idle }
 
@@ -144,6 +154,11 @@ public struct MemoryGiveBack: Sendable {
     private var cpuSeen: [(time: TimeInterval, cpu: UInt64)] = []
     /// The compaction-only call after the warning's drop is due (`compactAfterDrop`).
     public private(set) var compactDue = false
+    /// The VM's kernel has MGLRU: `cold` runs instead of `idle`.
+    public private(set) var mglru = false
+    private var coldNext: TimeInterval?
+    /// The VM did not answer the `cold` step this many times in a row.
+    public private(set) var coldMisses = 0
 
     public init(ram: UInt64, pagesGoBack: Bool = false, idle: Bool = true) {
         self.ram = ram
@@ -242,6 +257,7 @@ public struct MemoryGiveBack: Sendable {
         cpuSeen.append((s.time, s.cpu))
         while cpuSeen.count > 1 && s.time - cpuSeen[1].time >= Self.quietWindow { cpuSeen.removeFirst() }
         if idleNext == nil { idleNext = s.time + Self.idleGap }
+        if coldNext == nil { coldNext = s.time + Self.coldGap }
     }
 
     /// QEMU used at most `quietCPU` of a core over the last minute (a whole
@@ -263,9 +279,37 @@ public struct MemoryGiveBack: Sendable {
     /// Every look after `compressing` said no: true when the VM should give
     /// back now because it is quiet (`seen` first).
     public func idle(_ s: Sample) -> Bool {
-        guard idleOn, pagesGoBack, !off, s.normal, quiet, !compressingHolds(s),
+        guard idleOn, pagesGoBack, !off, !mglru, s.normal, quiet, !compressingHolds(s),
               let n = idleNext, s.time >= n else { return false }
         return allowed(.idle, at: s.time)
+    }
+
+    /// Every look: true when the VM should let go of the files it has not used
+    /// for a while (giveback.sh cold). A stock kernel answers that it cannot.
+    public func cold(_ s: Sample) -> Bool {
+        guard idleOn, pagesGoBack, !off, let n = coldNext else { return false }
+        return s.time >= n
+    }
+
+    /// The `cold` step may also compact: macOS's pressure is normal and it has
+    /// compressed under `minTaken` of the VM (compaction moves pages, which
+    /// macOS would have to decompress). The VM's graphics are outside QEMU's
+    /// resident memory too, but no compaction touches them.
+    public func coldCompacts(_ s: Sample, graphics: UInt64) -> Bool {
+        s.normal && s.taken < minTaken + graphics
+    }
+
+    /// The VM answered the `cold` step (nil: not, or not readable). A stock
+    /// kernel is asked again after 2 hours, as the VM may start another one.
+    public mutating func coldAnswered(_ r: Result?, at t: TimeInterval) {
+        coldMisses = r == nil ? coldMisses + 1 : 0
+        coldNext = t + (r?.act == "stock" ? Self.longestGap : Self.coldGap)
+        switch r?.act {
+        case "norep": off = true
+        case "stock": mglru = false
+        case "cold", "nogens", "killed": mglru = true
+        default: break
+        }
     }
 
     /// Whether a give-back for `trigger` may start now. A retry of
@@ -504,6 +548,21 @@ public struct MemoryGiveBack: Sendable {
         }
     }
 
+    /// qemu.log's line once the `cold` step found MGLRU.
+    public static func coldLine(_ r: Result) -> String {
+        "OmacVM: the VM runs the memory-optimized kernel: every 5 minutes it gives back " + (r.act == "nogens"
+            ? "scattered free memory, but not its unused files (the kernel does not show their age as expected)"
+            : "the files nothing read for 5 to 10 minutes, and scattered free memory")
+    }
+
+    /// qemu.log's line for a `cold` step that brought back 256 MB or more.
+    public static func coldStepLine(_ r: Result) -> String? {
+        guard r.gotMB + r.compactedMB >= Int(small / mib) else { return nil }
+        func g(_ mb: Int) -> String { gb(UInt64(max(mb, 0)) * mib) }
+        return "OmacVM: the VM gave back \(g(r.gotMB)) of files it had not used lately (\(g(r.cacheMB)) -> \(g(r.cacheAfterMB)))"
+            + (r.compactedMB > 0 ? " and " + compactionWords(r) : "")
+    }
+
     /// qemu.log's line for the answer to the compaction after the drop
     /// (giveback.sh compact): locked (another run of the script) and norep
     /// (no free page reporting) ran nothing.
@@ -541,6 +600,12 @@ public struct MemoryGiveBack: Sendable {
         public var idle = 0
         public var idleMB = 0
         public var idleAt = 0
+        /// The `cold` step: how many this run, what they brought back by the
+        /// VM's own count, the last one and its answer.
+        public var cold = 0
+        public var coldMB = 0
+        public var coldAt = 0
+        public var coldAct = ""
 
         public init() {}
 
@@ -564,6 +629,10 @@ public struct MemoryGiveBack: Sendable {
             idle=\(idle)
             idle_mb=\(idleMB)
             idle_at=\(idleAt)
+            cold=\(cold)
+            cold_mb=\(coldMB)
+            cold_at=\(coldAt)
+            cold_act=\(coldAct)
 
             """
         }

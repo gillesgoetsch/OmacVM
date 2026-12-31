@@ -2,9 +2,11 @@
 # OmacVM.app: gives the VM's cold file cache and its scattered free memory back
 # to the Mac (ADR 0059). The app runs this from its own bundle through the
 # guest agent, as root:
-#   /bin/sh -c "$(cat giveback.sh)" giveback compressing|idle|compact|report
+#   /bin/sh -c "$(cat giveback.sh)" giveback compressing|idle|cold|coldcache|compact|report
 # compressing: macOS is compressing the VM. idle: the VM is quiet (the app saw
-# QEMU use little CPU for a minute, macOS's pressure normal). compact: after
+# QEMU use little CPU for a minute, macOS's pressure normal). cold: every 5
+# minutes on the memory-optimized kernel, also while someone works (coldcache:
+# the same without compaction, while macOS compresses the VM). compact: after
 # macOS's warning made the VM drop its file cache, once the pressure is normal
 # again and the VM quiet. report: numbers only.
 # Prints one line of key=value for the app, at most 200 characters (sizes in MB).
@@ -14,13 +16,21 @@
 # macOS compresses, min(2 GB, a quarter) when idle. Never programs' memory,
 # zram, swap or the balloon. The memory-optimized kernel (MGLRU) counts nearly
 # all of its cache as inactive, so idle leaves its cache alone (act=mglru).
-# Compaction (idle and compact): free page reporting hands only free blocks
-# of page_reporting_order (256 KiB) and up to QEMU; free memory in smaller
-# blocks stays on the Mac. compact_memory moves pages in use to join them, so
-# it runs only when 256 MB or more is in such blocks and the VM does not wait
-# for memory (PSI memory some avg10 <= 0.10), at most 10 s (SIGKILL stops
-# it); never while macOS compresses the VM (moving pages makes macOS
-# decompress them: not shown to be safe there, ADR 0059).
+# cold (ADR 0078): MGLRU keeps the cache of each cgroup in up to 4 generations
+# (/sys/kernel/debug/lru_gen). Their age doesn't say when a file was read, as
+# a file just read goes into the oldest one. So each step opens a new
+# generation, which moves all files nothing uses into the oldest, and writes
+# down how many pages that has. New ones queue up behind them, so 5 minutes
+# later exactly that many go and what came in since stays. A stock kernel
+# answers act=stock, one with another format act=nogens.
+# Compaction (idle, cold and compact): free page reporting hands only free
+# blocks of page_reporting_order (256 KiB) and up to QEMU; free memory in
+# smaller blocks stays on the Mac. compact_memory moves pages in use to join
+# them, so it runs only when 256 MB or more is in such blocks (cold: 512 MB
+# more than the last one left) and the VM does not wait for memory (PSI memory
+# some avg10 <= 0.10), at most 10 s (SIGKILL stops it); never while macOS
+# compresses the VM (moving pages makes macOS decompress them: not shown to be
+# safe there, ADR 0059).
 # The whole script stays under 25 s (the app waits 30 s), and only one runs at
 # a time (flock): the VM goes on running it after the app stopped waiting.
 # Linux reports the freed pages to QEMU (free page reporting); QEMU's reclaim
@@ -28,6 +38,7 @@
 R=${OMACVM_GIVEBACK_ROOT:-}   # tests: a fake /proc and /sys
 P=${OMACVM_GIVEBACK_PAUSE:-1}
 B=${OMACVM_GIVEBACK_BUDGET:-25}
+A=${OMACVM_GIVEBACK_AGE:-300}   # seconds
 mode=${1:-report}
 export LC_ALL=C
 mb() { awk -v k="$1:" '$1 == k { print int($2 / 1024); f = 1; exit } END { if (!f) print 0 }' "$R/proc/meminfo"; }
@@ -49,7 +60,8 @@ small() {   # free memory in blocks too small for free page reporting
     /zone/ { for (i = 5; i <= NF && i - 5 < o; i++) s += $i * 2 ^ (i - 5) }
     END { print int(s * p / 1048576) }' "$R/proc/buddyinfo" 2>/dev/null
 }
-case $mode in compressing|idle|compact|report) ;; *) echo "act=usage"; exit 2 ;; esac
+GEN=$R/sys/kernel/debug/lru_gen; LEFT=$R/run/omacvm-giveback.left; due=256
+case $mode in compressing|idle|cold|coldcache|compact|report) ;; *) echo "act=usage"; exit 2 ;; esac
 t0=$(ms); total=$(mb MemTotal); inact=$(mb 'Inactive(file)'); before=$(cache)
 sf=$(small); sf=${sf:-0}; sfa=$sf; psi=$(avg10 memory); act=$mode; want=0; steps=0; cpt=skip; cms=0; lk=0
 L=$R/run/omacvm-giveback.lock
@@ -84,10 +96,59 @@ elif [ "$act" = compressing ] || [ "$act" = idle ]; then
     # warning; idle leaves it.
     [ "$act" = refused ] && [ "$mode" = compressing ] && sync && echo 1 > "$R/proc/sys/vm/drop_caches" && act=drop
   fi
+elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
+  act=cold; keep=$(( total / 8 )); [ "$keep" -le 1024 ] || keep=1024   # this much cache always stays
+  case $(cat "$R/sys/kernel/mm/lru_gen/enabled" 2>/dev/null) in
+    ''|0x0000) act=stock ;;
+    *) steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v out="${OMACVM_GIVEBACK_OUT:-$GEN}" -v seen="$R/run/omacvm-giveback.seen" \
+         -v age=$(( A * 1000 )) -v mb=$(( 1048576 / pg )) -v room=$(( (before - keep) * 1048576 / pg )) '
+      function look(l, a, n, c, id, ok) {   # reads the file; 0 for any line the kernel docs do not have
+        split("", young); split("", first); split("", all); split("", f)
+        while ((getline l < gen) > 0) {
+          n = split(l, a, " "); ok = 0
+          if (a[1] == "memcg" && a[2] ~ /^[0-9]+$/) { c = a[2]; id = "" }
+          else if (a[1] == "node" && n == 2 && a[2] ~ /^[0-9]+$/ && c != "") id = c " " a[2]
+          else if (n == 4 && id != "" && l !~ /[^0-9 ]/) {
+            if (!(id in first)) first[id] = a[1]
+            young[id] = a[1]; ms[id] = a[2]; f[id, a[1]] = a[4]; all[id] += a[4]; ok = 1
+          } else break
+        }
+        close(gen); return ok
+      }
+      function tell(cmd) { print cmd >> out; close(out) }
+      BEGIN {
+        PROCINFO["NONFATAL"] = 1   # gawk goes on when the kernel refuses a command
+        if (!look()) { print "nogens"; exit }
+        while ((getline l < seen) > 0) had[++h] = l
+        close(seen); printf "" > seen
+        for (i = 1; i <= h; i++) {
+          split(had[i], a, " "); id = a[1] " " a[2]; s = a[4]; k = a[5]
+          if (young[id] != a[3]) continue   # the kernel opened a generation itself: the number no longer fits
+          if (ms[id] < age) { print had[i] > seen; keep[id]; continue }
+          while (k > 0 && room > 0) {
+            n = int(k / 16); if (n < 8 * mb) n = 8 * mb; if (n > k) n = k; if (n > room) n = room
+            was = f[id, s]; tell("- " id " " s " 0 " n)
+            if (!look() || (was -= f[id, s]) <= 0) break
+            k -= was; room -= was; steps++
+          }
+        }
+        for (id in young) if (all[id] >= 64 * mb && !(id in keep)) { tell("+ " id " " young[id]); new[id] = young[id] + 1 }
+        look()
+        for (id in new) if (young[id] == new[id]) for (s = first[id]; s <= young[id] - 2; s++) if (f[id, s] > 0) {
+          print id, young[id], s, f[id, s] > seen; break
+        }
+        print steps + 0
+      }' 2>/dev/null)
+      case $steps in ''|*[!0-9]*) act=${steps:-killed}; steps=0 ;; esac
+      # Compaction leaves some small blocks each time, so it is due again when 512 MB more are there than it left.
+      sf=$(small); sf=${sf:-0}; sfa=$sf; left=$(cat "$LEFT" 2>/dev/null); case $left in ''|*[!0-9]*) left=0 ;; esac
+      [ "$left" -le "$sf" ] || { left=$sf; echo "$left" > "$LEFT"; }
+      due=$(( left + 512 )) ;;
+  esac
 fi
-case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|compact:compact)
+case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|cold:cold|cold:nogens|compact:compact)
   c=$(( B - ($(ms) - t0) / 1000 )); [ "$c" -le 10 ] || c=10
-  if [ "$sf" -lt 256 ]; then cpt=small
+  if [ "$sf" -lt "$due" ]; then cpt=small
   elif [ "$lk" = 0 ] || [ ! -e "$R/proc/sys/vm/compact_memory" ] || ! command -v timeout >/dev/null 2>&1; then cpt=no
   elif [ -z "$psi" ]; then cpt=nopsi
   elif ! le "$psi" 0.10; then cpt=busy
@@ -96,7 +157,7 @@ case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|compact:compac
     c0=$(ms)
     timeout -s KILL "$c" sh -c 'echo 1 > "$1"' sh "$R/proc/sys/vm/compact_memory" 2>/dev/null
     case $? in 0) cpt=ran ;; 137) cpt=cap ;; *) cpt=fail ;; esac
-    cms=$(( $(ms) - c0 )); sfa=$(small)
+    cms=$(( $(ms) - c0 )); sfa=$(small); [ "$mode" != cold ] || echo "$sfa" > "$LEFT"
   fi ;;
 esac
 rf=$(awk -v p="$pg" '$1 == "workingset_refault_file" { print int($2 * p / 1048576) }' "$R/proc/vmstat" 2>/dev/null)

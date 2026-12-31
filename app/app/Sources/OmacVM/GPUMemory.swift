@@ -72,6 +72,9 @@ extension VMStalls {
 ///   and they leave QEMU's footprint. qemu.log has two lines per give-back
 ///   while macOS compresses, one per idle give-back that ran, and
 ///   logs/memory-giveback the last one (omacvm check).
+///   With the memory-optimized kernel the VM lets go of its unused files
+///   every 5 minutes instead of when it is quiet (coldStep), with a qemu.log
+///   line for 256 MB or more.
 /// - When the desktop's GPU context is lost (the VM would stay black), the
 ///   desktop session starts again by itself, or a window says so and offers
 ///   to restart it (DesktopRecovery says which). After Later, QEMU's app menu
@@ -254,6 +257,8 @@ final class GPUMemoryWatch {
             giveBackCache(s)
         } else if settling == nil, giveBack.compactAfterDrop(s) {
             compactAfterDrop()
+        } else if settling == nil, giveBack.cold(s) {
+            coldStep(s)
         } else if settling == nil, giveBack.idle(s) {
             idleGiveBack(s)
         }
@@ -274,6 +279,7 @@ final class GPUMemoryWatch {
         switch mode {
         case "idle": idleAnswered(outcome, s, cap)
         case "compact": compacted(outcome, cap)
+        case "cold", "coldcache": coldAnswered(outcome, cap)
         default: gaveBack(outcome, s, cap)
         }
     }
@@ -319,19 +325,53 @@ final class GPUMemoryWatch {
         }
         let r = answer(outcome, cap, "idle give-back")
         if giveBack.idleAnswered(r, at: Self.now) > 0 { log("OmacVM: the VM's agent answers the idle give-back again") }
-        if giveBack.off {
-            log("OmacVM: the VM's balloon does not report free pages, so what it frees stays on the Mac: no more give-backs this run")
-            status.trigger = "off"
-            status.off = true
-            writeStatus()
-            return
-        }
+        if giveBack.off { return balloonSilent() }
         if r?.act == "busy" || r?.act == "locked" { return }
         if r?.act == "mglru" && !mglruSaid {
             mglruSaid = true
             log("OmacVM: the VM runs the memory-optimized kernel (MGLRU, nearly all its file cache counts as cold): the idle give-back leaves its cache and only compacts")
         }
         settling = Settling(due: Self.now + MemoryGiveBack.settle, trigger: .idle, result: r, before: before)
+    }
+
+    /// Every 5 minutes: the files the VM has not used for a while and its
+    /// scattered free memory (giveback.sh cold; coldcache: only the files).
+    private func coldStep(_ s: MemoryGiveBack.Sample) {
+        guard let script = MemoryGiveBack.script else { return }
+        givingBack = true
+        let graphics = UInt64(max(GPUMemory.read(for: config)?.inUseMB ?? 0, 0)) * MemoryGiveBack.mib
+        askVM(giveBack.coldCompacts(s, graphics: graphics) ? "cold" : "coldcache", script, s)
+    }
+
+    private func coldAnswered(_ outcome: GuestAgent.Outcome, _ cap: Int) {
+        givingBack = false
+        var r: MemoryGiveBack.Result?
+        if case .exited(_, let out) = outcome { r = MemoryGiveBack.Result.parse(out, maxMB: cap) }
+        let known = giveBack.mglru
+        giveBack.coldAnswered(r, at: Self.now)
+        guard let r else {
+            if giveBack.coldMisses == 1 {
+                log("OmacVM: the VM did not answer whether it has unused files to give back: asking again every 5 minutes (no more lines until it answers)")
+            }
+            return
+        }
+        if giveBack.off { return balloonSilent() }
+        guard giveBack.mglru, r.act != "locked" else { return }
+        if !known { log(MemoryGiveBack.coldLine(r)) }
+        if let line = MemoryGiveBack.coldStepLine(r) { log(line) }
+        status.cold += 1
+        status.coldMB += r.gotMB + r.compactedMB
+        status.coldAt = Int(Date().timeIntervalSince1970)
+        status.coldAct = r.act
+        writeStatus()
+    }
+
+    /// The VM's balloon does not report free pages: no more give-backs this run.
+    private func balloonSilent() {
+        log("OmacVM: the VM's balloon does not report free pages, so what it frees stays on the Mac: no more give-backs this run")
+        status.trigger = "off"
+        status.off = true
+        writeStatus()
     }
 
     /// After the warning's drop, once macOS's pressure is normal again: one
@@ -391,13 +431,7 @@ final class GPUMemoryWatch {
         }
         let result = answer(outcome, cap, "give-back")
         answeredAgain(giveBack.answered(result))
-        if giveBack.off {
-            log("OmacVM: the VM's balloon does not report free pages, so what it frees stays on the Mac: no more give-backs this run")
-            status.trigger = "off"
-            status.off = true
-            writeStatus()
-            return
-        }
+        if giveBack.off { return balloonSilent() }
         settling = Settling(due: Self.now + MemoryGiveBack.settle, trigger: .compressing, result: result, before: before)
     }
 
