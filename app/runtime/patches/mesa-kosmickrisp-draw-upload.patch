@@ -1,0 +1,292 @@
+Mesa (KosmicKrisp): less copied per draw, recording memory kept between frames
+
+What: four changes to how a command buffer is recorded.
+1. A draw's root table goes to the GPU without the dynamic buffers that no
+shader bound so far in the command buffer has in its layouts. dynamic_buffers
+moves to the end of struct kk_root_descriptor_table, a shader counts the dynamic
+buffers of its set layouts, and binding it raises what an upload covers. Without
+dynamic buffers that is 1232 bytes instead of 2240. A shader never reads past
+the upload, also when the app bound no set for it: it finds zeros, as before.
+2. A command pool keeps up to 1024 of its 128 KB recording buffers. It kept 33,
+so a frame with more draws made new Metal heaps every time. Once a second it
+lets go of half of those that no recording needed. A queue's own pool, which the
+app can't trim, still keeps 32. vkResetCommandPool with
+VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT frees them, as vkTrimCommandPool did.
+3. A new command pool starts zeroed. num_free_bos was never set, so a pool
+could start with a count that keeps nothing. vkTrimCommandPool didn't reset it
+either.
+4. The first dispatch of a command buffer uploads its root table also when the
+app bound no set and no push constant. It went without one before, so a shader
+that asks for its base group read a table of an earlier draw, which may be freed.
+Why: a draw with a changed root table took 0.28 us of the recording thread at
+3,000 draws a frame, 0.43 us at 20,000 and 0.47 us at 60,000. It takes 0.15,
+0.14 and 0.14 us now (Apple silicon Mac, macOS 27.3.1, medians of 5 runs of 40
+frames, before and after in turns, load 14 to 26). ADR 0079 has the numbers in a VM.
+Memory: frames of 60,000 draws in one command buffer hold 91 MB of Metal memory
+(149 MB before), with three command buffers in turn 232 MB (408 MB before). After
+6 seconds of small frames it is back at 24 MB, the same as before.
+Upstream: not sent yet. Mesa main at 102f3da1866 has the same code.
+Tests: Vulkan CTS 1.4.7.0 on KosmicKrisp before and after, 152,313 cases of
+descriptors, push constants, dynamic buffers and state, secondary command
+buffers, memory, draws and robustness: 83,943 pass, 4 quality warnings, 68,366
+not supported, the same result for every case. 48,691 of them also passed with
+a driver that fills the part it leaves out with 0xaa. With one entry less
+uploaded, 791 of 1,135 cases on dynamic buffers fail there.
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -767,13 +767,19 @@ kk_upload_descriptor_root(struct kk_cmd_buffer *cmd,
+ {
+    struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
+    struct kk_root_descriptor_table *root = &desc->root;
+-   struct kk_ptr root_ptr = kk_pool_alloc(cmd, sizeof(*root), 8u);
++   /* Most draws come with a new table, and the dynamic buffers are nearly half
++    * of it. Leave out the ones no bound shader has in its layouts. The first
++    * one always goes along: kk_nir_add_device_barrier_workaround reads it. */
++   const uint32_t size =
++      offsetof(struct kk_root_descriptor_table, dynamic_buffers) +
++      MAX2(desc->dynamic_buffer_count, 1u) * sizeof(root->dynamic_buffers[0]);
++   struct kk_ptr root_ptr = kk_pool_alloc(cmd, size, 8u);
+    if (unlikely(!root_ptr.gpu))
+       return 0u;
+ 
+    root->addr = root_ptr.gpu;
+ 
+-   memcpy(root_ptr.cpu, root, sizeof(*root));
++   memcpy(root_ptr.cpu, root, size);
+    desc->root_dirty = false;
+ 
+    return root_ptr.gpu;
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -55,15 +55,18 @@ struct kk_root_descriptor_table {
+    /* Descriptor set base addresses */
+    uint64_t sets[KK_MAX_SETS];
+ 
+-   /* Dynamic buffer bindings */
+-   struct kk_buffer_address dynamic_buffers[KK_MAX_DYNAMIC_BUFFERS];
+-
+    /* Start index in dynamic_buffers where each set starts */
+    uint8_t set_dynamic_buffer_start[KK_MAX_SETS];
++
++   /* Dynamic buffer bindings. Last, because an upload ends with the entries the
++    * bound shaders can read (kk_upload_descriptor_root). */
++   struct kk_buffer_address dynamic_buffers[KK_MAX_DYNAMIC_BUFFERS];
+ };
+ 
+ struct kk_descriptor_state {
+    bool root_dirty;
++   /* Most dynamic buffers in the layouts of a shader bound so far. */
++   uint32_t dynamic_buffer_count;
+    struct kk_root_descriptor_table root;
+ 
+    uint32_t set_sizes[KK_MAX_SETS];
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -27,7 +27,8 @@ kk_flush_compute_state(struct kk_cmd_buffer *cmd)
+ 
+    if (desc->push_dirty)
+       kk_cmd_buffer_flush_push_descriptors(cmd, desc);
+-   if (desc->root_dirty)
++   /* The first dispatch needs its base group also when nothing was bound. */
++   if (desc->root_dirty || !desc->root.addr)
+       kk_upload_descriptor_root(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+ 
+    if (desc->root.addr)
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -15,6 +15,9 @@
+ 
+ #include "vk_common_entrypoints.h"
+ 
++#include "util/os_time.h"
++#include "util/timespec.h"
++
+ static VkResult
+ kk_cmd_bo_create(struct kk_cmd_pool *pool, struct kk_cmd_bo **bo_out)
+ {
+@@ -51,6 +54,8 @@ kk_cmd_pool_destroy_bos(struct kk_cmd_pool *pool)
+       kk_cmd_bo_destroy(pool, bo);
+ 
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
++   pool->min_free_bos = 0;
+ }
+ 
+ VkResult
+@@ -60,6 +65,7 @@ kk_cmd_pool_alloc_bo(struct kk_cmd_pool *pool, struct kk_cmd_bo **bo_out)
+    if (!list_is_empty(&pool->free_bos)) {
+       bo = list_first_entry(&pool->free_bos, struct kk_cmd_bo, link);
+       pool->num_free_bos--;
++      pool->min_free_bos = MIN2(pool->min_free_bos, pool->num_free_bos);
+    }
+ 
+    if (bo) {
+@@ -74,14 +80,31 @@ kk_cmd_pool_alloc_bo(struct kk_cmd_pool *pool, struct kk_cmd_bo **bo_out)
+ void
+ kk_cmd_pool_free_bo_list(struct kk_cmd_pool *pool, struct list_head *bos)
+ {
+-   list_for_each_entry_safe(struct kk_cmd_bo, bo, bos, link) {
++   pool->num_free_bos += list_length(bos);
++   list_splicetail(bos, &pool->free_bos);
++   list_inithead(bos);
++
++   /* Once a second let go of half of the BOs that no recording needed since
++    * the last time, so one large frame does not hold its memory for good. */
++   uint32_t keep = pool->max_free_bos;
++   const int64_t now = os_time_get_nano();
++   const bool trim = now - pool->trim_time >= NSEC_PER_SEC;
++   if (trim) {
++      const uint32_t unused = DIV_ROUND_UP(pool->min_free_bos, 2);
++      keep = CLAMP(pool->num_free_bos - unused, KK_CMD_POOL_BO_MIN, keep);
++   }
++
++   while (pool->num_free_bos > keep) {
++      struct kk_cmd_bo *bo =
++         list_first_entry(&pool->free_bos, struct kk_cmd_bo, link);
+       list_del(&bo->link);
+-      if (pool->num_free_bos > KK_CMD_POOL_BO_MAX) {
+-         kk_cmd_bo_destroy(pool, bo);
+-      } else {
+-         list_addtail(&bo->link, &pool->free_bos);
+-         pool->num_free_bos++;
+-      }
++      pool->num_free_bos--;
++      kk_cmd_bo_destroy(pool, bo);
++   }
++
++   if (trim) {
++      pool->trim_time = now;
++      pool->min_free_bos = pool->num_free_bos;
+    }
+ }
+ 
+@@ -132,8 +155,8 @@ kk_CreateCommandPool(VkDevice _device,
+    VK_FROM_HANDLE(kk_device, device, _device);
+    struct kk_cmd_pool *pool;
+ 
+-   pool = vk_alloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,
+-                    VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   pool = vk_zalloc2(&device->vk.alloc, pAllocator, sizeof(*pool), 8,
++                     VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    if (pool == NULL)
+       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+@@ -148,6 +171,7 @@ kk_CreateCommandPool(VkDevice _device,
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
+ 
+    list_inithead(&pool->free_bos);
++   pool->max_free_bos = KK_CMD_POOL_BO_MAX;
+ 
+    *pCmdPool = kk_cmd_pool_to_handle(pool);
+ 
+@@ -199,6 +223,7 @@ kk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
+       return result;
+ 
+    if (flags & VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) {
++      kk_cmd_pool_destroy_bos(pool);
+       kk_cmd_pool_release_mtl_objects(pool);
+    }
+ 
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+@@ -15,7 +15,10 @@
+ #include "util/u_dynarray.h"
+ 
+ #define KK_CMD_BO_SIZE     (1024 * 128)
+-#define KK_CMD_POOL_BO_MAX 32
++/* Free BOs a pool keeps at least, when it had them, and at most. A new BO is a
++ * new Metal heap, which costs more than recording the draws that fill it. */
++#define KK_CMD_POOL_BO_MIN 32
++#define KK_CMD_POOL_BO_MAX 1024
+ 
+ /* Recyclable command buffer BO, used for both push buffers and upload */
+ struct kk_cmd_bo {
+@@ -32,6 +35,12 @@ struct kk_cmd_pool {
+    struct list_head free_bos;
+    uint32_t num_free_bos;
+ 
++   uint32_t max_free_bos;
++
++   /** The least there were free since trim_time */
++   uint32_t min_free_bos;
++   int64_t trim_time;
++
+    struct {
+       struct util_dynarray free_allocators;
+       struct util_dynarray free_cmd_bufs;
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -280,6 +280,8 @@ kk_queue_init(struct kk_device *dev, struct kk_queue *queue,
+       return result;
+    }
+    queue->cmd_pool = kk_cmd_pool_from_handle(pool_handle);
++   /* The app can't trim this one. */
++   queue->cmd_pool->max_free_bos = KK_CMD_POOL_BO_MIN;
+ 
+    queue->free_cmd_buffers = UTIL_DYNARRAY_INIT;
+    queue->commits_in_flight = 0u;
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1605,6 +1605,18 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+ 
+          return result;
+       }
++
++      if (i < shader_count) {
++         /* Behind a set of unknown layout any of them can be meant. */
++         uint32_t count = 0;
++         for (uint32_t s = 0; s < infos[i].set_layout_count; s++) {
++            count += infos[i].set_layouts[s]
++                        ? infos[i].set_layouts[s]->dynamic_descriptor_count
++                        : KK_MAX_DYNAMIC_BUFFERS;
++         }
++         shaders[i]->info.dynamic_buffer_count =
++            MIN2(count, KK_MAX_DYNAMIC_BUFFERS);
++      }
+    }
+ 
+    /* Compile pipeline:
+@@ -1752,10 +1764,23 @@ fail:
+    return vk_error(dev, result);
+ }
+ 
++/* The root table must hold every dynamic buffer the shader can read, also when
++ * no set was bound for it: it then reads zeros, not what follows the table. */
++static void
++kk_cover_dynamic_buffers(struct kk_descriptor_state *desc,
++                         const struct kk_shader *shader)
++{
++   if (shader && shader->info.dynamic_buffer_count > desc->dynamic_buffer_count) {
++      desc->dynamic_buffer_count = shader->info.dynamic_buffer_count;
++      desc->root_dirty = true;
++   }
++}
++
+ void
+ kk_cmd_bind_compute_shader(struct kk_cmd_buffer *cmd, struct kk_shader *shader)
+ {
+    cmd->state.shaders[MESA_SHADER_COMPUTE] = shader;
++   kk_cover_dynamic_buffers(&cmd->state.cs.descriptors, shader);
+ }
+ 
+ static void
+@@ -1765,6 +1790,7 @@ kk_cmd_bind_graphics_shader(struct kk_cmd_buffer *cmd,
+ {
+    cmd->state.shaders[stage] = shader;
+    cmd->state.dirty_shaders |= BITFIELD_BIT(stage);
++   kk_cover_dynamic_buffers(&cmd->state.gfx.descriptors, shader);
+ 
+    /* Relevant pipeline data is only stored in vertex shaders */
+    if (stage != MESA_SHADER_VERTEX)
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -52,6 +52,9 @@ struct kk_shader_info {
+    /* Required for fragment shader cull distance discards. */
+    uint8_t num_cull_distances;
+ 
++   /* Dynamic buffers in all set layouts of the shader. */
++   uint8_t dynamic_buffer_count;
++
+    union {
+       /* Vertex shader is the pipeline, store all relevant data here. */
+       struct {
