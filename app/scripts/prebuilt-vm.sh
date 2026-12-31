@@ -165,6 +165,7 @@ step 5 "Updating the VM's system, adding OmacVM"
 OMA_PIN_RESET=1 run_logged "$LOG/omacvm-install.log" "$HERE/apply-vm.sh" "$VM_DIR" --no-mac ||
   die "OmacVM did not install (log: $LOG/omacvm-install.log)"
 touch "$VM_DIR/ready"
+driver_warning
 
 # ---------- 6. OmacVM on the Mac ----------
 step 6 "Adding OmacVM's helpers on the Mac"

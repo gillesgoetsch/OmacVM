@@ -66,6 +66,14 @@ OMACVM_SRC=src
 check "no progress line unless asked" "[[ -z \$(unset OMACVM_PROGRESS; progress_line download x 1 2; bytes_watch x 2 /dev/null) ]]"
 check "progress line when asked" "OMACVM_PROGRESS=1 progress_line download x 1 2 | grep -q '^{\"omacvm_progress\": 1, '"
 check "progress.sh sent only when asked" "[[ \$(unset OMACVM_PROGRESS; vm_script base-install.sh | grep -c '^pac_progress()') == 0 && \$(OMACVM_PROGRESS=1 vm_script base-install.sh | grep -c '^pac_progress()') == 1 ]]"
+# A new VM on a kernel OmacVM's driver does not fit: the app gets a warning,
+# not for a download that failed (the Mac helpers' apply tries it again).
+eval "$(fn printable app/scripts/vm-common.sh; fn driver_warning app/scripts/vm-common.sh)"
+vssh() { printf '%s\n' "$word"; return 1; }
+word="not built for 7.5: build failed: omacvm-virtio-gpu: no build: deep_color does not apply to 7.5 (this start: stock not built for 7.5)"
+check "a driver that does not fit the new VM's kernel warns" "[[ \$(driver_warning) == \"WARN: The VM works, but without OmacVM's graphics driver (not built for 7.5: \"*\"does not apply to 7.5)\" ]]"
+word="not built for 7.5: build failed: curl: (6) Could not resolve host (this start: stock not built for 7.5)"
+check "a failed download does not" "[[ -z \$(driver_warning) ]]"
 # In a terminal the watcher returns at once, so stopping it must not end a
 # set -e script (3.0.1 e2e: prebuilt-vm.sh exit 1 right after the download).
 for f in app/scripts/prebuilt-vm.sh app/scripts/vm-common.sh; do

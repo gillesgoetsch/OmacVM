@@ -111,6 +111,7 @@ apply_mode=--no-mac; [[ ${OMACVM_CREATE_IMAGE:-} == 1 ]] && apply_mode=--image
 OMA_PIN_RESET=1 run_logged "$LOG/omacvm-install.log" "$HERE/apply-vm.sh" "$VM_DIR" "$apply_mode" ||
   die "OmacVM did not install (log: $LOG/omacvm-install.log)"
 touch "$VM_DIR/ready"   # the VM works from here on, Mac helpers or not
+driver_warning
 
 # ---------- 6. OmacVM on the Mac ----------
 step 6 "Adding OmacVM's helpers on the Mac"
