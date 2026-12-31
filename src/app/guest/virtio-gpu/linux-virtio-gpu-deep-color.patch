@@ -5,9 +5,10 @@ With virgl the scanout is a host 3D resource, and the host can show any
 format it can render to. Offer XRGB2101010, XBGR2101010, ARGB2101010 and
 ABGR2101010 on the primary plane when virgl 3D is on, so a compositor can
 scan out deep colour (Hyprland: bitdepth 10, needed for HDR output). The
-2D path keeps XRGB8888 only. Only with the module option deep_color=1
-(omacvm-virtio-gpu-load passes it for a start that asks for 10 bits):
-without it the driver offers what the stock one does.
+2D path keeps the kernel's own formats, and with virgl the list is those too
+(from 7.4 with ARGB8888), then the four. Only with the module option
+deep_color=1 (omacvm-virtio-gpu-load passes it for a start that asks for 10
+bits): without it the driver offers what the stock one does.
 
 Upstream: could be sent (drm/virtio); not sent. The host must turn 10-bit
 GL scanouts into deep-colour frames (OmacVM: qemu-cocoa-gl-present-color).
@@ -54,16 +55,15 @@ format 0x8059, half-float surfaces".
  #include <linux/virtio_dma_buf.h>
  #include <drm/drm_managed.h>
  #include <drm/drm_panic.h>
-@@ -38,6 +39,40 @@
- 	DRM_FORMAT_HOST_XRGB8888,
+@@ -42,6 +43,39 @@
+ 	DRM_FORMAT_HOST_ARGB8888,
  };
  
 +/*
 + * With virgl the scanout is a host 3D resource of any format the host can
 + * render to, so 10-bit buffers can be scanned out too (deep colour, HDR).
 + */
-+static const uint32_t virtio_gpu_formats_3d[] = {
-+	DRM_FORMAT_HOST_XRGB8888,
++static const uint32_t virtio_gpu_formats_deep[] = {
 +	DRM_FORMAT_XRGB2101010,
 +	DRM_FORMAT_XBGR2101010,
 +	DRM_FORMAT_ARGB2101010,
@@ -92,16 +92,28 @@ format 0x8059, half-float surfaces".
 +	}
 +}
 +
- static const uint32_t virtio_gpu_cursor_formats[] = {
- 	DRM_FORMAT_HOST_ARGB8888,
- };
-@@ -593,6 +628,10 @@
+ uint32_t virtio_gpu_translate_format(uint32_t drm_fourcc)
+ {
+ 	uint32_t format;
+@@ -587,12 +621,22 @@
+ 	const struct drm_plane_helper_funcs *funcs;
+ 	struct drm_plane *plane;
+ 	const uint32_t *formats;
++	uint32_t deep[ARRAY_SIZE(virtio_gpu_formats) +
++		      ARRAY_SIZE(virtio_gpu_formats_deep)];
+ 	int nformats;
+ 
+ 	if (type == DRM_PLANE_TYPE_CURSOR) {
  		formats = virtio_gpu_cursor_formats;
  		nformats = ARRAY_SIZE(virtio_gpu_cursor_formats);
  		funcs = &virtio_gpu_cursor_helper_funcs;
 +	} else if (vgdev->has_virgl_3d && virtio_gpu_deep_color) {
-+		formats = virtio_gpu_formats_3d;
-+		nformats = ARRAY_SIZE(virtio_gpu_formats_3d);
++		/* this kernel's own formats (from 7.4 with ARGB8888), then ours */
++		memcpy(deep, virtio_gpu_formats, sizeof(virtio_gpu_formats));
++		memcpy(deep + ARRAY_SIZE(virtio_gpu_formats),
++		       virtio_gpu_formats_deep, sizeof(virtio_gpu_formats_deep));
++		formats = deep;
++		nformats = ARRAY_SIZE(deep);
 +		funcs = &virtio_gpu_primary_helper_funcs;
  	} else {
  		formats = virtio_gpu_formats;

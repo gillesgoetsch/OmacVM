@@ -793,7 +793,7 @@ jobs:
       - name: Sound does not hang on Chromium's video decoder (WirePlumber rule, install order, off); its device starts the daemon
         run: src/tests/vdec-wireplumber.sh
 
-      - name: OmacVM's virtio-gpu patches apply in the builder's order to real kernel sources (7.2.11, 7.3; no fuzz)
+      - name: OmacVM's virtio-gpu patches apply in the builder's order to real kernel sources (7.2.11, 7.3, 7.4; no fuzz)
         run: src/tests/virtio-gpu-patches.sh
 
       - name: OmacVM's virtio-gpu driver loads only when a start asks (a switch), else the stock one (loader, modprobe rule, builder; offline)

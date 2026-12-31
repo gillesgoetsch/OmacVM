@@ -9,7 +9,8 @@
 # patch step must refuse a hunk that fits only with fuzz, still apply every mix
 # of patches it can fall back to, and every hunk has as many context lines
 # before its change as after (GNU patch with -F 0 pins an uneven hunk to the
-# start or end of the file, so it would fail on every kernel).
+# start or end of the file, so it would fail on every kernel). A kernel with
+# its own damage fix (7.4) is patched without ours, as the builder does it.
 #   src/tests/virtio-gpu-patches.sh
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,11 +27,16 @@ loop=$(grep -m1 -E '^  for p in "\$cursor_file"' "$G/omacvm-virtio-gpu-build")
 if [[ $loop == '  for p in "$cursor_file" "$damage_file" "$meta_file"; do' ]]; then echo "ok   the builder's order: deep colour, cursor plane, damage fix, HDR metadata"
 else echo "FAIL the builder's order changed: '$loop' (update this test's order)"; fail=1; fi
 
+# The kernel has Linux 7.4's damage fix (the builder's own test for it).
+own_fix() { grep -q 'new_plane_state->fb && bo->dumb;' "$1/drivers/gpu/drm/virtio/virtgpu_plane.c"; }
+
 n=0
 for d in "$S"/v*/; do
   v=$(basename "$d"); n=$((n + 1))
   rm -rf "${T:?}/$v" && cp -R "$d" "$T/$v"
+  own_fix "$d" && echo "ok   $v: keeps the damage itself, so ours stays out"
   for p in "${order[@]}"; do
+    [[ $p == *damage-clips* ]] && own_fix "$d" && continue
     if ! out=$(patch -p1 -F 0 -s --dry-run -d "$T/$v" -i "$G/$p" 2>&1); then
       printf 'FAIL %s: %s does not apply (after the ones before it)\n%s\n' "$v" "$p" "$out"; fail=1; continue 2
     fi
@@ -42,7 +48,7 @@ for d in "$S"/v*/; do
      grep -rq 'module_param_named(cursor_plane' "$T/$v/drivers/gpu/drm/virtio/" &&
      grep -A1 'vgdev->has_virgl_3d && virtio_gpu_deep_color)$' "$T/$v/drivers/gpu/drm/virtio/virtgpu_display.c" |
        grep -q 'drm_connector_attach_hdr_output_metadata_property(connector);'; then
-    echo "ok   $v: all four apply in order, no fuzz; the HDR metadata only with virgl 3D and deep_color"
+    echo "ok   $v: the patches apply in order, no fuzz; the HDR metadata only with virgl 3D and deep_color"
   else
     echo "FAIL $v: applied, but a patch's change is missing"; fail=1
   fi
@@ -110,6 +116,7 @@ if grep -q '^tree() {' "$T/tree.sh"; then
     for mix in "deep" "deep cur" "deep dmg" "deep meta" "deep cur dmg" "deep cur meta" "deep dmg meta" "deep cur dmg meta"; do
       files=()
       for k in $mix; do files+=("${!k}"); done
+      [[ $mix == *dmg* ]] && own_fix "$d" && continue
       if tree "$M" "${files[@]}" > /dev/null 2>&1; then echo "ok   builder on $v: $mix"
       else echo "FAIL builder on $v: $mix does not apply"; fail=1; fi
     done
