@@ -16,6 +16,9 @@ fail=0
 is() { if [[ $1 == "$2" ]]; then echo "ok    $3"; else echo "FAIL  $3: got '$1', want '$2'"; fail=1; fi; }
 
 TOKEN=$(openssl rand -hex 24); echo "$TOKEN" > "$T/token"
+# omacvm-bridge's own program for its requests, as src/bridge/guest/install.sh builds it.
+export OMACVM_BRIDGE_HTTP=$T/omacvm-bridge-http
+cc -O2 -Wall -Wextra -Werror -I"$R/src/omanotch/guest/notchcast" -o "$OMACVM_BRIDGE_HTTP" "$R/src/bridge/guest/omacvm-bridge-http.c"
 mkdir -p "$T/drm/card0-Virtual-1" "$T/drm/card0-Virtual-2" "$T/drm/card0-Virtual-3" "$T/run/omacvm" "$T/bin"
 echo connected > "$T/drm/card0-Virtual-1/status"
 echo connected > "$T/drm/card0-Virtual-2/status"

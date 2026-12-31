@@ -135,7 +135,7 @@ OMARCHY_OVERRIDES=/usr/local/lib/omacvm/omarchy-overrides
 bridge_off() {
   local b=/usr/local/bin e=/etc/systemd/user p q=$H/.local/state/omacvm/pending-plugins o=$OMARCHY_OVERRIDES
   local nl=$ROOT$H/.local/state/omacvm/nightlight-indicator c=$ROOT$H/.config/omarchy/shell.json tmp
-  off_any $b/omacvm-bridge $b/omacvm-bridge-osd $b/omacvm-bridge-events $e/omacvm-bridge-osd.service \
+  off_any $b/omacvm-bridge $b/omacvm-bridge-http $b/omacvm-bridge-osd $b/omacvm-bridge-events $e/omacvm-bridge-osd.service \
     $e/omacvm-bridge-events.socket $e/omacvm-bridge-events.service $b/omarchy-toggle-nightlight \
     $o/omarchy-toggle-nightlight $b/omacvm-timezone /etc/systemd/system/omacvm-timezone.service ||
     bridge_widgets_in_bar || return 0
@@ -166,7 +166,7 @@ bridge_off() {
     rm -f "$tmp"
     home_run rm -f "$nl" "$nl.set"
   fi
-  for p in omarchy-toggle-nightlight omarchy-network-qr omarchy-network-password omacvm-bridge omacvm-bridge-osd omacvm-bridge-events; do
+  for p in omarchy-toggle-nightlight omarchy-network-qr omarchy-network-password omacvm-bridge omacvm-bridge-http omacvm-bridge-osd omacvm-bridge-events; do
     rm -f "$ROOT$b/$p"
   done
   # Omarchy's own toggle again for the menu and the keys, at once (no reload:

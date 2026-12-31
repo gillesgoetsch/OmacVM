@@ -3,6 +3,16 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## 3.9.1 (unreleased)
+
+The guest parts come with Update VM.
+
+- **The Mac's volume, brightness and display answer faster from the VM**: each step of a slider or
+  the wheel on the bar started about 20 small programs and took 17 ms on the way to the Mac. It is
+  now one program and 2 ms, so dragging a slider also costs the VM far less.
+- For your own scripts: `omacvm-bridge scan --cached` now ends with an error when the Bridge answers
+  with one. Before, it said all was well.
+
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
