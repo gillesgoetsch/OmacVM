@@ -3,6 +3,14 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
+## Unreleased
+
+- **The Mac's GPU, power and fans above btop.** btop in the VM shows the VM alone, so it looked idle
+  while a page kept the Mac's GPU busy and the fans loud. *Mac Activity* in the launcher
+  (`omacvm-activity`) opens btop with a box above it: the load of the Mac's processors and GPU, the
+  GPU's temperature and power, the power of the whole Mac, its memory and the speed of its fans. It
+  comes with the Bridge and needs Update VM and no new permission.
+
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a

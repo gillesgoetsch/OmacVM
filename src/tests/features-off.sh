@@ -204,6 +204,11 @@ reset_root; file /usr/local/bin/omacvm-timezone; file /etc/systemd/system/omacvm
 run_off bridge_off 0
 expect "bridge off: the time zone agent stopped" yes "$(called "systemctl disable --now omacvm-timezone.service")"
 expect "bridge off: the time zone agent gone" "no no" "$(has /usr/local/bin/omacvm-timezone) $(has /etc/systemd/system/omacvm-timezone.service)"
+# The Mac above btop: both commands and the launcher's entry go.
+reset_root; file /usr/local/bin/omacvm-activity; file /usr/local/bin/omacvm-mac-monitor
+file /usr/local/share/applications/omacvm-activity.desktop
+run_off bridge_off 0
+expect "bridge off: Mac Activity gone" "no no no" "$(has /usr/local/bin/omacvm-activity) $(has /usr/local/bin/omacvm-mac-monitor) $(has /usr/local/share/applications/omacvm-activity.desktop)"
 # Only the night light link left (a half-done off, an older off.sh): it goes, so the
 # menu and the keys run Omarchy's own toggle again.
 reset_root; link "$NLO/omarchy-toggle-nightlight" /usr/local/bin/omarchy-toggle-nightlight

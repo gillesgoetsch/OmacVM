@@ -1,0 +1,16 @@
+#!/bin/bash
+# omacvm-activity: Omarchy's Activity (btop) with the Mac above it, in one
+# window: the load of the Mac's processors and GPU, its power, memory and fans
+# (omacvm-mac-monitor), which btop in a VM cannot see. q in either closes both.
+set -euo pipefail
+run=$(mktemp -d)
+trap 'rm -rf -- "${run:?}"' EXIT
+# The box keeps its nine rows when the window changes its size, and nothing
+# runs on once the window is closed.
+tmux -S "$run/tmux" -f /dev/null start-server \; \
+  set -g status off \; set -g mouse on \; set -s escape-time 0 \; \
+  set -g default-terminal tmux-256color \; set -ga terminal-features ',*:RGB' \; \
+  set -g pane-border-lines spaces \; set -g destroy-unattached on \; \
+  set-hook -g window-resized 'resize-pane -t "{top}" -y 9' \; \
+  new-session 'btop; tmux kill-server' \; \
+  split-window -dbv -l 9 'omacvm-mac-monitor && tmux kill-server' || true   # its own kill-server ends it with 1

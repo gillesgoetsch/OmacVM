@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""omacvm-mac-monitor: the Mac's GPU, power, memory and fans in one box, in btop's look and colours.
+
+btop in the VM shows the VM alone. A page that keeps the Mac's GPU busy, or
+an app of the Mac, makes the fans loud while btop here shows an idle machine.
+
+  omacvm-mac-monitor              asks OmacVM Bridge every 2 s (omacvm-bridge sensors)
+  omacvm-mac-monitor COMMAND...   shows what COMMAND prints instead, one answer per line
+
+q quits. It exits 1 when COMMAND ends."""
+import contextlib, json, os, re, select, shutil, signal, subprocess, sys, termios, tty
+from collections import deque
+
+ASK = """while :; do a=$(omacvm-bridge sensors 2>/dev/null); echo "${a:-null}"; sleep 2; done"""
+CONF = os.path.expanduser("~/.config/btop/btop.conf")
+THEME = os.path.expanduser("~/.config/btop/themes/current.theme")
+RESET = "\033[0m"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def rgb(colour):   # btop's three forms: "#rrggbb", "#gg" and "r g b"
+    if " " in colour:
+        return tuple(int(n) for n in colour.split()[:3])
+    h = colour.lstrip("#")
+    h = h * 3 if len(h) == 2 else h
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+class Theme:
+    def __init__(self, text, background=True):
+        self.colours = {"meter_bg": (64, 64, 64)} | {k: rgb(v) for k, v in re.findall(r'^\s*theme\[(\w+)\]\s*=\s*"([^"]+)"', text, re.M)}
+        bg = self.colours.get("main_bg") if background else None
+        self.base = RESET + ("\033[48;2;%d;%d;%dm" % bg if bg else "")
+
+    def fg(self, name):
+        return "\033[38;2;%d;%d;%dm" % self.colours.get(name, (204, 204, 204))
+
+    def at(self, name, percent):   # a place on btop's gradient NAME_start, NAME_mid, NAME_end
+        stops = [self.colours[f"{name}_{s}"] for s in ("start", "mid", "end") if f"{name}_{s}" in self.colours]
+        if not stops:
+            return self.fg(name)
+        place = min(max(percent, 0), 100) / 100 * (len(stops) - 1)
+        i = min(int(place), max(len(stops) - 2, 0))
+        a, b = stops[i], stops[min(i + 1, len(stops) - 1)]
+        return "\033[38;2;%d;%d;%dm" % tuple(round(x + (y - x) * (place - i)) for x, y in zip(a, b))
+
+
+def meter(theme, name, percent, width):
+    marks = [round(i * 100 / width) for i in range(1, width + 1)]
+    lit = [theme.at(name, m) + "■" for m in marks if percent >= m]
+    return "".join(lit) + theme.fg("meter_bg") + "■" * (width - len(lit))
+
+
+def graph(theme, values, width, height, down):
+    """The last values (0 to 100, two to a character) as rows of braille, up from the axis or down from it."""
+    bits = [(0x01, 0x08), (0x02, 0x10), (0x04, 0x20), (0x40, 0x80)]
+    if not down:
+        bits.reverse()
+    dots = [0] * (2 * width - len(values)) + [max(1, round(v * height * 4 / 100)) for v in values]
+    rows = []
+    for r in range(height):
+        row = "".join(chr(0x2800 + sum(b[side] for side in (0, 1) for b in bits[:max(0, dots[2 * c + side] - 4 * r)]))
+                      for c in range(width))
+        rows.append(theme.at("cpu", (r + 1) * 100 / height) + row.replace("\u2800", " "))
+    return rows if down else rows[::-1]
+
+
+def rows(data, most_watts):
+    """(label, gradient, percent, value, what else it says) of each thing that this Mac tells."""
+    cpu, gpu, memory, fans = data.get("cpu", {}), data.get("gpu", {}), data.get("memory"), data.get("fans")
+    if "load" in cpu:
+        yield "CPU", "cpu", cpu["load"], f"{cpu['load']}%", ""
+    if gpu:
+        yield "GPU", "cpu", gpu.get("load", 0), f"{gpu['load']}%" if "load" in gpu else "", f"{gpu['celsius']}°C" if "celsius" in gpu else ""
+    if "watts" in gpu or "watts" in data:
+        w = gpu.get("watts", 0)
+        yield ("PWR", "cached", w * 100 / most_watts, f"{w:.{2 if w < 10 else 1}f}W" if "watts" in gpu else "",
+               f"Mac {data['watts']:.1f}W" if "watts" in data else "")
+    if memory:
+        percent = round(memory["used"] * 100 / memory["total"])
+        yield "MEM", "used", percent, f"{percent}%", f"{memory['used'] / 2**30:.1f}/{memory['total'] / 2**30:.0f} GiB"
+    if fans:
+        percent = round(max(f["rpm"] * 100 / f["max"] for f in fans))
+        speeds = " ".join(str(f["rpm"]) for f in fans)
+        yield "FAN", "temp", percent, f"{percent}%", f"{speeds} rpm" if any(f["rpm"] for f in fans) else "off"
+
+
+def draw(theme, data, loads, most_watts, width, height):
+    """The box as HEIGHT lines of WIDTH characters."""
+    box, line, text = theme.fg("cpu_box"), theme.fg("div_line"), theme.fg("main_fg")
+    high = max(height - 2, 1)
+    said = list(rows(data, most_watts))
+    if said:
+        inner = min(max(width // 2, 41), 65, width - 2)
+        wide = inner - 28
+        right = [line + "╭" + "─" * (inner - 2) + "╮"]
+        for label, name, percent, value, more in said:
+            value = theme.at(name, percent) + f"{value:>6}"
+            right.append(f"{line}│\033[1m{text}{label} {meter(theme, name, percent, wide)}{value}{text}{more:>15}\033[22m{line} │")
+        right.append(line + "╰" + "─" * (inner - 2) + "╯")
+        right = right[:high] + [" " * inner] * (high - len(right))
+        left = width - 2 - inner
+        up = (high + 1) // 2
+        seen = list(loads)[-2 * left:]
+        trace = graph(theme, seen, left, up, False) + graph(theme, seen, left, high - up, True)
+        body = [a + b for a, b in zip(trace, right)]
+    else:
+        why = "waiting for the Mac"
+        if data.get("error") == "not found":
+            why = "OmacVM Bridge on the Mac is too old for this: update OmacVM there"
+        elif data:
+            why = "OmacVM Bridge on the Mac does not answer"
+        body = [text + (" " + why)[:width - 2].ljust(width - 2)] + [" " * (width - 2)] * (high - 1)
+    top = f"{box}╭─┐\033[1m{theme.fg('title')}mac\033[22m{box}┌" + "─" * (width - 8) + "╮"
+    lines = [top] + [f"{box}│{b}{box}│" for b in body] + [box + "╰" + "─" * (width - 2) + "╯"]
+    return [theme.base + l for l in lines[:height]]
+
+
+def main():
+    theme = Theme(read(THEME), not re.search(r"^theme_background\s*=\s*[\"']?false", read(CONF), re.M | re.I))
+    keys = sys.stdin.fileno()
+    before = termios.tcgetattr(keys)
+    for end in (signal.SIGHUP, signal.SIGTERM):   # the window closed: the source ends too, below
+        signal.signal(end, lambda *_: sys.exit(1))
+    source = subprocess.Popen(sys.argv[1:] or ["bash", "-c", ASK], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+    pipe = source.stdout.fileno()
+    data, loads, most_watts, rest = {}, deque(maxlen=1000), 20, b""
+
+    def show(*_):
+        size = shutil.get_terminal_size()
+        lines = draw(theme, data, loads, most_watts, max(size.columns, 50), size.lines)
+        os.write(1, ("\033[H" + "\r\n".join(lines) + RESET).encode())
+
+    try:
+        tty.setcbreak(keys)
+        os.write(1, b"\033[?1049h\033[?25l\033[?7l")   # the other screen, no cursor, no wrapping
+        signal.signal(signal.SIGWINCH, show)
+        show()
+        while True:
+            ready = select.select([keys, pipe], [], [])[0]
+            if keys in ready and os.read(keys, 64)[:1] in (b"q", b""):
+                return 0
+            if pipe not in ready:
+                continue
+            chunk = os.read(pipe, 65536)
+            if not chunk:
+                return 1
+            *whole, rest = (rest + chunk).split(b"\n")
+            for answer in whole:
+                try:
+                    data = json.loads(answer) or {"silent": True}
+                except ValueError:
+                    continue
+                gpu = data.get("gpu", {})
+                if "load" in gpu:
+                    loads.append(gpu["load"])
+                most_watts = max(most_watts, gpu.get("watts", 0))
+            show()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        with contextlib.suppress(ProcessLookupError):   # it ended by itself
+            os.killpg(source.pid, signal.SIGTERM)
+        os.write(1, b"\033[?7h\033[?25h\033[?1049l")
+        termios.tcsetattr(keys, termios.TCSADRAIN, before)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

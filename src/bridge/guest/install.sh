@@ -8,6 +8,7 @@
 #   Super+Ctrl+N on Omarchy 4.0, drive the Mac's Night Shift), linked from
 #   /usr/local/lib/omacvm/omarchy-overrides: ahead of Omarchy's on the session's PATH
 #   /usr/local/bin/omarchy-network-{qr,password} (Omarchy's Wi-Fi QR card shares the Mac's network)
+#   /usr/local/bin/omacvm-activity, omacvm-mac-monitor and the launcher entry Mac Activity (the Mac above btop)
 #   user service omacvm-bridge-osd (Omarchy OSD for the Mac's media keys)
 #   user socket omacvm-bridge-events (one event stream from the Mac per
 #   session, shared by the widgets and the OSD)
@@ -28,7 +29,8 @@ as_user() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" "$@"; }
 # python: omacvm-bridge checks the Bridge's proof with it (no key on a command line).
 ../../guest/pkg-add python || true
 install -m755 omacvm-bridge omacvm-bridge-osd omacvm-bridge-events omarchy-toggle-nightlight \
-  omarchy-network-qr omarchy-network-password /usr/local/bin/
+  omarchy-network-qr omarchy-network-password omacvm-activity omacvm-mac-monitor /usr/local/bin/
+install -Dm644 omacvm-activity.desktop /usr/local/share/applications/omacvm-activity.desktop
 # Omarchy's envs.lua puts its own bin first on the session's PATH, so
 # /usr/local/bin does not win there (#748): the night light toggle is linked
 # into the folder omacvm_vm.lua puts ahead of it (guest/off.sh removes it).

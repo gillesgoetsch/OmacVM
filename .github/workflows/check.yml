@@ -363,6 +363,9 @@ jobs:
       - name: The VM's time zone follows the Mac's (agent on a stand-in for /, a zone set by hand kept)
         run: src/tests/timezone.sh
 
+      - name: Mac Activity (the Bridge's sensors on this Mac, the VM's box on a made-up Bridge)
+        run: src/tests/mac-sensors.sh
+
       - name: Gestures offline test (which VM gets them)
         run: src/gestures/mac/test.sh
 
@@ -975,6 +978,9 @@ jobs:
 
       - name: Prefer VP9 on YouTube on Linux (OpenSSL and GNU tools, as in the VM)
         run: src/tests/youtube-vp9.sh
+
+      - name: Mac Activity's box on Linux (a pseudo-terminal, as in the VM)
+        run: src/tests/mac-sensors.sh
 
       - name: Fewer animations on Linux (GNU tools, as in the VM)
         run: src/tests/fewer-animations.sh
