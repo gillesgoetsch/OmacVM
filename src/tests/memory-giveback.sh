@@ -12,8 +12,8 @@
 # minutes with that kernel): what was in each cgroup's oldest generation one
 # step ago goes, then a new generation. compact (after the warning's drop):
 # compaction only. idle, compact and cold end with one write to
-# compact_memory when 256 MB or more (cold: 512 MB more than the last one
-# left) is free in blocks under the reporting order and memory PSI some
+# compact_memory when 256 MB or more (cold: 1/32 of the VM more than the last
+# one left) is free in blocks under the reporting order and memory PSI some
 # avg10 <= 0.10, killed at its time cap, one run at a
 # time (flock). Never the reporting order, swap or zram. Also: the app runs it
 # from its bundle, and nothing in the VM runs it by itself (an old app with a
