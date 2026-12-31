@@ -103,8 +103,8 @@ branch):
   system disk's own 32 queues take the vectors.
 
   On 31 December 2026 we measured 18 vCPUs and a 2-queue home disk on an
-  18-core M5 Max (macOS 27.3.1, OmacVM 3.9.0, Omarchy 4.6, 8 GB for the VM)
-  across Linux 7.3.7, 7.4.0 and the memory-optimized builds of 7.3.10 and
+  18-core Apple silicon Mac (macOS 27.3.1, OmacVM 3.9.0, Omarchy 4.6, 8 GB for
+  the VM) across Linux 7.3.7, 7.4.0 and the memory-optimized builds of 7.3.10 and
   7.4.0. On every kernel, each device got every vector it asked for and no
   line was shared. With USB, the Mac folder, drag and drop and the touch
   screen on, 61 vectors were reserved and 46 appeared in `/proc/interrupts`.
@@ -115,8 +115,8 @@ branch):
 
   | vCPUs | Devices | Reserved | Measured on |
   | ---: | --- | ---: | --- |
-  | 18 | Devices every VM has | 39 | M5 Max |
-  | 18 | + USB, Mac folder, drag and drop, touch screen | 61 | M5 Max |
+  | 18 | Devices every VM has | 39 | 18-core Mac |
+  | 18 | + USB, Mac folder, drag and drop, touch screen | 61 | 18-core Mac |
   | 18 | Everything on (with fast network slot) | 62 | Emulated |
   | 18 | Everything on + second network card | 64 | Emulated |
   | 24 | Devices every VM has | 45 | Emulated |
