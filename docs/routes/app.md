@@ -1241,7 +1241,9 @@ omacvm build --home-gb 200     # with the other options of omacvm build
 
 - The build makes `data.img` beside `disk.img` in the VM's folder, sparse
   like it: it takes what your home holds, not its size. What you delete in
-  your home goes back to the Mac at once (xfs `discard`).
+  your home goes back to the Mac with the weekly trim or the next Update VM, or
+  at once with `sudo fstrim /home` (why not at each delete:
+  [ADR 0077](../adr/0077-home-on-its-own-disk.md)).
 - Only for a VM built here. A prebuilt VM has its home on its system disk:
   `--home-gb` with `--prebuilt` is refused, and the setup's row is off
   while Download is chosen.

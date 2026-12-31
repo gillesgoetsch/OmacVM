@@ -135,6 +135,22 @@ branch):
   Without discard, the 2.7 GB of the last deleted tree stayed on the Mac
   until an `fstrim`.
 
+  Again with 3.9.0's home disk and its 2 queues, with SQLite's default
+  journal, a file made and deleted with each commit (an M5 Max Mac, macOS
+  27.3.1, 12 vCPUs, Omarchy 4.6, Linux 7.3.7; the two in turns, median of 6
+  rounds, 16 for the default journal, lowest to highest; a tree of 96,003
+  files, 1.8 GB):
+
+  | | `noatime,discard` | `noatime` |
+  |---|---|---|
+  | the tree deleted, with the `sync` after it | 2.8 s (2.5 to 3.2) | 0.95 s (0.92 to 1.03) |
+  | 200 files of 4 KiB with fsync, right after | 0.29 s (0.25 to 0.67) | 0.16 s (0.15 to 0.23) |
+  | 2000 synced SQLite transactions, default journal | 2.6 s (1.8 to 5.3) | 2.0 s (1.5 to 9.2) |
+  | the same with a write-ahead log | 0.79 s (0.57 to 1.50) | 0.75 s (0.61 to 0.81) |
+
+  The default journal was slower with `discard` in 12 of the 16 rounds. On
+  the M4 Pro above, with 8 vCPUs, it took 2.96 s with it and 1.96 s without.
+
 ## Decision
 
 - **Opt-in at the build**: the Home disk row of the app's setup (Off, or a
@@ -164,17 +180,21 @@ branch):
 - **In the VM**: xfs on the whole disk (no partition table: growing is one
   step), label `omacvm-home`, made by `src/vm/base-install.sh` before the
   user's home is created. No `@home`. fstab:
-  `LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0`.
+  `LABEL=omacvm-home /home xfs noatime,x-systemd.growfs 0 0`.
   `create-vm.sh` tells it that a home disk was asked for: it stops when the
   disk or that line is missing, rather than putting the home on the system
   disk.
-- **`discard`**, not only the weekly trim: what is deleted in the home
-  goes back to the Mac within seconds, as btrfs' `discard=async` gives it
-  back from disk.img within about two minutes (ADR 0048). Without it a
-  home would hold every deleted file on the Mac for up to a week. It costs
-  in the seconds after a large delete (table above) and nothing in steady
-  work. `fstrim.timer` and the trim at Update VM cover it as they cover
-  disk.img (`fstrim.service` trims every file system in fstab).
+- **The weekly trim, no `discard`** (it was `discard` at first). xfs sends
+  its discards right after each journal commit, where btrfs' `discard=async`
+  collects them for a while. That costs after a large delete and also in
+  steady work: a database that deletes its journal with each commit, as
+  SQLite does by default, frees extents all the time (tables above).
+  `fstrim.timer` and the trim at Update VM cover data.img as they cover
+  disk.img (`fstrim.service` trims every file system in fstab). The price: a
+  file deleted in the home keeps its space on the Mac until then, up to a
+  week. `sudo fstrim /home` gives it back at once, and `discard` in the
+  `/home` line of /etc/fstab gives back every delete within seconds. A home
+  disk made with `discard` keeps it.
 - **Larger only**: Home disk › Change… in the VM window makes data.img
   longer (the VM off) and `HOME_GB` follows; systemd grows xfs when it
   mounts it (`x-systemd.growfs`), so nothing has to run or be remembered on

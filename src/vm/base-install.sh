@@ -11,9 +11,10 @@
 # With a home disk (OmacVM.app's data.img: a second NVMe disk, serial
 # omacvm-home; docs/adr/0077) /home is that whole disk, on xfs, and there is
 # no @home: files that change in place (databases, VM images) cost btrfs
-# its copies on write and its compression. noatime, discard (what is deleted
-# goes back to the Mac as it does from btrfs), and systemd grows it into a
-# longer disk when it mounts it.
+# its copies on write and its compression. noatime, no discard: xfs sends one
+# for every extent it frees, which slows down a database that deletes its
+# journal with each commit. fstrim.timer gives what is deleted back to the
+# Mac. systemd grows the file system into a longer disk when it mounts it.
 # OMACVM_OMARCHY=4.5 (OmacVM.app's VMs): the new system comes from Omarchy's
 # snapshot of Arch Linux ARM (arm-$OMARCHY_CHANNEL-mirror.omarchy.org, the
 # one Omarchy 4.5's repo files name), so base and Omarchy match and nothing
@@ -69,7 +70,7 @@ H=$(home_disk "${OMA_HOME_DISK:-}")
 D=$(lsblk -dnpo NAME,TRAN,SERIAL | awk '$2 == "nvme" && $3 != "omacvm-home" { print $1; exit }')
 [[ -b ${D:-} ]] || { echo "base-install: no NVMe disk found" >&2; exit 1; }
 P=${D}p
-HOME_OPT=noatime,discard
+HOME_OPT=noatime
 
 log "clock"
 # Package signatures and HTTPS need a right clock. The live system's comes from

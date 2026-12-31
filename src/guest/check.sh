@@ -829,13 +829,13 @@ disk_sched_line() {
 # (findmnt), READS is 1 when /home lists (xfs that stopped after an error still shows as mounted and
 # answers every read with an error), FREE and SIZE are df's bytes (0 0: df said nothing). Under
 # 5 GiB free it warns: the "free space" line is about / only. src/vm/base-install.sh makes
-# the file system and its fstab line; discard gives what is deleted back to the Mac at once.
-# Without it the weekly trim does: TRIM is 1 when fstrim.timer is on.
+# the file system and its fstab line, without discard: the weekly trim gives what is deleted back
+# to the Mac (TRIM is 1 when fstrim.timer is on). A home disk made with discard is fine too.
 home_disk_line() {
   local d=${1#/dev/} src=$2 fs=$3 opt=$4 reads=$5 free=$6 size=$7 back=${8:+weekly trim}
   [[ ,$opt, != *,discard,* ]] || back=discard
   if [[ $src != "/dev/$d" || $fs != xfs ]]; then
-    printf 'fail\t%s\n' "the home disk ($d) is attached, but /home is on ${src:-nothing}${fs:+ ($fs)}: /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)"
+    printf 'fail\t%s\n' "the home disk ($d) is attached, but /home is on ${src:-nothing}${fs:+ ($fs)}: /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,x-systemd.growfs 0 0)"
   elif [[ $reads != 1 ]]; then
     printf 'fail\t%s\n' "/home on $d does not read: xfs stopped after an error (journalctl -k -g XFS)"
   elif (( size > 0 && free < 5 * 1024 * 1024 * 1024 )); then
