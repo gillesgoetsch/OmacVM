@@ -2052,6 +2052,11 @@ patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-caps-format-modifi
 ! grep -q 'VIRGL_CAP_V2_CORE_PROFILE_ONLY' "$virgl_source/src/virgl_hw.h" "$virgl_source/src/vrend/vrend_renderer.c" && \
   ! grep -q 'QUERY_FORMAT_MODIFIER;' "$virgl_source/src/vrend/vrend_renderer.c" || \
   die "vrend_renderer.c: the guest is still told capset bit 19 (caps-format-modifier-bit patch)"
+# The Venus threads at user-initiated, so a busy Mac does not hold a VM app's Vulkan back, and no
+# setpriority, which on macOS changes all of QEMU for good.
+patch -d "$virgl_source" -p1 -f -i "$native_dir/patches/virgl-venus-thread-qos.patch"
+[[ $(grep -rhF --include='*.c' 'virgl_thread_set_qos();' "$virgl_source/src" "$virgl_source/server" | grep -c .) == 5 ]] || \
+  die "vkr_ring.c, vkr_queue.c, vkr_context.c, proxy_context.c, render_client.c: a Venus thread stays at the default priority (thread-qos patch)"
 # entries are never NULL: VKR_MISSING tells a stub. Checked on the fully patched tree, after the
 # last Venus patch (vkr_allocator.c keeps tables of its own, venus-protocol's loader fallbacks run
 # before the stubs).

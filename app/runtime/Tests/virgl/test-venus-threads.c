@@ -1,6 +1,8 @@
 /* The threads guest calls make stay inside one budget for the process, and Venus contexts
  * inside the open-file limit (virgl-venus-thread-budget.patch, ADR 0065): past them the
- * guest's call fails cleanly, one line says so, and every thread taken is given back.
+ * guest's call fails cleanly, one line says so, and every thread taken is given back. They
+ * run at user-initiated, and no guest call changes QEMU's own priority
+ * (virgl-venus-thread-qos.patch).
  *
  * With a small budget (OMACVM_VENUS_THREADS, the patch's test hook) each case drives the
  * thread sites to that failure, one process each:
@@ -10,7 +12,9 @@
  *                  and the monitor's;
  *   queues         vkCreateDevice again and again on one context: a sync thread per queue;
  *   context-files  a soft open-file limit of 64: contexts stop at 64 / 16, before the files
- *                  run out, and one context takes at most 8 files.
+ *                  run out, and one context takes at most 8 files;
+ *   priorities     the QoS class of a ring, of its monitor, of a queue's sync thread and of a
+ *                  ring that comes with a nice value of 10, which stays at the default class.
  * Each checks the budget's count and the task's threads virgl named are back where they
  * started once the contexts are gone. Objects only, nothing is submitted, no GPU work.
  *
@@ -21,6 +25,8 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <mach/mach.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +93,38 @@ static int task_threads_now(void)
    }
    vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(threads[0]));
    return named;
+}
+
+/* the task's threads of one QoS class whose name starts with prefix */
+static int threads_of_class(const char *prefix, qos_class_t want)
+{
+   thread_act_array_t threads;
+   mach_msg_type_number_t count = 0;
+   if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS)
+      return -1;
+   int found = 0;
+   for (mach_msg_type_number_t i = 0; i < count; i++) {
+      pthread_t t = pthread_from_mach_thread_np(threads[i]);
+      char name[64] = "";
+      qos_class_t class = QOS_CLASS_UNSPECIFIED;
+      if (t && !pthread_getname_np(t, name, sizeof(name)) && !pthread_get_qos_class_np(t, &class, NULL))
+         found += class == want && !strncmp(name, prefix, strlen(prefix));
+      mach_port_deallocate(mach_task_self(), threads[i]);
+   }
+   vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(threads[0]));
+   return found;
+}
+
+/* the same reaches want (a thread sets its class after its creation returned) */
+static bool class_settles(const char *prefix, qos_class_t class, int want)
+{
+   for (int i = 0; i < 100; i++) {
+      if (threads_of_class(prefix, class) == want)
+         return true;
+      usleep(20000);
+   }
+   printf("threads \"%s\" of class 0x%x: %d, wanted %d\n", prefix, class, threads_of_class(prefix, class), want);
+   return false;
 }
 
 /* virgl's threads end where they were (a thread ends a moment after its join) */
@@ -179,8 +217,11 @@ static int contexts_case(void)
     * past it */
    api_init();
    const int start = task_threads_now(), used = virgl_thread_budget_used();
+   const int initiated = threads_of_class("", QOS_CLASS_USER_INITIATED);
    const uint32_t made = make_contexts(16);
    check(made == 2, "a budget of 5 threads makes 2 contexts of 2 threads");
+   check(class_settles("", QOS_CLASS_USER_INITIATED, initiated + 4),
+         "the contexts' workers and fence threads run at user-initiated");
    check(logged("is not made, that call fails"), "the refusal is logged");
    check(budget_settles(used + 4), "the failed context gave its worker back");
    destroy_contexts(made);
@@ -373,13 +414,15 @@ static int queues_case(void)
    return failures ? FAILED : OK;
 }
 
-static void ring(uint64_t id, uint64_t offset, bool monitor)
+static void ring(uint64_t id, uint64_t offset, bool monitor, int32_t nice)
 {
    cmd(VK_COMMAND_TYPE_vkCreateRingMESA_EXT, 0);
    u64(id); ptr(1);
    i32(VK_STRUCTURE_TYPE_RING_CREATE_INFO_MESA);
    if (monitor) {
       ptr(1); i32(VK_STRUCTURE_TYPE_RING_MONITOR_INFO_MESA); ptr(0); u32(3000000);
+   } else if (nice) {
+      ptr(1); i32(VK_STRUCTURE_TYPE_RING_PRIORITY_INFO_MESA); ptr(0); i32(nice);
    } else {
       ptr(0);
    }
@@ -400,7 +443,7 @@ static int rings_case(void)
    shm_resource(RING_RES, 16 * 4096);
    uint32_t made = 0;
    for (uint32_t i = 0; i < 8 && !vkr_context_get_fatal(ctx); i++) {
-      ring(100 + i, 4096 * (uint64_t)i, i == 0);
+      ring(100 + i, 4096 * (uint64_t)i, i == 0, 0);
       made += !vkr_context_get_fatal(ctx);
    }
    printf("%u rings made, then the context %s\n", made, vkr_context_get_fatal(ctx) ? "ended" : "lives");
@@ -413,6 +456,29 @@ static int rings_case(void)
    return failures ? FAILED : OK;
 }
 
+static int priorities_case(void)
+{
+   vkr_init();
+   instance();
+   shm_resource(RING_RES, 2 * 4096);
+   const int before = getpriority(PRIO_PROCESS, 0);
+   /* as the context's worker, which makes the rings: they don't inherit its class */
+   pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+   ring(100, 0, true, 0);
+   ring(101, 4096, false, 10);
+   if (device(3)) {
+      printf("test setup: no device\n");
+      return BROKEN;
+   }
+   check(class_settles("vkr-ring-", QOS_CLASS_USER_INITIATED, 1), "an app's ring runs at user-initiated");
+   check(class_settles("vkr-ring-", QOS_CLASS_DEFAULT, 1), "a ring with nice 10 stays at default");
+   check(class_settles("vkr-ringmon-", QOS_CLASS_USER_INITIATED, 1), "the ring monitor runs at user-initiated");
+   check(class_settles("vkr-queue-", QOS_CLASS_USER_INITIATED, 1), "a queue's sync thread runs at user-initiated");
+   check(getpriority(PRIO_PROCESS, 0) == before, "the nice value leaves the process alone");
+   vkr_context_destroy(ctx);
+   return failures ? FAILED : OK;
+}
+
 static const struct {
    const char *name;
    const char *budget;
@@ -421,6 +487,7 @@ static const struct {
    { "rings", "4" },
    { "queues", "2" },
    { "context-files", NULL },
+   { "priorities", NULL },
 };
 
 int main(int argc, char **argv)
@@ -436,6 +503,8 @@ int main(int argc, char **argv)
          status = queues_case();
       else if (!strcmp(argv[1], "context-files"))
          status = context_files_case();
+      else if (!strcmp(argv[1], "priorities"))
+         status = priorities_case();
       else if (!strcmp(argv[1], "driver")) {
          vkr_init();
          instance();

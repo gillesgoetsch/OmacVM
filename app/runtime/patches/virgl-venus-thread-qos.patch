@@ -1,0 +1,156 @@
+virglrenderer: the Venus threads run at user-initiated
+
+What: the threads that work for a Vulkan app in the VM set their QoS class. A
+context's render worker and fence thread, its rings, the ring monitor and the
+sync thread of each queue run at user-initiated. A ring that comes with a
+positive nice value stays at the default class. vkr no longer calls setpriority
+on macOS.
+Why: they ran at the default class, like the vCPUs and most programs on the
+Mac, so on a busy Mac the app in the VM waited for each of them. With a busy
+loop per core of an Apple silicon Mac WebGL Aquarium in the VM went from 70 to 80 fps
+(medians of 4 and 3 runs in turns, on a KosmicKrisp that copies less per draw).
+On a quiet Mac it stays the same. Not user-interactive like QEMU's main loop,
+which moves the VM's input and part of its sound (ADR 0036): an app that draws
+without a pause must not take its place.
+Mesa sends the nice value of a thread that records and submits nothing but makes
+a pipeline, as the compile threads of games do. setpriority(PRIO_PROCESS, 0) is
+per thread on Linux. On macOS it changes the whole process and only root can set
+it back. In the VM one pipeline from such a thread at nice 10 left QEMU at nice
+10 until its end, and now it stays at 0.
+Upstream: merge request 1737 (open) sets the class of the same threads but the
+ring monitor. main no longer calls setpriority on macOS (5e54bfe) and gives a
+ring with a positive nice value the utility class.
+Tests: Tests/virgl/test-venus-threads.c, contexts and priorities: the class of
+each of the threads, and QEMU's own priority after a ring with nice 10.
+
+diff --git a/server/render_client.c b/server/render_client.c
+index fd88f53..14f6b58 100644
+--- a/server/render_client.c
++++ b/server/render_client.c
+@@ -10,6 +10,7 @@
+ #include "render_context.h"
+ #include "render_server.h"
+ #include "render_worker.h"
++#include "virgl_util.h"
+ #include "vkr_library.h"
+ 
+ /* There is a render_context_record for each worker.
+@@ -97,6 +98,7 @@ static int
+ render_client_worker_thread(void *thread_data)
+ {
+    const struct render_context_args *ctx_args = thread_data;
++   virgl_thread_set_qos(); /* OmacVM (virgl-venus-thread-qos.patch) */
+    return render_context_main(ctx_args) ? 0 : -1;
+ }
+ 
+diff --git a/src/proxy/proxy_context.c b/src/proxy/proxy_context.c
+index e5ce711..7c7d805 100644
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -168,6 +168,7 @@ static int
+ proxy_context_sync_thread(void *arg)
+ {
+    struct proxy_context *ctx = arg;
++   virgl_thread_set_qos(); /* OmacVM (virgl-venus-thread-qos.patch) */
+    struct pollfd poll_fds[2] = {
+       [0] = {
+          .fd = ctx->sync_thread.fence_eventfd,
+diff --git a/src/venus/vkr_context.c b/src/venus/vkr_context.c
+index b35508e..1c7f689 100644
+--- a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
+@@ -854,6 +854,9 @@ vkr_context_ring_monitor_thread(void *arg)
+    char thread_name[16];
+    snprintf(thread_name, ARRAY_SIZE(thread_name), "vkr-ringmon-%d", ctx->ctx_id);
+    u_thread_setname(thread_name);
++   /* OmacVM (virgl-venus-thread-qos.patch): the guest's Mesa ends the app when no sign of
++    * life comes in time */
++   virgl_thread_set_qos();
+ 
+    struct timespec ts;
+    int ret = thrd_busy;
+diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
+index 0569e9b..e9ec388 100644
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -219,6 +219,7 @@ vkr_queue_thread(void *arg)
+ 
+    snprintf(thread_name, ARRAY_SIZE(thread_name), "vkr-queue-%d", ctx->ctx_id);
+    u_thread_setname(thread_name);
++   virgl_thread_set_qos(); /* OmacVM (virgl-venus-thread-qos.patch) */
+ 
+    mtx_lock(&queue->sync_thread.mutex);
+    while (true) {
+diff --git a/src/venus/vkr_ring.c b/src/venus/vkr_ring.c
+index 08669fe..3dde8f1 100644
+--- a/src/venus/vkr_ring.c
++++ b/src/venus/vkr_ring.c
+@@ -255,6 +255,14 @@ vkr_ring_thread(void *arg)
+    u_thread_setname(thread_name);
+    /* OmacVM: this thread dispatches this context's commands only (vkr_context.h) */
+    vkr_dispatching_context = ctx;
++#ifdef __APPLE__
++   /* OmacVM (virgl-venus-thread-qos.patch): the guest sends its app's nice value with the
++    * rings it makes pipelines on. On macOS setpriority changes the whole process and only
++    * root can set it back, so one app started with nice slowed all of QEMU until the VM's
++    * next start. This thread then keeps the default class instead. */
++   if (!ring->prio_valid || ring->prio <= 0)
++      virgl_thread_set_qos();
++#else
+    if (ring->prio_valid && setpriority(PRIO_PROCESS, 0, ring->prio)) {
+ #ifdef DEBUG
+       /* Currently venus doesn't forward the CAP_SYS_NICE request upon forking, so
+@@ -264,6 +272,7 @@ vkr_ring_thread(void *arg)
+       vkr_log("failed to set ring thread priority to %d (%d)", ring->prio, errno);
+ #endif
+    }
++#endif
+ 
+    uint64_t last_submit = vkr_ring_now();
+    uint32_t relax_iter = 0;
+diff --git a/src/virgl_util.c b/src/virgl_util.c
+index be96e74..56df6ad 100644
+--- a/src/virgl_util.c
++++ b/src/virgl_util.c
+@@ -43,6 +43,10 @@
+ #include <sys/stat.h>
+ #endif
+ 
++#ifdef __APPLE__
++#include <pthread/qos.h>
++#endif
++
+ #include "util/os_misc.h"
+ #include "util/u_pointer.h"
+ #include "util/u_string.h"
+@@ -153,6 +157,13 @@ int virgl_thread_budget_used(void)
+    return atomic_load(&virgl_threads_used);
+ }
+ 
++void virgl_thread_set_qos(void)
++{
++#ifdef __APPLE__
++   pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
++#endif
++}
++
+ int virgl_context_budget(int workers)
+ {
+    struct rlimit r;
+diff --git a/src/virgl_util.h b/src/virgl_util.h
+index 305c8d6..b88ca31 100644
+--- a/src/virgl_util.h
++++ b/src/virgl_util.h
+@@ -182,6 +182,12 @@ bool virgl_thread_budget_take(const char *what);
+ void virgl_thread_budget_give(void);
+ int virgl_thread_budget_used(void);
+ 
++/* OmacVM (virgl-venus-thread-qos.patch): the calling thread, one of those above,
++ * runs at user-initiated from now on, as an app in the VM waits for it. That is above the
++ * default class of the vCPUs and most programs on the Mac and below QEMU's main loop and
++ * sound (ADR 0036, 0045). */
++void virgl_thread_set_qos(void);
++
+ /* the Venus contexts that may live at once: at most `workers`, and no more than half of
+  * the open-file limit at 8 files each (sockets, shared memory, fence FIFOs), read at run
+  * time: QEMU raises the soft limit to OPEN_MAX (10240) on macOS */
