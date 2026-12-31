@@ -482,7 +482,7 @@ jobs:
       - name: A newer memory-optimized kernel is built only when asked for
         run: src/tests/kernel-ask.sh
 
-      - name: The memory-optimized kernel's PKGBUILD is written from ALARM's 7.3 (a commented-out source) and from point releases
+      - name: The memory-optimized kernel's PKGBUILD is written from ALARM's 7.3 (a commented-out source) and from point releases; a spinlock patch that does not fit or compile never costs the kernel
         run: src/tests/thp-pkgbuild.sh
 
       - name: An app VM folder's own SSH key is made, found and offered first (a VM copied to another Mac)

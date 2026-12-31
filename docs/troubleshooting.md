@@ -2253,3 +2253,28 @@ were about Parallels, UTM and VMware Fusion, retired in 3.4.0; they are in
   `qemu-main-loop-short-stalls.patch`, `src/cmd/check.sh`; tests
   `app/runtime/Tests/net/test-slirp-close-stall.sh`,
   `test-slirp-udp-stall.sh`, `src/tests/vm-stalls.sh`.
+
+<a name="70-the-vm-crawls-while-other-programs-fill-the-macs-cores"></a>
+
+## 70. The VM crawls while other programs fill the Mac's cores
+
+- **Symptom:** with a build, a render or tests on the Mac, work in the VM takes
+  several times as long and the desktop stutters, much more than sharing the
+  cores explains. Worst with as many vCPUs as the Mac has cores, where it can
+  also happen on a calm Mac.
+- **Cause:** Linux's spinlocks hand a lock over in strict order. When macOS has
+  taken the core from the vCPU that is next, all the others wait for it.
+- **Fix:** the [memory-optimized kernel](features.md) has spinlocks for a VM
+  since the release after 3.9.0. A VM that has the kernel gets them with its
+  next kernel build. To build at once, run Update VM first, then in the VM:
+  `sudo OMACVM_REBUILD_KERNEL=1 bash /usr/local/share/omacvm/kernel/build-thp-kernel.sh "$USER"`,
+  then restart it. That builds Arch Linux ARM's current release, also one you
+  chose Later for.
+- **With another kernel**, fewer vCPUs than the Mac has cores make it rarer.
+- **Check:** `omacvm check`, "VM spinlocks". When it says that the kernel is
+  without them, the end of the last kernel build says why (`grep OmacVM:
+  /home/.omacvm-kernel/build.log`): the patch did not fit that Linux yet.
+- **To compare:** `nopvspin` on the kernel's command line turns them off.
+- **Where:** `src/kernel/linux-arm64-virt-spinlock.patch`,
+  `src/kernel/thp-pkgbuild.py`, [ADR 0081](adr/0081-spinlocks-for-a-vm.md); test
+  `src/tests/thp-pkgbuild.sh`.
