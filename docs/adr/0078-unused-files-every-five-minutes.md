@@ -133,32 +133,40 @@ eighth that stays grows with it.
 
 All on 2026-12-31 on an M5 Max Mac with 36 GB, in a VM with 15 vCPUs and 14 GB
 (Linux 7.4, `lru_gen/enabled` 0x0001, huge pages at `madvise`). Other jobs ran
-on the Mac (load 4 to 18), and each row is one run.
+on the Mac (load 4 to 30), and each column is one run.
 
-The app with this change, file work on xfs (the Linux source unpacked and
-searched, `/usr` read). macOS began to compress the VM within seconds, so ADR
-0059's give-back took 6.7 GB of files first. The steps got the rest:
+File work on xfs (the Linux source unpacked and searched, `/usr` read), once
+with this change and once with the app before it. macOS began to compress the
+VM within seconds both times, so ADR 0059's give-back took 6.7 and 8.1 GB of
+files first. What the VM held on the Mac after that:
 
-| | VM on the Mac | its files | small free blocks |
-|---|---|---|---|
-| 10 minutes after the start | 7.0 GB | 3.6 GB | 568 MB |
-| after the step (1.4 GB of files, compaction 0.3 s) | 5.7 GB | 2.3 GB | 612 MB |
-| after the next step (0.4 GB of files) | 5.5 GB | 2.0 GB | 684 MB |
-| a browser with 16 tabs closed, 3 minutes later | 6.1 GB | 1.3 GB | 2.3 GB |
-| after the step (compaction 0.5 s) | 5.1 GB | 1.3 GB | 1.1 GB |
+| | without | with the change |
+|---|---|---|
+| 10 minutes after the start | 6.6 GB | 7.0 GB |
+| a minute later, with the change after a step | 6.6 GB | 5.7 GB |
+| 3 minutes after a browser with 16 tabs closed | 7.5 GB | 6.1 GB |
+| 40 s later, with the change after a step | 7.5 GB | 5.1 GB |
+
+The first step took 1.4 GB of files (3.6 GB to 2.3 GB) and compacted for 0.3 s,
+the one 5 minutes later 0.4 GB of files. The one after the browser compacted
+2.3 GB in small blocks to 1.1 GB in 0.5 s. Without the change 1.2 GB stayed in
+small blocks. macOS compressed the VM once more there, 11 minutes after the
+start, and the give-back of ADR 0059 took 1.6 GB of files, among them a 400 MB
+file written 3 minutes before.
 
 - **Files in use.** A 400 MB file written 2 minutes before the first of these
-  steps stayed whole, and half of it went at the next one. In the 5 minutes
-  after the first step the VM read 1 MB of files back and had 117 major page
-  faults, against 4 in the 5 minutes before.
+  steps stayed whole, and half of it went at the next one (7 minutes old). In
+  the 5 minutes after the first step the VM read 1 MB of files back and had 117
+  major page faults, against 4 in the 5 minutes before.
 - **Reading files again** that went costs a read from the disk. A search
   through the whole Linux source took 2.2 s then and 0.1 s cached.
 - **Hitches.** 15 threads that wake every millisecond were 4 ms late at worst in
   the minute of the first step and 2.4 ms during the compaction of 0.5 s. In
-  the 40 s around that one the worst was 13.6 ms, 3 s after it. An earlier run
-  without any give-back had 38 ms. In two other runs a page moving at 60 Hz
-  missed no frame during compactions of 0.2 to 0.8 s.
-- **CPU time.** A step with nothing to do takes 17 to 25 ms, so 0.2 to 0.3 s an
+  the 40 s around that one the worst was 13.6 ms, 3 s after it. The run without
+  the change had up to 17 ms at the same places, an earlier one 38 ms. In two
+  other runs a page moving at 60 Hz missed no frame during compactions of 0.2
+  to 0.8 s.
+- **CPU time.** A step with nothing to do takes 17 to 31 ms, so 0.2 to 0.4 s an
   hour. Evicting 2 GB took under 1 s.
 - **What a compaction can't join.** Half of the 1.1 GB left lay beside pages of
   the kernel that can't move. On btrfs a step joined only 2.1 GB to 1.7 GB.
