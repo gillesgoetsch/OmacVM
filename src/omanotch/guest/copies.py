@@ -676,17 +676,19 @@ def restart_and_check(copies, must_answer=()):
     if not shell_up():
         return None
     time.sleep(4)   # the plugins load after the shell answers
-    text = ""
-    logs = sorted((p for p in shell_logs() - before if os.path.exists(p)), key=os.path.getmtime)
+    logs = [p for p in shell_logs() - before if os.path.exists(p)]
     if not logs:
         return LATER   # still the shell from before: it never saw the new files
-    for p in logs[-1:]:
+    # Every one, not only the newest: Omarchy 4.6's restart cover is a
+    # Quickshell too, and its log is written after the shell's.
+    entries = []
+    for p in logs:
         with open(p, errors="replace") as f:
-            text = f.read()
+            entries += log_entries(f.read())
     bad = {}
     for c in copies:
         where = f"/plugins/{os.path.basename(c.dir)}/"
-        lines = [e for e in log_entries(text) if where in e and ERROR.search(e) and "Binding loop" not in e]
+        lines = [e for e in entries if where in e and ERROR.search(e) and "Binding loop" not in e]
         if lines:
             # From the copy's own path on: "Bar.qml[14:-1]: ReferenceError: ..."
             e = " ".join(lines[0].split())
