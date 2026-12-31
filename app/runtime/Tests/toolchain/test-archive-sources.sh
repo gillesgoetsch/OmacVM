@@ -70,5 +70,13 @@ if grep -q '^virgl_url="https://sources.buildroot.net/' "$script" &&
 else
   bad "virglrenderer: the build does not use both sources"
 fi
+# and so has libslirp
+if grep -q '^slirp_url="https://gitlab.freedesktop.org/' "$script" &&
+   grep -q '^slirp_url_2="https://gitlab.com/qemu-project/' "$script" &&
+   grep -q '^obtain_and_verify "libslirp source" "$slirp_url" "$slirp_sha256" "$slirp_archive" "$slirp_url_2"$' "$script"; then
+  ok "libslirp: freedesktop.org, then the QEMU project's mirror"
+else
+  bad "libslirp: the build does not use both sources"
+fi
 ((fail == 0)) || { echo "archive sources: FAILED"; exit 1; }
 echo "archive sources: ok"
