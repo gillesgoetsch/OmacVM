@@ -25,7 +25,7 @@ every request, the Mac's address in the proof, the token read from the user's
 file and never on a command line. The Mac side does not change.
 
 Measured on 31 December 2026 in an OmacVM test VM (Omarchy 4.6.3, 12 vCPUs) on
-an M5 Max with other jobs running (load 9 to 15), against a stand-in for
+an Apple silicon Mac with other jobs running (load 9 to 15), against a stand-in for
 the Bridge that answers at once. Old and new ran in turn, 100 times each for
 `volume +5` and 24 times each for ten in a row. Median of each of the two rounds:
 
