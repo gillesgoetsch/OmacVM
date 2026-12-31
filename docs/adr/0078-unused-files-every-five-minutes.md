@@ -14,7 +14,7 @@ Mac:
 - **The file cache.** MGLRU counts nearly all of it as inactive, so the idle
   step couldn't tell what was in use and left all of it (`act=mglru`). A
   14 GB VM that had unpacked the Linux source, searched it and read `/usr`
-  held 12.9 GB of the Mac's memory (4.2 GB before) and kept it until macOS
+  held 12.6 GB of the Mac's memory (4.1 GB before) and kept it until macOS
   began to compress the VM, which is when 0059's other give-back runs.
 - **Small free blocks.** Free page reporting takes blocks of 256 KiB and up.
   After a browser with 16 tabs closed, 1.5 to 2.4 GB of free memory was in
@@ -39,13 +39,13 @@ older than some age. It does the wrong thing, by the source of Linux 7.3.7 and
 
 Mapped files (programs, libraries) are different. Where the CPU marks used
 pages by itself (`lru_gen/enabled` 0x0003 or 0x0007), opening a generation
-walks the page tables and moves the used ones to the youngest. A VM on Apple
-silicon shows 0x0001. There Linux looks at a mapped page when it is about to
-evict it and keeps it if it was used. In the emulator a file that was mapped
-and touched all the time stayed both ways. Both count only the processes of
-the cgroup that the page belongs to, which is the first one that read it. A
-library that only other cgroups still use goes once and then belongs to the
-one that reads it back.
+walks the page tables and moves the used ones to the youngest. The VM on an M5
+shows 0x0001. There Linux looks at a mapped page when it is about to evict it
+and keeps it if it was used. In the emulator a file that was mapped and touched
+all the time stayed both ways. Both count only the processes of the cgroup that
+the page belongs to, which is the first one that read it. A library that only
+other cgroups still use goes once and then belongs to the one that reads it
+back.
 
 ## Decision
 
@@ -80,24 +80,25 @@ one that reads it back.
   protects without counting them, so the step asks for a sixteenth at a time
   (8 MB or more) and looks again.
 - **So a file goes 5 to 10 minutes after it came into the cache.** Mapped
-  files stay while their cgroup uses them. A file that is only read with `read()` can go although it
-  was read again a moment ago, because a read of a cached page counts up but
-  doesn't move the page. MGLRU mostly passes over files that are read again
-  and again, but it promises that for none. A file that went and came back is
-  counted at the next step and can go at the one after, so it comes from the
-  disk again about once in 10 minutes at most.
+  files stay while their cgroup uses them. A file that is only read with
+  `read()` can go although it was read again a moment ago, because a read of a
+  cached page counts up but doesn't move the page. MGLRU mostly passes over
+  files that are read again and again, but it promises that for none. A file
+  that went and came back is counted at the next step and can go at the one
+  after, so it comes from the disk again about once in 10 minutes at most.
 - **An eighth of the VM always stays as cache**, 1.8 GB of 14 and 6 GB of 48.
   While macOS compresses, ADR 0059's give-back still goes down to 1 GB.
 - **A step starts no eviction after 8 s.** What it doesn't get to is still the
-  oldest at the next one. A 14 GB VM never needed that long. A 48 GB VM with a full
-  cache would take a few steps.
+  oldest at the next one. In the 14 GB VM 2 GB took under 1 s, so a 48 GB VM
+  with a full cache would need 2 or 3 steps.
 - **Compaction in the same step**, when 1/32 of the VM more (448 MB of 14 GB,
-  1.5 GB of 48) is in small blocks than the last compaction left. It has to be relative, because a compaction can
-  leave more than the 256 MB that start one elsewhere, and a fixed limit would
-  compact every time. Still not while the VM waits for memory (PSI), macOS's
-  pressure is above normal, or macOS has compressed min(2 GB, a quarter of the
-  Mac) or more of the VM (`giveback.sh coldcache`). The VM's graphics no
-  longer count there, as compaction doesn't move them.
+  1.5 GB of 48) is in small blocks than the last compaction left. It has to be
+  relative, because a compaction can leave more than the 256 MB that start one
+  elsewhere, and a fixed limit would compact every time. Still not while the VM
+  waits for memory (PSI), macOS's pressure is above normal, or macOS has
+  compressed min(2 GB, a quarter of the Mac) or more of the VM (`giveback.sh
+  coldcache`). The VM's graphics no longer count there, as compaction doesn't
+  move them.
 - **The idle give-back stops** once the VM has answered as the
   memory-optimized kernel. A stock kernel answers `act=stock`. It is asked
   again every 2 hours, as the VM may restart with another one, and keeps the
@@ -125,7 +126,46 @@ at different intervals, with all times a tenth of the ones below:
 
 A shorter step would read files again that someone goes back to every few
 minutes. A longer one holds them longer for nothing: a file nobody reads again
-stays for up to twice the step.
+stays for up to twice the step. A larger VM needs no longer step, because the
+eighth that stays grows with it.
+
+## Measured
+
+All on 2026-12-31 on an M5 Max Mac with 36 GB, in a VM with 15 vCPUs and 14 GB
+(Linux 7.4, `lru_gen/enabled` 0x0001, huge pages at `madvise`). Other jobs ran
+on the Mac (load 4 to 18), and each row is one run.
+
+The app with this change, file work on xfs (the Linux source unpacked and
+searched, `/usr` read). macOS began to compress the VM within seconds, so ADR
+0059's give-back took 6.7 GB of files first. The steps got the rest:
+
+| | VM on the Mac | its files | small free blocks |
+|---|---|---|---|
+| 10 minutes after the start | 7.0 GB | 3.6 GB | 568 MB |
+| after the step (1.4 GB of files, compaction 0.3 s) | 5.7 GB | 2.3 GB | 612 MB |
+| after the next step (0.4 GB of files) | 5.5 GB | 2.0 GB | 684 MB |
+| a browser with 16 tabs closed, 3 minutes later | 6.1 GB | 1.3 GB | 2.3 GB |
+| after the step (compaction 0.5 s) | 5.1 GB | 1.3 GB | 1.1 GB |
+
+- **Files in use.** A 400 MB file written 2 minutes before the first of these
+  steps stayed whole, and half of it went at the next one. In the 5 minutes
+  after the first step the VM read 1 MB of files back and had 117 major page
+  faults, against 4 in the 5 minutes before.
+- **Reading files again** that went costs a read from the disk. A search
+  through the whole Linux source took 2.2 s then and 0.1 s cached.
+- **Hitches.** 15 threads that wake every millisecond were 4 ms late at worst in
+  the minute of the first step and 2.4 ms during the compaction of 0.5 s. In
+  the 40 s around that one the worst was 13.6 ms, 3 s after it. An earlier run
+  without any give-back had 38 ms. In two other runs a page moving at 60 Hz
+  missed no frame during compactions of 0.2 to 0.8 s.
+- **CPU time.** A step with nothing to do takes 17 to 25 ms, so 0.2 to 0.3 s an
+  hour. Evicting 2 GB took under 1 s.
+- **What a compaction can't join.** Half of the 1.1 GB left lay beside pages of
+  the kernel that can't move. On btrfs a step joined only 2.1 GB to 1.7 GB.
+
+Not measured: a VM with 48 GB, where a compaction has three times the memory to
+go through, huge pages at `always` and the stock kernel on a real VM (both only
+in the emulator or the tests), and a Mac that slept in between.
 
 ## Rejected
 
