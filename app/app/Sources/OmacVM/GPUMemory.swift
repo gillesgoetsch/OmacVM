@@ -240,11 +240,11 @@ final class GPUMemoryWatch {
         if missed > 0 { log("OmacVM: the VM's agent answers again (it had not answered \(missed) times in a row)") }
     }
 
-    /// Every 5 s (the only place QEMU's and macOS's numbers are read), before
-    /// the graphics file (a QEMU that writes none still gets its memory
+    /// Every 5 s (the only place QEMU's and macOS's numbers are read), also
+    /// without a graphics file (a QEMU that writes none still gets its memory
     /// back): the footprint after a give-back, and whether macOS is
     /// compressing the VM.
-    private func lookAtMemory() {
+    private func lookAtMemory(graphicsMB: Int) {
         if giveBack.pagesGoBack { qemuKeepsPages() }
         guard let p = HostMemory.process(qemuPID), let c = HostMemory.compressed() else { return }
         let s = MemoryGiveBack.Sample(time: Self.now, footprint: p.footprint, resident: p.resident, compressed: c,
@@ -258,7 +258,7 @@ final class GPUMemoryWatch {
         } else if settling == nil, giveBack.compactAfterDrop(s) {
             compactAfterDrop()
         } else if settling == nil, giveBack.cold(s) {
-            coldStep(s)
+            coldStep(s, graphics: UInt64(max(graphicsMB, 0)) * MemoryGiveBack.mib)
         } else if settling == nil, giveBack.idle(s) {
             idleGiveBack(s)
         }
@@ -336,10 +336,9 @@ final class GPUMemoryWatch {
 
     /// Every 5 minutes: the files the VM has not used for a while and its
     /// scattered free memory (giveback.sh cold; coldcache: only the files).
-    private func coldStep(_ s: MemoryGiveBack.Sample) {
+    private func coldStep(_ s: MemoryGiveBack.Sample, graphics: UInt64) {
         guard let script = MemoryGiveBack.script else { return }
         givingBack = true
-        let graphics = UInt64(max(GPUMemory.read(for: config)?.inUseMB ?? 0, 0)) * MemoryGiveBack.mib
         askVM(giveBack.coldCompacts(s, graphics: graphics) ? "cold" : "coldcache", script, s)
     }
 
@@ -356,11 +355,15 @@ final class GPUMemoryWatch {
             return
         }
         if giveBack.off { return balloonSilent() }
-        guard giveBack.mglru, r.act != "locked" else { return }
+        guard giveBack.mglru else {
+            if known { status.cold = 0; writeStatus() }   // the VM restarted with a stock kernel
+            return
+        }
+        if r.act == "locked" { return }
         if !known { log(MemoryGiveBack.coldLine(r)) }
         if let line = MemoryGiveBack.coldStepLine(r) { log(line) }
         status.cold += 1
-        status.coldMB += r.gotMB + r.compactedMB
+        status.coldMB += r.gotMB
         status.coldAt = Int(Date().timeIntervalSince1970)
         status.coldAct = r.act
         writeStatus()
@@ -503,9 +506,10 @@ final class GPUMemoryWatch {
     }
 
     private func poll() {
-        lookAtMemory()
+        let graphics = GPUMemory.read(for: config)
+        lookAtMemory(graphicsMB: graphics?.inUseMB ?? 0)
         lookAtStalls()
-        guard let m = GPUMemory.read(for: config) else { return }
+        guard let m = graphics else { return }
         // macOS tells only some processes about a warning, one at a time; QEMU
         // also looks for itself once a second and writes what it sees.
         if m.pressure != "normal" { macOSShort(critical: m.pressure == "critical") }
@@ -524,7 +528,7 @@ final class GPUMemoryWatch {
         }
     }
 
-    /// Every 5 s, before the graphics file: a new stall in QEMU's
+    /// Every 5 s, also without a graphics file: a new stall in QEMU's
     /// logs/vm-stalls. One of 10 s or more for memory: a note in the VM (a VM
     /// from before has no such note: one log line, nothing else happens).
     private func lookAtStalls() {

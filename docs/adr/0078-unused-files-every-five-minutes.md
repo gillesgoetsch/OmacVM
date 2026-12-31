@@ -45,22 +45,33 @@ the page tables and moves those used since the last one to the youngest.
 - **One step every 5 minutes** (`giveback.sh cold`), asked by the app's
   existing 5 s look, also while someone works. In each cgroup with 64 MB of
   files or more it
-  1. evicts what the last step wrote down, file pages only,
+  1. evicts as many file pages as the last step wrote down, less what the
+     kernel took by itself since,
   2. opens a new generation, which moves everything not in use into the
      oldest one,
   3. writes down how many pages that one has now.
 
   Pages that come in later queue up behind those, and the kernel evicts from
-  the other end. So the count taken at one step says exactly which pages were
-  there 5 minutes ago, whatever their order. If the kernel opened a generation
-  by itself in between, the count no longer fits. That step then only counts
-  again.
-- **So a file goes 5 to 10 minutes after it came into the cache**, unless
-  something uses it. Mapped files in use stay. Of files read again with
-  `read()`, those read 5 times or more in 5 minutes stay, and MGLRU learns
-  from the ones it had to read again. Any file comes from the disk again at
-  most once in 10 minutes. The newest min(1 GB, an eighth of the VM) of the
-  cache always stays, as while macOS compresses.
+  the other end. So the count taken at one step says which pages were there 5
+  minutes ago. If the kernel opened a generation by itself in between, the
+  count no longer fits, and that step only counts again. The kernel's own
+  reclaim takes the same pages first, so the step takes off what
+  `/proc/vmstat` says went since (`pgsteal_file`). After a drop of the whole
+  cache nothing is left of the count.
+- **What the count can't see.** Files deleted in between leave it too high.
+  The files of an app that closed go to the end of the parent cgroup's queue
+  that is evicted first. In both cases as many newer pages can go early, and
+  they are read from the disk once more. The kernel also passes over pages it
+  protects without counting them, so the step asks for a sixteenth at a time
+  (8 MB or more) and looks again. It can go too far by one such part at most.
+- **So a file goes 5 to 10 minutes after it came into the cache.** Mapped
+  files in use stay. A file that is only read with `read()` can go although it
+  was read again a moment ago, because a read of a cached page counts up but
+  doesn't move the page. MGLRU keeps those read 5 times or more and learns from
+  the ones it had to read again. A file that went and came back is counted at
+  the next step and can go at the one after, so it comes from the disk again
+  about once in 10 minutes at most. At least min(1 GB, an eighth of the VM) of
+  the cache always stays, as while macOS compresses.
 - **Compaction in the same step**, when 512 MB more is in small blocks than
   the last compaction left. It has to be relative, because a compaction can
   leave more than the 256 MB that start one elsewhere, and a fixed limit would
@@ -72,8 +83,9 @@ the page tables and moves those used since the last one to the youngest.
   memory-optimized kernel. A stock kernel answers `act=stock`. It is asked
   again every 2 hours, as the VM may restart with another one, and keeps the
   idle give-back.
-- **If the file is missing or has another format**, the VM answers
-  `act=nogens`, no command goes to the kernel and only the compaction runs.
+- **If the file is missing, has another format or takes no commands**, the VM
+  answers `act=nogens` and only the compaction runs. The step reads the file
+  again after each command and stops at the first line it doesn't know.
 - **What shows**: a line in qemu.log once the kernel is known and one for each
   step that gave back 256 MB or more; `cold=`, `cold_mb=`, `cold_at=` and
   `cold_act=` in `logs/memory-giveback`; and `omacvm check`'s "VM memory"

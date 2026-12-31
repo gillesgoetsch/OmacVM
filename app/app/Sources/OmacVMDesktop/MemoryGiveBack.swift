@@ -310,6 +310,7 @@ public struct MemoryGiveBack: Sendable {
         case "cold", "nogens", "killed": mglru = true
         default: break
         }
+        if r?.compaction == "ran" { compactDue = false }
     }
 
     /// Whether a give-back for `trigger` may start now. A retry of
@@ -600,8 +601,8 @@ public struct MemoryGiveBack: Sendable {
         public var idle = 0
         public var idleMB = 0
         public var idleAt = 0
-        /// The `cold` step: how many this run, what they brought back by the
-        /// VM's own count, the last one and its answer.
+        /// The `cold` step: how many this run, the files they let go of by
+        /// the VM's own count, the last one and its answer.
         public var cold = 0
         public var coldMB = 0
         public var coldAt = 0

@@ -100,9 +100,9 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
   act=cold; keep=$(( total / 8 )); [ "$keep" -le 1024 ] || keep=1024   # this much cache always stays
   case $(cat "$R/sys/kernel/mm/lru_gen/enabled" 2>/dev/null) in
     ''|0x0000) act=stock ;;
-    *) steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v out="${OMACVM_GIVEBACK_OUT:-$GEN}" -v seen="$R/run/omacvm-giveback.seen" \
+    *) steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v sink="${OMACVM_GIVEBACK_TELL:-cat > '$GEN'}" -v seen="$R/run/omacvm-giveback.seen" -v stat="$R/proc/vmstat" \
          -v age=$(( A * 1000 )) -v mb=$(( 1048576 / pg )) -v room=$(( (before - keep) * 1048576 / pg )) '
-      function look(l, a, n, c, id, ok) {   # reads the file; 0 for any line the kernel docs do not have
+      function look(l, a, n, c, id, ok) {   # reads the file; any line the kernel docs do not have ends it all
         split("", young); split("", first); split("", all); split("", f)
         while ((getline l < gen) > 0) {
           n = split(l, a, " "); ok = 0
@@ -113,35 +113,43 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
             young[id] = a[1]; ms[id] = a[2]; f[id, a[1]] = a[4]; all[id] += a[4]; ok = 1
           } else break
         }
-        close(gen); return ok
+        close(gen); if (!ok) { print "nogens"; exit }
       }
-      function tell(cmd) { print cmd >> out; close(out) }
+      function tell(cmd) { print cmd | sink; close(sink) }
+      function gone(l, a, n) {   # file pages the kernel took so far; a drop of the whole cache counts as more than there are
+        while ((getline l < stat) > 0) { split(l, a, " "); n += a[1] == "pgsteal_file" ? a[2] : a[1] == "drop_pagecache" ? a[2] * 1e9 : 0 }
+        close(stat); return n + 0
+      }
       BEGIN {
         PROCINFO["NONFATAL"] = 1   # gawk goes on when the kernel refuses a command
-        if (!look()) { print "nogens"; exit }
-        while ((getline l < seen) > 0) had[++h] = l
-        close(seen); printf "" > seen
+        look()
+        while ((getline l < seen) > 0) if (split(l, a, " ") == 1) base = l; else had[++h] = l
+        close(seen); printf "" > seen; lost = gone() - base
         for (i = 1; i <= h; i++) {
-          split(had[i], a, " "); id = a[1] " " a[2]; s = a[4]; k = a[5]
+          split(had[i], a, " "); id = a[1] " " a[2]; s = a[4]
+          k = a[5] - lost   # the kernel takes the oldest first too, and new pages may have come in their place
           if (young[id] != a[3]) continue   # the kernel opened a generation itself: the number no longer fits
-          if (ms[id] < age) { print had[i] > seen; keep[id]; continue }
+          if (ms[id] < age) { print id, a[3], s, k > seen; keep[id]; continue }
+          for (g = first[id]; g < s; g++) if (f[id, g] > 0) k = 0   # new pages below it would go first
           while (k > 0 && room > 0) {
             n = int(k / 16); if (n < 8 * mb) n = 8 * mb; if (n > k) n = k; if (n > room) n = room
-            was = f[id, s]; tell("- " id " " s " 0 " n)
-            if (!look() || (was -= f[id, s]) <= 0) break
+            was = f[id, s]; tell("- " id " " s " 0 " n); look()
+            if ((was -= f[id, s]) <= 0) break
             k -= was; room -= was; steps++
           }
         }
-        for (id in young) if (all[id] >= 64 * mb && !(id in keep)) { tell("+ " id " " young[id]); new[id] = young[id] + 1 }
-        look()
-        for (id in new) if (young[id] == new[id]) for (s = first[id]; s <= young[id] - 2; s++) if (f[id, s] > 0) {
-          print id, young[id], s, f[id, s] > seen; break
+        for (id in young) if (all[id] >= 64 * mb && !(id in keep)) { tell("+ " id " " young[id]); new[id] = young[id] + 1; asked = 1 }
+        if (asked) look()
+        for (id in new) if (young[id] == new[id]) {
+          asked = 0
+          for (s = first[id]; s <= young[id] - 2; s++) if (f[id, s] > 0) { print id, young[id], s, f[id, s] > seen; break }
         }
-        print steps + 0
+        if (asked) { print "nogens"; exit }   # not one new generation: the kernel does not take the commands
+        print gone() > seen; print steps + 0
       }' 2>/dev/null)
       case $steps in ''|*[!0-9]*) act=${steps:-killed}; steps=0 ;; esac
       # Compaction leaves some small blocks each time, so it is due again when 512 MB more are there than it left.
-      sf=$(small); sf=${sf:-0}; sfa=$sf; left=$(cat "$LEFT" 2>/dev/null); case $left in ''|*[!0-9]*) left=0 ;; esac
+      sf=$(small); sf=${sf:-0}; sfa=$sf; psi=$(avg10 memory); left=$(cat "$LEFT" 2>/dev/null); case $left in ''|*[!0-9]*) left=0 ;; esac
       [ "$left" -le "$sf" ] || { left=$sf; echo "$left" > "$LEFT"; }
       due=$(( left + 512 )) ;;
   esac
