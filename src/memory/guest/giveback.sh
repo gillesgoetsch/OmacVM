@@ -16,7 +16,7 @@
 # macOS compresses, min(2 GB, a quarter) when idle. Never programs' memory,
 # zram, swap or the balloon. The memory-optimized kernel (MGLRU) counts nearly
 # all of its cache as inactive, so idle leaves its cache alone (act=mglru).
-# cold (ADR 0078): MGLRU keeps the cache of each cgroup in up to 4 generations
+# cold (ADR 0080): MGLRU keeps the cache of each cgroup in up to 4 generations
 # (/sys/kernel/debug/lru_gen). Their age doesn't say when a file was read, as
 # a file just read goes into the oldest one. So each step opens a new
 # generation, which moves all files nothing uses into the oldest, and writes

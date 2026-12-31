@@ -1,4 +1,4 @@
-# 0078: On the memory-optimized kernel the VM gives back unused files every 5 minutes
+# 0080: On the memory-optimized kernel the VM gives back unused files every 5 minutes
 
 Status: accepted, built (`memory-cold-cache`), no setting. Only for VMs with
 the memory-optimized kernel (MGLRU). Every other VM keeps the idle give-back

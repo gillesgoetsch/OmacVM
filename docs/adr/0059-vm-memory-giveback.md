@@ -8,7 +8,7 @@ so in 3.2.11 it was off and the warning's drop worked as in 3.2.10 (below,
 compacts its free memory and gives back when it is idle (below, "3.2.18:
 compaction, and a give-back when the VM is idle"). On the memory-optimized
 kernel the idle give-back is replaced by
-[0078](0078-unused-files-every-five-minutes.md). Notes, the spike and the
+[0080](0080-unused-files-every-five-minutes.md). Notes, the spike and the
 reviews: work/tracks/vm-memory-giveback.md, work/tracks/vm-memory-gap.md,
 work/tracks/vm-memory.md. Sizes are binary (1 GB = 1024 MB), as the app,
 Activity Monitor and `top` show them.

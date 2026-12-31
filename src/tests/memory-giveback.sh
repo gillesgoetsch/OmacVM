@@ -191,7 +191,7 @@ echo 0x0000 > "$T/g/sys/kernel/mm/lru_gen/enabled"; echo keep > "$T/g/proc/sys/v
 expect "  MGLRU built in but off: as the stock kernel" "reclaim" "$(key "$(run "$T/g" idle)" act)"
 
 # cold: MGLRU's debugfs file as Linux 7.3.7 and 7.4 write it. "kernel" does what Linux does with a command to it (tried
-# on a real one, ADR 0078): "+" opens a generation and folds the oldest of four into the next, "-" takes file pages, oldest
+# on a real one, ADR 0080): "+" opens a generation and folds the oldest of four into the next, "-" takes file pages, oldest
 # generation first, and counts them. With DIR/deaf it refuses, with DIR/odd the file has another format from then on,
 # with DIR/slow an eviction takes a second.
 cat > "$T/bin/kernel" <<'SH'

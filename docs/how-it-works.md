@@ -94,7 +94,7 @@ Gestures, `notchcast` in the VM.
   kept holding them until the VM stopped (ADR 0059). An idle VM gives back
   files it has not used lately. With the memory-optimized kernel it does so
   every 5 minutes, also while you work: what nothing used for 5 to 10 minutes
-  goes (ADR 0078).
+  goes (ADR 0080).
 
 ## The wallpaper
 
