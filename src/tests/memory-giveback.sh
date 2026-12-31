@@ -192,10 +192,12 @@ expect "  MGLRU built in but off: as the stock kernel" "reclaim" "$(key "$(run "
 
 # cold: MGLRU's debugfs file as Linux 7.3.7 and 7.4 write it. "kernel" does what Linux does with a command to it (tried
 # on a real one, ADR 0078): "+" opens a generation and folds the oldest of four into the next, "-" takes file pages, oldest
-# generation first, and counts them. With DIR/deaf it refuses, with DIR/odd the file has another format from then on.
+# generation first, and counts them. With DIR/deaf it refuses, with DIR/odd the file has another format from then on,
+# with DIR/slow an eviction takes a second.
 cat > "$T/bin/kernel" <<'SH'
 #!/bin/bash
 read -r cmd; echo "$cmd" >> "$1/told"; [[ ! -e $1/deaf ]] || exit 1
+[[ ! -e $1/slow || $cmd != -* ]] || sleep 1
 awk -v cmd="$cmd" -v stat="$1/took" '
   function flush(i) {
     if (hit && c[1] == "+" && c[4] == seq[n]) {
@@ -225,12 +227,12 @@ gens() {   # ID FILE_MB: a cgroup with 4 generations, all its file pages in the 
   printf 'memcg %d /user.slice/app %d.scope\n node     0\n' "$1" "$1"
   printf ' %10d %10d %10d  %10d \n' 4 900000 10 "$(mb "$2")" 5 600000 10 0 6 300000 10 0 7 20000 10 0
 }
-mkcold() {   # DIR [CACHE_MB]
-  rm -rf "$1"; mkroot "$1" 0 "${2:-12700}"; mkdir -p "$1/sys/kernel/mm/lru_gen" "$1/sys/kernel/debug"
+mkcold() {   # DIR [CACHE_MB] [VM_MB]
+  rm -rf "$1"; mkroot "$1" 0 "${2:-12700}"; sed -i.bak "s/^MemTotal:.*/MemTotal: $(( ${3:-14336} * 1024 )) kB/" "$1/proc/meminfo"; mkdir -p "$1/sys/kernel/mm/lru_gen" "$1/sys/kernel/debug"
   echo 0x0007 > "$1/sys/kernel/mm/lru_gen/enabled"; printf 'pgsteal_file 1234\ndrop_pagecache 2\n' >> "$1/proc/vmstat"
-  { gens 1 3200; gens 2 900; gens 3 63; } > "$1/sys/kernel/debug/lru_gen"; : > "$1/told"
+  { gens 1 3200; gens 2 900; gens 3 50; } > "$1/sys/kernel/debug/lru_gen"; : > "$1/told"
 }
-cold() { OMACVM_GIVEBACK_TELL="kernel '$1'" run "$1" "${2:-cold}"; }
+cold() { OMACVM_GIVEBACK_TELL="kernel '$1'" run "$1" "${2:-cold}" 0 "${3:-25}"; }   # DIR [MODE] [BUDGET]
 gen() {   # DIR AWK_PROGRAM: change the lines of the generations (cg: the cgroup)
   awk '$1 == "memcg" { cg = $2 } NF == 4 && $1 != "memcg" { '"$2"' } { print }' "$1/sys/kernel/debug/lru_gen" > "$1/new" && cat "$1/new" > "$1/sys/kernel/debug/lru_gen"
 }
@@ -239,36 +241,49 @@ files() { awk -v m="$(mb 1)" '$1 == "memcg" { if (s != "") printf "%d ", s / m; 
 started() { mkcold "$@"; cold "$1" > /dev/null; later "$1"; }   # one step 5 minutes ago
 mkcold "$T/m"
 out=$(cold "$T/m")
-expect "cold, the first step: a generation for each cgroup with 64 MB of files or more, also right after one the kernel opened; nothing goes" \
-  "cold + 1 0 7 + 2 0 7 3200 900 63" "$(key "$out" act) $(tr '\n' ' ' < "$T/m/told")$(files "$T/m")"
+expect "cold, the first step: a generation for each cgroup with 1/256 of the VM in files (56 MB of 14 GB), also right after one the kernel opened; nothing goes" \
+  "cold + 1 0 7 + 2 0 7 3200 900 50" "$(key "$out" act) $(tr '\n' ' ' < "$T/m/told")$(files "$T/m")"
 expect "  1191 MB in small blocks: one compaction, and what it left" "1 ran 1191" "$(cm "$T/m") $(key "$out" cpt) $(cat "$T/m/run/omacvm-giveback.left")"
 later "$T/m"; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 700)"'; if (cg == 3 && $1 == 4) $4 += '"$(mb 100)"
 out=$(cold "$T/m")
-expect "  5 minutes later exactly those files go, not the 700 MB that came in since" "cold 700 0 163" "$(key "$out" act) $(files "$T/m")"
+expect "  5 minutes later exactly those files go, not the 700 MB that came in since" "cold 700 0 150" "$(key "$out" act) $(files "$T/m")"
 expect "  1/16 at a time, file pages only" "- 1 0 5 0 $(mb 200)" "$(head -1 "$T/m/told")"
 expect "  memory.reclaim and drop_caches not written" "|0" "$(cat "$T/m/sys/fs/cgroup/memory.reclaim")|$(cat "$T/m/proc/sys/vm/drop_caches")"
 : > "$T/m/told"; out=$(cold "$T/m"); later "$T/m"; cold "$T/m" > /dev/null
 expect "  asked before the 5 minutes are over: nothing; the next one goes on where it was" "cold 0 0 0 0" "$(key "$out" act) $(key "$out" steps) $(files "$T/m")"
 started "$T/m"; taken "$T/m" "$(mb 1000)"; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 500)"
 cold "$T/m" > /dev/null
-expect "  the kernel took 1000 MB itself meanwhile, the oldest first: so many fewer go" "1500 900 63" "$(files "$T/m")"
+expect "  the kernel took 1000 MB itself meanwhile, the oldest first: so many fewer go" "1500 900 50" "$(files "$T/m")"
 started "$T/m"; sed -i.bak 's/^drop_pagecache.*/drop_pagecache 3/' "$T/m/proc/vmstat"; cold "$T/m" > /dev/null
-expect "  the cache was dropped meanwhile: what is there came in since, and stays" "3200 900 63" "$(files "$T/m")"
+expect "  the cache was dropped meanwhile: what is there came in since, and stays" "3200 900 50" "$(files "$T/m")"
 started "$T/m"; gen "$T/m" 'if (cg == 1) $1++'; cold "$T/m" > /dev/null
-expect "  the kernel opened a generation itself: that cgroup waits for the next step" "3200 0 63" "$(files "$T/m")"
+expect "  the kernel opened a generation itself: that cgroup waits for the next step" "3200 0 50" "$(files "$T/m")"
 started "$T/m"; gen "$T/m" 'if (cg == 1 && $1 == 6) $4 = '"$(mb 3200)"'; if (cg == 1 && $1 == 5) $4 = '"$(mb 90)"
 sed -i.bak 's/^1 0 8 5 /1 0 8 6 /' "$T/m/run/omacvm-giveback.seen"; cold "$T/m" > /dev/null
-expect "  new files in a generation below the counted one: the kernel would take them first, so nothing goes" "3290 0 63" "$(files "$T/m")"
+expect "  new files in a generation below the counted one: the kernel would take them first, so nothing goes" "3290 0 50" "$(files "$T/m")"
+zones() {   # DIR MB: files in the lower memory zone, 5 GB in the upper, a zone without memory above
+  printf 'Node 0, zone      DMA\n  per-node stats\n      nr_inactive_file 99\n  pages free     8364\n      nr_zone_inactive_file %d\n      nr_zone_active_file 0\nNode 0, zone   Normal\n      nr_zone_inactive_file %d\nNode 0, zone  Movable\n  pages free     0\n' \
+    "$(mb "$2")" "$(mb 5000)" > "$1/proc/zoneinfo"
+}
+started "$T/m"; zones "$T/m" 1000; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 700)"; cold "$T/m" > /dev/null
+expect "  new files and 1000 MB in the lower memory zone, which the kernel empties last: these wait, so no new ones go" "1700 0 50" "$(files "$T/m")"
+started "$T/m"; zones "$T/m" 1000; gen "$T/m" 'if (cg == 1 && $1 == 5) $4 += '"$(mb 100)"; cold "$T/m" > /dev/null
+expect "  under an eighth of that is new: not worth waiting for" "100 0 50" "$(files "$T/m")"
 started "$T/m" 3500; cold "$T/m" > /dev/null
-expect "  1 GB of file cache always stays (an eighth of a small VM)" "724 900 63" "$(files "$T/m")"
+expect "  an eighth of the VM always stays as cache (1.8 GB of 14)" "1492 900 50" "$(files "$T/m")"
+started "$T/m" 8000 49152; out=$(cold "$T/m")
+expect "a VM with 48 GB: 6 GB stay, and under 1.5 GB in small blocks no compaction" "1344 900 50 small" "$(files "$T/m") $(key "$out" cpt)"
+started "$T/m"; touch "$T/m/slow"; out=$(cold "$T/m" cold 19); some=$(files "$T/m"); rm "$T/m/slow"; later "$T/m"; cold "$T/m" > /dev/null
+expect "  no time for all of them: the step ends in order, and the next one takes the rest" "cold yes 0 0 50" \
+  "$(key "$out" act) $([[ $some != "3200 900 50" && $some != "0 0 50" ]] && echo yes) $(files "$T/m")"
 mkcold "$T/m"; cold "$T/m" > /dev/null; echo keep > "$T/m/proc/sys/vm/compact_memory"
-expect "the next compaction: not under 512 MB more than the last one left" "small keep" "$(key "$(cold "$T/m")" cpt) $(cm "$T/m")"
+expect "the next compaction: not before 1/32 of the VM (448 MB) more than the last one left" "small keep" "$(key "$(cold "$T/m")" cpt) $(cm "$T/m")"
 echo 600 > "$T/m/run/omacvm-giveback.left"
-expect "  512 MB more than it left: again" "ran 1" "$(key "$(cold "$T/m")" cpt) $(cm "$T/m")"
+expect "  that much more than it left: again" "ran 1" "$(key "$(cold "$T/m")" cpt) $(cm "$T/m")"
 echo 5000 > "$T/m/run/omacvm-giveback.left"
 expect "  less than it left (the blocks joined by themselves): counted from there" "small 1191" "$(key "$(cold "$T/m")" cpt) $(cat "$T/m/run/omacvm-giveback.left")"
 started "$T/m"; rm "$T/m/run/omacvm-giveback.left"; echo keep > "$T/m/proc/sys/vm/compact_memory"
-expect "coldcache (macOS compresses the VM): the files, no compaction" "cold skip keep 0 0 63" \
+expect "coldcache (macOS compresses the VM): the files, no compaction" "cold skip keep 0 0 50" \
   "$(out=$(cold "$T/m" coldcache); echo "$(key "$out" act) $(key "$out" cpt) $(cm "$T/m") $(files "$T/m")")"
 for bad in "      7     300000         10          0          0 " "      7     300000         10          0x" "memcg one /x" " node 0 1" ""; do
   mkcold "$T/m"; if [[ -n $bad ]]; then echo "$bad" >> "$T/m/sys/kernel/debug/lru_gen"; else rm "$T/m/sys/kernel/debug/lru_gen"; fi
@@ -279,7 +294,7 @@ done
 started "$T/m"; touch "$T/m/odd"
 expect "  another format after the first command: no second one" "nogens 1" "$(key "$(cold "$T/m")" act) $(wc -l < "$T/m/told" | tr -d ' ')"
 mkcold "$T/m"; touch "$T/m/deaf"
-expect "  the kernel refuses the commands" "nogens 3200 900 63" "$(key "$(cold "$T/m")" act) $(files "$T/m")"
+expect "  the kernel refuses the commands" "nogens 3200 900 50" "$(key "$(cold "$T/m")" act) $(files "$T/m")"
 mkcold "$T/m"; echo 0x0000 > "$T/m/sys/kernel/mm/lru_gen/enabled"
 expect "  MGLRU off, or a stock kernel without it: nothing" "stock 0 keep stock" \
   "$(key "$(cold "$T/m")" act) $(wc -c < "$T/m/told" | tr -d ' ') $(cm "$T/m") $(rm -r "$T/m/sys/kernel"; key "$(cold "$T/m")" act)"

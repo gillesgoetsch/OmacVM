@@ -65,9 +65,9 @@ import Foundation
 /// On the memory-optimized kernel (MGLRU) the `cold` step replaces the idle
 /// give-back: every 5 minutes, also while someone works, the VM gives back the
 /// files nothing read for 5 to 10 minutes, and compacts its free memory when
-/// 512 MB more than last time is in small blocks (giveback.sh cold). It frees
-/// only what the VM does not use, so it has no gap to the others, and they
-/// have none to it.
+/// 1/32 of the VM more than last time is in small blocks (giveback.sh cold).
+/// It frees only what the VM does not use, so it has no gap to the others, and
+/// they have none to it.
 /// Foundation only: `swift run desktop-tests`.
 public struct MemoryGiveBack: Sendable {
     public static let mib: UInt64 = 1 << 20

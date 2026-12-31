@@ -37,14 +37,18 @@ older than some age. It does the wrong thing, by the source of Linux 7.3.7 and
   gets older than about 80 s. After its first round that eviction did nothing
   more.
 
-Mapped files (programs, libraries) are different. Opening a generation walks
-the page tables and moves those used since the last one to the youngest.
+Mapped files (programs, libraries) are different. Where the CPU marks used
+pages by itself (`lru_gen/enabled` 0x0003 or 0x0007), opening a generation
+walks the page tables and moves the used ones to the youngest. A VM on Apple
+silicon shows 0x0001. There Linux looks at a mapped page when it is about to
+evict it and keeps it if it was used. In the emulator a file that was mapped
+and touched all the time stayed both ways.
 
 ## Decision
 
 - **One step every 5 minutes** (`giveback.sh cold`), asked by the app's
-  existing 5 s look, also while someone works. In each cgroup with 64 MB of
-  files or more it
+  existing 5 s look, also while someone works. In each cgroup with 1/256 of
+  the VM or more in files it
   1. evicts as many file pages as the last step wrote down, less what the
      kernel took by itself since,
   2. opens a new generation, which moves everything not in use into the
@@ -58,22 +62,34 @@ the page tables and moves those used since the last one to the youngest.
   reclaim takes the same pages first, so the step takes off what
   `/proc/vmstat` says went since (`pgsteal_file`). After a drop of the whole
   cache nothing is left of the count.
+- **Memory zones.** A VM with more than 3 GB has a lower zone (DMA, 3 GB) and
+  an upper one, each with a queue of its own. The kernel empties the upper one
+  first, new files too, before it takes an old one from the lower. The count
+  covers both. So when new files came in, the step leaves out as many pages as
+  the lower zone has files, and those wait for a step with few new ones (under
+  an eighth of them). While someone reads many new files, up to 3 GB of old
+  ones stay that way.
 - **What the count can't see.** Files deleted in between leave it too high.
   The files of an app that closed go to the end of the parent cgroup's queue
-  that is evicted first. In both cases as many newer pages can go early, and
-  they are read from the disk once more. The kernel also passes over pages it
+  that is evicted first. The kernel moves some pages to a younger generation
+  while it reclaims. In these cases as many newer pages can go early, and they
+  are read from the disk once more. The kernel also passes over pages it
   protects without counting them, so the step asks for a sixteenth at a time
-  (8 MB or more) and looks again. It can go too far by one such part at most.
+  (8 MB or more) and looks again.
 - **So a file goes 5 to 10 minutes after it came into the cache.** Mapped
   files in use stay. A file that is only read with `read()` can go although it
   was read again a moment ago, because a read of a cached page counts up but
-  doesn't move the page. MGLRU keeps those read 5 times or more and learns from
-  the ones it had to read again. A file that went and came back is counted at
-  the next step and can go at the one after, so it comes from the disk again
-  about once in 10 minutes at most. At least min(1 GB, an eighth of the VM) of
-  the cache always stays, as while macOS compresses.
-- **Compaction in the same step**, when 512 MB more is in small blocks than
-  the last compaction left. It has to be relative, because a compaction can
+  doesn't move the page. MGLRU mostly passes over files that are read again
+  and again, but it promises that for none. A file that went and came back is
+  counted at the next step and can go at the one after, so it comes from the
+  disk again about once in 10 minutes at most.
+- **An eighth of the VM always stays as cache**, 1.8 GB of 14 and 6 GB of 48.
+  While macOS compresses, ADR 0059's give-back still goes down to 1 GB.
+- **A step evicts for 8 s at most.** What it doesn't get to is still the oldest
+  at the next one. A 14 GB VM never needed that long. A 48 GB VM with a full
+  cache would take a few steps.
+- **Compaction in the same step**, when 1/32 of the VM more (448 MB of 14 GB,
+  1.5 GB of 48) is in small blocks than the last compaction left. It has to be relative, because a compaction can
   leave more than the 256 MB that start one elsewhere, and a fixed limit would
   compact every time. Still not while the VM waits for memory (PSI), macOS's
   pressure is above normal, or macOS has compressed min(2 GB, a quarter of the
@@ -85,7 +101,7 @@ the page tables and moves those used since the last one to the youngest.
   idle give-back.
 - **If the file is missing, has another format or takes no commands**, the VM
   answers `act=nogens` and only the compaction runs. The step reads the file
-  again after each command and stops at the first line it doesn't know.
+  again after each eviction and stops at the first line it doesn't know.
 - **What shows**: a line in qemu.log once the kernel is known and one for each
   step that gave back 256 MB or more; `cold=`, `cold_mb=`, `cold_at=` and
   `cold_act=` in `logs/memory-giveback`; and `omacvm check`'s "VM memory"

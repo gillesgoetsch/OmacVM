@@ -26,11 +26,11 @@
 # Compaction (idle, cold and compact): free page reporting hands only free
 # blocks of page_reporting_order (256 KiB) and up to QEMU; free memory in
 # smaller blocks stays on the Mac. compact_memory moves pages in use to join
-# them, so it runs only when 256 MB or more is in such blocks (cold: 512 MB
-# more than the last one left) and the VM does not wait for memory (PSI memory
-# some avg10 <= 0.10), at most 10 s (SIGKILL stops it); never while macOS
-# compresses the VM (moving pages makes macOS decompress them: not shown to be
-# safe there, ADR 0059).
+# them, so it runs only when 256 MB or more is in such blocks (cold: 1/32 of
+# the VM more than the last one left) and the VM does not wait for memory (PSI
+# memory some avg10 <= 0.10), at most 10 s (SIGKILL stops it); never while
+# macOS compresses the VM (moving pages makes macOS decompress them: not shown
+# to be safe there, ADR 0059).
 # The whole script stays under 25 s (the app waits 30 s), and only one runs at
 # a time (flock): the VM goes on running it after the app stopped waiting.
 # Linux reports the freed pages to QEMU (free page reporting); QEMU's reclaim
@@ -97,14 +97,16 @@ elif [ "$act" = compressing ] || [ "$act" = idle ]; then
     [ "$act" = refused ] && [ "$mode" = compressing ] && sync && echo 1 > "$R/proc/sys/vm/drop_caches" && act=drop
   fi
 elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
-  act=cold; keep=$(( total / 8 )); [ "$keep" -le 1024 ] || keep=1024   # this much cache always stays
+  # An eighth of the VM always stays as cache.
+  act=cold
   case $(cat "$R/sys/kernel/mm/lru_gen/enabled" 2>/dev/null) in
     ''|0x0000) act=stock ;;
-    *) steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v sink="${OMACVM_GIVEBACK_TELL:-cat > '$GEN'}" -v seen="$R/run/omacvm-giveback.seen" -v stat="$R/proc/vmstat" \
-         -v age=$(( A * 1000 )) -v mb=$(( 1048576 / pg )) -v room=$(( (before - keep) * 1048576 / pg )) '
-      function look(l, a, n, c, id, ok) {   # reads the file; any line the kernel docs do not have ends it all
+    *) steps=$(timeout -s KILL $(( B - 13 )) awk -v gen="$GEN" -v sink="${OMACVM_GIVEBACK_TELL:-cat > '$GEN'}" -v seen="$R/run/omacvm-giveback.seen" -v stat="$R/proc/vmstat" -v zones="$R/proc/zoneinfo" \
+         -v age=$(( A * 1000 )) -v mb=$(( 1048576 / pg )) -v room=$(( (before - total / 8) * 1048576 / pg )) -v least=$(( total * 4096 / pg )) -v secs=$(( B - 17 )) '
+      # Reads the file. Any line the kernel docs do not have ends it all.
+      function look(l, a, n, c, id, ok, r) {
         split("", young); split("", first); split("", all); split("", f)
-        while ((getline l < gen) > 0) {
+        while ((r = (getline l < gen)) > 0) {
           n = split(l, a, " "); ok = 0
           if (a[1] == "memcg" && a[2] ~ /^[0-9]+$/) { c = a[2]; id = "" }
           else if (a[1] == "node" && n == 2 && a[2] ~ /^[0-9]+$/ && c != "") id = c " " a[2]
@@ -113,45 +115,63 @@ elif [ "$act" = cold ] || [ "$act" = coldcache ]; then
             young[id] = a[1]; ms[id] = a[2]; f[id, a[1]] = a[4]; all[id] += a[4]; ok = 1
           } else break
         }
-        close(gen); if (!ok) { print "nogens"; exit }
+        close(gen); if (r || !ok) { print "nogens"; exit }
       }
       function tell(cmd) { print cmd | sink; close(sink) }
-      function gone(l, a, n) {   # file pages the kernel took so far; a drop of the whole cache counts as more than there are
+      # Seconds: srand answers the seed before, which is the time.
+      function now() { srand(); return srand() }
+      # File pages the kernel took so far. A drop of the whole cache counts as more than there are.
+      function gone(l, a, n) {
         while ((getline l < stat) > 0) { split(l, a, " "); n += a[1] == "pgsteal_file" ? a[2] : a[1] == "drop_pagecache" ? a[2] * 1e9 : 0 }
         close(stat); return n + 0
       }
+      # File pages in all memory zones but the top one that has some.
+      function low(l, a, z, c, n) {
+        while ((getline l < zones) > 0) { split(l, a, " "); if (a[1] == "Node") z++; if (a[1] ~ /^nr_zone_(in)?active_file$/) { c[z] += a[2]; n += a[2] } }
+        close(zones); while (z && !c[z]) z--; return n - c[z]
+      }
       BEGIN {
-        PROCINFO["NONFATAL"] = 1   # gawk goes on when the kernel refuses a command
-        look()
+        # gawk goes on when the kernel refuses a command.
+        PROCINFO["NONFATAL"] = 1
+        end = now() + secs; look()
         while ((getline l < seen) > 0) if (split(l, a, " ") == 1) base = l; else had[++h] = l
-        close(seen); printf "" > seen; lost = gone() - base
+        close(seen); printf "" > seen; lost = gone() - base; if (lost < 0) lost = 1e18; d = low()
         for (i = 1; i <= h; i++) {
           split(had[i], a, " "); id = a[1] " " a[2]; s = a[4]
-          k = a[5] - lost   # the kernel takes the oldest first too, and new pages may have come in their place
-          if (young[id] != a[3]) continue   # the kernel opened a generation itself: the number no longer fits
+          # The kernel takes the oldest first too, and new pages may have come in their place.
+          k = a[5] - lost
+          # The kernel opened a generation itself: the number no longer fits.
+          if (young[id] != a[3]) continue
           if (ms[id] < age) { print id, a[3], s, k > seen; keep[id]; continue }
-          for (g = first[id]; g < s; g++) if (f[id, g] > 0) k = 0   # new pages below it would go first
-          while (k > 0 && room > 0) {
+          # New pages below it would go first.
+          for (g = first[id]; g < s; g++) if (f[id, g] > 0) k = 0
+          # An eviction empties the top zone first, new pages too. With more than a few new ones the old in the lower zones wait.
+          if ((f[id, s] - k) * 8 > d) k -= d
+          # What there is no time for is still the oldest at the next step.
+          while (k > 0 && room > 0 && now() < end) {
             n = int(k / 16); if (n < 8 * mb) n = 8 * mb; if (n > k) n = k; if (n > room) n = room
-            was = f[id, s]; tell("- " id " " s " 0 " n); look()
-            if ((was -= f[id, s]) <= 0) break
+            # Out of the generation: taken or, as in use, moved to a younger one. New pages coming in meanwhile hide some.
+            was = f[id, s]; t = gone(); tell("- " id " " s " 0 " n); look(); t = gone() - t
+            if ((was -= f[id, s]) < t) was = t
+            if (was <= 0) break
             k -= was; room -= was; steps++
           }
         }
-        for (id in young) if (all[id] >= 64 * mb && !(id in keep)) { tell("+ " id " " young[id]); new[id] = young[id] + 1; asked = 1 }
+        for (id in young) if (all[id] >= least && !(id in keep)) { tell("+ " id " " young[id]); new[id] = young[id] + 1; asked = 1 }
         if (asked) look()
         for (id in new) if (young[id] == new[id]) {
           asked = 0
           for (s = first[id]; s <= young[id] - 2; s++) if (f[id, s] > 0) { print id, young[id], s, f[id, s] > seen; break }
         }
-        if (asked) { print "nogens"; exit }   # not one new generation: the kernel does not take the commands
+        # Not one new generation: the kernel does not take the commands.
+        if (asked) { print "nogens"; exit }
         print gone() > seen; print steps + 0
       }' 2>/dev/null)
       case $steps in ''|*[!0-9]*) act=${steps:-killed}; steps=0 ;; esac
-      # Compaction leaves some small blocks each time, so it is due again when 512 MB more are there than it left.
+      # Compaction leaves some small blocks each time, so it is due again when 1/32 of the VM more is there than it left.
       sf=$(small); sf=${sf:-0}; sfa=$sf; psi=$(avg10 memory); left=$(cat "$LEFT" 2>/dev/null); case $left in ''|*[!0-9]*) left=0 ;; esac
       [ "$left" -le "$sf" ] || { left=$sf; echo "$left" > "$LEFT"; }
-      due=$(( left + 512 )) ;;
+      due=$(( left + total / 32 )) ;;
   esac
 fi
 case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|cold:cold|cold:nogens|compact:compact)
