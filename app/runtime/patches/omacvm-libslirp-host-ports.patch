@@ -3,14 +3,40 @@ Subject: [PATCH] socket: host loopback only on listed ports
 
 With OMACVM_SLIRP_HOST_PORTS=47811,47830,47831 the guest reaches the
 Mac's 127.0.0.1 only on those TCP ports; anything else on the host
-address is refused. An entry "47830>47930" sends the guest's port 47830
-to the Mac's port 47930: OmacVM's test identity runs its own helpers on
-their own ports, and the guest stays as it is. Applies after the
-try-omarchy libslirp patches.
+address is refused, and so is it on the addresses that mean the Mac
+itself to a socket there (127/8, 0/8, ::1, ::, 127/8 and 0/8 inside an
+IPv6 address, and link-local ones, whose second word macOS reads as the
+interface, so fe80:1::1 is lo0's address). An entry "47830>47930" sends
+the guest's port 47830 to the Mac's port 47930: OmacVM's test identity
+runs its own helpers on their own ports, and the guest stays as it is.
+Applies after the try-omarchy libslirp patches.
 
+libslirp 4.9.6 drops packets to these addresses on its own (8315366b);
+from there on only the link-local ones have to stay here.
+
+Test: test/host-ports-test.c, one of libslirp's own tests, which the
+runtime build runs: host sockets on 127.0.0.1 and ::, a guest that
+sends to each of these addresses on a listed port and on another one,
+TCP and UDP.
+
+--- a/meson.build
++++ b/meson.build
+@@ -297,4 +297,12 @@ if host_system != 'windows'
+     include_directories: ['src'],
+     dependencies: libslirp_deps)
+   test('udp-translation', udp_translation_test)
++
++  host_ports_test = executable('hostportstest', 'test/host-ports-test.c',
++    link_with: [lib],
++    c_args: cargs,
++    link_args: vflag,
++    include_directories: ['src'],
++    dependencies: libslirp_deps)
++  test('host-ports', host_ports_test)
+ endif
 --- a/src/socket.c
 +++ b/src/socket.c
-@@ -973,6 +973,59 @@
+@@ -973,6 +973,80 @@ void sofwdrain(struct socket *so)
          sofcantsendmore(so);
  }
  
@@ -67,14 +93,38 @@ try-omarchy libslirp patches.
 +    return 0;
 +}
 +
++/*
++ * OmacVM: an address that is the host itself for a socket of the host, so the
++ * list above holds for it as for the host address: 127/8 and 0/8, also in an
++ * IPv6 address (mapped or not, so :: and ::1 too), and what never leaves a
++ * link, where macOS reads the interface from the second word (fe80:1::1 is
++ * lo0's address).
++ */
++static bool omacvm_own_addr4(const uint8_t *addr)
++{
++    return addr[0] == 127 || addr[0] == 0;
++}
++
++static bool omacvm_own_addr6(const struct in6_addr *addr)
++{
++    return ((in6_equal_net(addr, &in6addr_any, 96) ||
++             IN6_IS_ADDR_V4MAPPED(addr)) &&
++            omacvm_own_addr4(addr->s6_addr + 12)) ||
++           IN6_IS_ADDR_LINKLOCAL(addr) || IN6_IS_ADDR_MC_LINKLOCAL(addr) ||
++           IN6_IS_ADDR_MC_NODELOCAL(addr);
++}
++
  static bool sotranslate_out4(Slirp *s, struct socket *so, struct sockaddr_in *sin)
  {
      if (!s->disable_dns && so->so_faddr.s_addr == s->vnameserver_addr.s_addr) {
-@@ -982,11 +1035,13 @@
+@@ -981,12 +1055,15 @@ static bool sotranslate_out4(Slirp *s, struct socket *so, struct sockaddr_in *si
+     }
  
      if (so->so_faddr.s_addr == s->vhost_addr.s_addr ||
-         so->so_faddr.s_addr == 0xffffffff) {
+-        so->so_faddr.s_addr == 0xffffffff) {
 -        if (s->disable_host_loopback) {
++        so->so_faddr.s_addr == 0xffffffff ||
++        omacvm_own_addr4((const uint8_t *)&so->so_faddr)) {
 +        uint16_t port = omacvm_host_port(so);
 +        if (s->disable_host_loopback || !port) {
              return false;
@@ -85,11 +135,14 @@ try-omarchy libslirp patches.
      }
  
      return true;
-@@ -1006,11 +1061,13 @@
+@@ -1005,12 +1082,15 @@ static bool sotranslate_out6(Slirp *s, struct socket *so, struct sockaddr_in6 *s
+     }
  
      if (in6_equal_net(&so->so_faddr6, &s->vprefix_addr6, s->vprefix_len) ||
-         in6_equal(&so->so_faddr6, &(struct in6_addr)ALLNODES_MULTICAST)) {
+-        in6_equal(&so->so_faddr6, &(struct in6_addr)ALLNODES_MULTICAST)) {
 -        if (s->disable_host_loopback) {
++        in6_equal(&so->so_faddr6, &(struct in6_addr)ALLNODES_MULTICAST) ||
++        omacvm_own_addr6(&so->so_faddr6)) {
 +        uint16_t port = omacvm_host_port(so);
 +        if (s->disable_host_loopback || !port) {
              return false;
@@ -100,3 +153,258 @@ try-omarchy libslirp patches.
      }
  
      return true;
+--- /dev/null
++++ b/test/host-ports-test.c
+@@ -0,0 +1,252 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/*
++ * OmacVM: with OMACVM_SLIRP_HOST_PORTS the guest reaches the host's loopback
++ * on the listed TCP ports of the host address, and nowhere else: not on
++ * another port, not with UDP and not by the loopback's own addresses. Host
++ * sockets on 127.0.0.1 and :: say what arrived. No VM, no privileges, no
++ * network.
++ */
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++#include "libslirp.h"
++
++static const uint8_t guest_mac[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
++static const uint8_t host_mac[6] = { 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02 };
++static uint16_t guest_port = 40000;
++
++static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque)
++{
++    return (slirp_ssize_t)len;
++}
++static void guest_error(const char *msg, void *opaque)
++{
++    fprintf(stderr, "guest error: %s\n", msg);
++}
++static int64_t clock_get_ns(void *opaque)
++{
++    return 0;
++}
++static void *timer_new_opaque(SlirpTimerId id, void *cb_opaque, void *opaque)
++{
++    static char timer;
++    return &timer;
++}
++static void timer_free(void *timer, void *opaque)
++{
++}
++static void timer_mod(void *timer, int64_t expire, void *opaque)
++{
++}
++static void poll_socket(slirp_os_socket fd, void *opaque)
++{
++}
++static void notify(void *opaque)
++{
++}
++
++static void put16(uint8_t *p, unsigned v)
++{
++    p[0] = v >> 8;
++    p[1] = v;
++}
++
++static uint32_t add16(const uint8_t *p, size_t n, uint32_t sum)
++{
++    for (size_t i = 0; i < n; i++)
++        sum += i & 1 ? p[i] : (uint32_t)p[i] << 8;
++    return sum;
++}
++
++static unsigned fold(uint32_t sum)
++{
++    while (sum >> 16)
++        sum = (sum & 0xffff) + (sum >> 16);
++    return ~sum & 0xffff;
++}
++
++/* The guest's TCP SYN or 5 byte datagram to TO, as an Ethernet frame. */
++static void guest_sends(Slirp *slirp, int family, int type, const char *to,
++                        unsigned port)
++{
++    bool v6 = family == AF_INET6, tcp = type == SOCK_STREAM;
++    size_t addr = v6 ? 16 : 4, head = v6 ? 40 : 20, size = tcp ? 20 : 13;
++    unsigned proto = tcp ? IPPROTO_TCP : IPPROTO_UDP;
++    uint8_t frame[128] = { 0 }, *ip = frame + 14, *data = ip + head;
++    uint8_t *src = ip + (v6 ? 8 : 12), *dst = src + addr;
++
++    memcpy(frame, host_mac, 6);
++    memcpy(frame + 6, guest_mac, 6);
++    put16(frame + 12, v6 ? 0x86dd : 0x0800);
++    inet_pton(family, v6 ? "fec0::15" : "10.0.2.15", src);
++    if (inet_pton(family, to, dst) != 1)
++        abort();
++    if (v6) {
++        ip[0] = 0x60;
++        put16(ip + 4, size);
++        ip[6] = proto;
++        ip[7] = 64;
++    } else {
++        ip[0] = 0x45;
++        put16(ip + 2, head + size);
++        ip[8] = 64;
++        ip[9] = proto;
++        put16(ip + 10, fold(add16(ip, head, 0)));
++    }
++    put16(data, guest_port++);
++    put16(data + 2, port);
++    if (tcp) {
++        data[12] = 5 << 4;
++        data[13] = 2; /* SYN */
++        put16(data + 14, 60000);
++    } else {
++        put16(data + 4, size);
++        memcpy(data + 8, "hello", 5);
++    }
++    put16(data + (tcp ? 16 : 6),
++          fold(add16(data, size, add16(src, 2 * addr, proto + size))));
++    slirp_input(slirp, frame, (int)(14 + head + size));
++}
++
++/* A host socket at *PORT (0: a free one) on 127.0.0.1, or on every IPv6 address
++ * (lo0 has a link-local one too), -1: taken. */
++static int host_socket(int family, int type, unsigned *port)
++{
++    struct sockaddr_storage addr = { 0 };
++    struct sockaddr_in *in = (struct sockaddr_in *)&addr;
++    struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)&addr;
++    bool v6 = family == AF_INET6;
++    socklen_t len = v6 ? sizeof(*in6) : sizeof(*in);
++    int fd = socket(family, type, 0);
++
++    addr.ss_family = family;
++    if (v6) {
++        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &(int){ 1 }, sizeof(int));
++        in6->sin6_port = htons(*port);
++    } else {
++        in->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        in->sin_port = htons(*port);
++    }
++    if (bind(fd, (struct sockaddr *)&addr, len) < 0 ||
++        getsockname(fd, (struct sockaddr *)&addr, &len) < 0 ||
++        (type == SOCK_STREAM && listen(fd, 8) < 0)) {
++        close(fd);
++        return -1;
++    }
++    *port = ntohs(v6 ? in6->sin6_port : in->sin_port);
++    return fd;
++}
++
++/* One port number for TCP and UDP, IPv4 and IPv6: fd[type][family]. */
++static unsigned host_port(int fd[2][2])
++{
++    for (int tries = 0; tries < 100; tries++) {
++        unsigned port = 0;
++        bool ok = true;
++        for (int i = 0; i < 4; i++) {
++            fd[i / 2][i % 2] = host_socket(i % 2 ? AF_INET6 : AF_INET,
++                                           i / 2 ? SOCK_DGRAM : SOCK_STREAM, &port);
++            ok &= fd[i / 2][i % 2] >= 0;
++        }
++        if (ok)
++            return port;
++        for (int i = 0; i < 4; i++)
++            close(fd[i / 2][i % 2]);
++    }
++    fprintf(stderr, "no free host port\n");
++    exit(1);
++}
++
++/* Takes what arrived at the host socket within MS. */
++static bool arrived(int fd, int type, int ms)
++{
++    struct pollfd p = { .fd = fd, .events = POLLIN };
++    char buf[16];
++
++    if (poll(&p, 1, ms) <= 0)
++        return false;
++    if (type == SOCK_STREAM)
++        close(accept(fd, NULL, NULL));
++    else
++        (void)!recv(fd, buf, sizeof(buf), 0);
++    return true;
++}
++
++int main(void)
++{
++    static const char *const own4[] = { "127.0.0.1", "0.0.0.0" };
++    static const char *const own6[] = { "::1", "::", "::ffff:127.0.0.1",
++                                        "::ffff:0.0.0.0", "::127.0.0.1",
++                                        /* on macOS: scoped to lo0 */
++                                        "fe80:1::1", "ff01:1::1", "ff02:1::1" };
++    SlirpConfig config = { .version = 6, .in_enabled = true,
++                           .in6_enabled = true, .vprefix_len = 64 };
++    static const struct SlirpCb callbacks = {
++        .send_packet = send_packet,
++        .guest_error = guest_error,
++        .clock_get_ns = clock_get_ns,
++        .timer_new_opaque = timer_new_opaque,
++        .timer_free = timer_free,
++        .timer_mod = timer_mod,
++        .register_poll_socket = poll_socket,
++        .unregister_poll_socket = poll_socket,
++        .notify = notify,
++    };
++    int fd[2][2][2]; /* a listed port and another, TCP and UDP, v4 and v6 */
++    unsigned port[2];
++    char list[16];
++    int bad = 0;
++    Slirp *slirp;
++
++    inet_pton(AF_INET, "10.0.2.0", &config.vnetwork);
++    inet_pton(AF_INET, "255.255.255.0", &config.vnetmask);
++    inet_pton(AF_INET, "10.0.2.2", &config.vhost);
++    inet_pton(AF_INET, "10.0.2.15", &config.vdhcp_start);
++    inet_pton(AF_INET, "10.0.2.3", &config.vnameserver);
++    inet_pton(AF_INET6, "fec0::", &config.vprefix_addr6);
++    inet_pton(AF_INET6, "fec0::2", &config.vhost6);
++    inet_pton(AF_INET6, "fec0::3", &config.vnameserver6);
++    port[0] = host_port(fd[0]);
++    port[1] = host_port(fd[1]);
++    snprintf(list, sizeof(list), "%u", port[0]);
++    setenv("OMACVM_SLIRP_HOST_PORTS", list, 1);
++    slirp = slirp_new(&config, &callbacks, NULL);
++    if (!slirp)
++        return 1;
++
++#define CASE(family, to, other, want)                                         \
++    do {                                                                      \
++        bool got;                                                             \
++        guest_sends(slirp, family, type, to, port[other]);                    \
++        got = arrived(fd[other][udp][family == AF_INET6], type,               \
++                      (want) ? 5000 : 100) ||                                 \
++              arrived(fd[other][udp][family != AF_INET6], type, 0);           \
++        printf("%s %s, %s port: %s%s\n", udp ? "udp" : "tcp", to,             \
++               other ? "another" : "a listed", got ? "reached" : "refused",   \
++               got == (want) ? "" : " (WRONG)");                              \
++        bad += got != (want);                                                 \
++    } while (0)
++
++    for (int udp = 0; udp < 2; udp++) {
++        int type = udp ? SOCK_DGRAM : SOCK_STREAM;
++        CASE(AF_INET, "10.0.2.2", 0, !udp);
++        CASE(AF_INET, "10.0.2.2", 1, false);
++        CASE(AF_INET6, "fec0::2", 0, !udp);
++        CASE(AF_INET6, "fec0::2", 1, false);
++        for (size_t i = 0; i < sizeof(own4) / sizeof(own4[0]); i++)
++            CASE(AF_INET, own4[i], 1, false);
++        for (size_t i = 0; i < sizeof(own6) / sizeof(own6[0]); i++)
++            CASE(AF_INET6, own6[i], 1, false);
++    }
++    slirp_cleanup(slirp);
++    printf("%d wrong\n", bad);
++    return bad ? 1 : 0;
++}

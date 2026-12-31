@@ -451,7 +451,9 @@ the VM's SSH on `127.0.0.1:<port>`.
 
 - The VM reaches only three of the Mac's local ports through `10.0.2.2`:
   47811 (Omanotch), 47830 (Gestures) and 47831 (Bridge). Everything else the Mac runs on
-  127.0.0.1 (dev servers, databases) is refused.
+  127.0.0.1 (dev servers, databases) is refused, also when a program in the VM
+  sends to an address that means the Mac itself to a socket on it (`127.0.0.0/8`,
+  `0.0.0.0/8`, `::1`, `::`, these inside an IPv6 address and link-local ones).
   The app's QEMU carries a libslirp patch for that
   (`OMACVM_SLIRP_HOST_PORTS`). One more port when the Mac has a proxy on
   its 127.0.0.1 (`MacProxy.swift`, [Behind a proxy](../guide.md#behind-a-proxy)).
