@@ -69,6 +69,10 @@ socat alone took 9.8 MB.
 - The VM needs gcc when OmacVM installs or updates the Bridge's side. It is in
   every VM's packages. If the build fails, the installer says so and leaves the
   client from before as it was.
+- Up to 3.9.0 the time zone service ran the client in OmacVM's copy of `src/`,
+  not the installed one. That copy is replaced before the program is built, and a
+  repair of another feature doesn't build it at all. So the service now runs the
+  installed client, and `guest/install.sh` replaces it before anything else.
 - `omacvm-bridge` no longer follows `http_proxy`. The Mac is never behind a
   proxy for its own VM.
 - `omacvm-bridge scan --cached` now fails with the exit code of every other

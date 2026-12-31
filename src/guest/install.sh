@@ -62,6 +62,16 @@ while (( $# )); do
   esac
 done
 [[ -n $U ]] && id "$U" >/dev/null || { echo "guest/install.sh: --user must be the desktop user" >&2; exit 2; }
+# ---- the time zone service from before (src/tests/timezone.sh runs this block) ----
+# Up to 3.9.0 it ran the Bridge client in this copy, which now needs
+# omacvm-bridge-http. The one here runs the installed client, so it goes in
+# before anything below can stop or leave the Bridge out (--only).
+TZ_AGENT=/usr/local/bin/omacvm-timezone
+if [[ -e $TZ_AGENT ]] && ! cmp -s "$R/bridge/guest/omacvm-timezone" "$TZ_AGENT"; then
+  install -m755 "$R/bridge/guest/omacvm-timezone" "$TZ_AGENT"
+  systemctl try-restart omacvm-timezone.service || true
+fi
+# ---- end of the time zone service from before ----
 # The move to Omarchy 4.5 runs (guest/omarchy-move.sh, its journal and lock):
 # nothing of this meanwhile, it changes the same packages and files.
 MV=${OMACVM_MOVE_DIR:-/var/lib/omacvm/move-4.5}

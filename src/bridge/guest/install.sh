@@ -29,7 +29,8 @@ as_user() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" "$@"; }
 # python runs omacvm-bridge-events, gcc builds omacvm-bridge-http.
 ../../guest/pkg-add python gcc || true
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-# Before anything is replaced: without it the client from before keeps working.
+# Before anything is replaced: without it the client from before keeps working,
+# for the time zone service too (guest/install.sh replaced that one first).
 gcc -O2 -Wall -Wextra -I../../omanotch/guest/notchcast -o "$T/omacvm-bridge-http" omacvm-bridge-http.c ||
   { echo "bridge: omacvm-bridge-http did not build" >&2; exit 1; }
 install -m755 "$T/omacvm-bridge-http" /usr/local/bin/
