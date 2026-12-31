@@ -102,6 +102,9 @@ if [[ ! -x $RT/qemu-gpu-runtime/bin/qemu-system-aarch64 || ! -f $RT/firmware/edk
       || -e $RT/qemu-gpu-runtime.test-hooks
       || $(cat "$RT/inputs.sha256" 2>/dev/null) != "$INPUTS" ]]; then
   log "QEMU (from source)"
+  # The build puts its runtime in place before its last tests: when one of them
+  # fails, the old hash must not vouch for the new files.
+  rm -f "$RT/inputs.sha256"
   "$ROOT/runtime/build-qemu-gpu-runtime.sh"
   # A fallback to QEMU's firmware (the edk2 build or its test failed, maybe
   # just a download) is not kept: the next build tries again.
