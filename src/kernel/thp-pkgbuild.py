@@ -38,7 +38,7 @@ def sub(pattern, repl, text, count=1, flags=0):
 
 
 def array(name, text):
-    m = re.search(rf"^{name}=\((.*?)\)", text, re.S | re.M)
+    m = re.search(rf"^(?:{name})=\((.*?)\)", text, re.S | re.M)
     if not m:
         sys.exit(f"thp-pkgbuild: no {name}=() in PKGBUILD")
     # Lines ALARM commented out are no entries (7.3: a #"...patch-${pkgver}.xz" line in source=()).
@@ -68,15 +68,17 @@ def main(d):
     p = sub(r"'uboot-tools' 'vboot-utils' ", "", p)
     p = sub(r"(^makedepends=\([^)]*)\)", r"\1 'pahole' 'cpio')", p, flags=re.M)
 
-    # source/md5sums: drop the Chromebook files, re-hash the rewritten preset
+    # source and its checksums (md5sums up to ALARM's 7.3, sha256sums since 7.4): drop the Chromebook files,
+    # re-hash the rewritten preset
     src_m, sources = array("source", p)
-    sum_m, sums = array("md5sums", p)
+    sum_m, sums = array("md5sums|sha256sums", p)
+    algo = sum_m.group(0).split("sums=")[0]
     if len(sources) != len(sums):
-        sys.exit("thp-pkgbuild: source and md5sums differ in length")
+        sys.exit(f"thp-pkgbuild: source and {algo}sums differ in length")
     keep = [(s, h) for s, h in zip(sources, sums) if s not in CHROMEBOOK_FILES]
-    keep = [(s, hashlib.md5(preset.encode()).hexdigest() if s == "linux.preset" else h) for s, h in keep]
+    keep = [(s, hashlib.new(algo, preset.encode()).hexdigest() if s == "linux.preset" else h) for s, h in keep]
     src_text = "source=(" + "\n        ".join(f'"{s}"' if "$" in s else f"'{s}'" for s, _ in keep) + ")"
-    sum_text = "md5sums=(" + "\n         ".join(f"'{h}'" for _, h in keep) + ")"
+    sum_text = f"{algo}sums=(" + ("\n" + " " * len(f"{algo}sums=(")).join(f"'{h}'" for _, h in keep) + ")"
     p = p[:sum_m.start()] + sum_text + p[sum_m.end():]
     p = p[:src_m.start()] + src_text + p[src_m.end():]
 
