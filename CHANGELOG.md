@@ -3,14 +3,6 @@
 What's new in each OmacVM release. The release notes on GitHub say the same
 in more words.
 
-## Unreleased
-
-- **A VM with the memory-optimized kernel gives memory back while you work.** Every 5 minutes it
-  lets go of files that nothing used for 5 to 10 minutes and gathers its scattered free memory, so
-  the Mac gets both back. Until now it kept its files until macOS had to compress the VM, and
-  gathered free memory only when it stood idle. The "VM memory" line of `omacvm check` says how
-  much came back. Needs the app update; VMs with the stock kernel are as before.
-
 ## 3.9.0
 
 New VMs get everything again after a change in Omarchy's packages, no more one-second freezes with a
