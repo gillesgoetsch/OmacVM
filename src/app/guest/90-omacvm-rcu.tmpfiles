@@ -1,0 +1,8 @@
+# OmacVM.app: an idle processor keeps its 1000 Hz tick while it has RCU
+# callbacks waiting for the end of a grace period, and on the Mac each tick
+# wakes QEMU. Linux waits about 3 ms before it first looks which processors
+# are idle, and 3 ms between looks. Look right away, then after 1 ms. QEMU's
+# wakeups a second, with 6 and with 15 vCPUs: idle 218 -> 132 and 393 -> 273,
+# a spinner in a terminal 877 -> 625 and 1124 -> 769.
+w /sys/module/rcutree/parameters/jiffies_till_first_fqs - - - - 0
+w /sys/module/rcutree/parameters/jiffies_till_next_fqs - - - - 1

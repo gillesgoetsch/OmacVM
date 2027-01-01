@@ -140,6 +140,9 @@ install -Dm644 omarchy-sleep-disabled.conf /etc/systemd/sleep.conf.d/omarchy-sle
 install -Dm644 90-omacvm-vblank.tmpfiles /etc/tmpfiles.d/90-omacvm-vblank.conf
 install -Dm644 omacvm-vblank.modprobe /etc/modprobe.d/omacvm-vblank.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/90-omacvm-vblank.conf 2>/dev/null || true
+# ... and an idle processor's tick stops sooner.
+install -Dm644 90-omacvm-rcu.tmpfiles /etc/tmpfiles.d/90-omacvm-rcu.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/90-omacvm-rcu.conf 2>/dev/null || true
 # Only when it changed: Hyprland reloads its config on every write, and a
 # reload moves the displays (a flicker on each apply).
 home_same "$H/.config/hypr/omacvm_app.lua" omacvm_app.lua || home_put "$H/.config/hypr/omacvm_app.lua" < omacvm_app.lua
