@@ -192,10 +192,11 @@ jobs:
       - name: OmacVM.app update swap does not wait for a hanging LaunchServices
         run: src/tests/update-swap-register.sh
 
-      - name: Mac helpers build (Gestures, Bridge)
+      - name: Mac helpers build (Gestures, Bridge, iPhone simulators)
         run: |
           src/gestures/mac/build.sh
           src/bridge/mac/build.sh
+          src/mac-windows/mac/build.sh "$(mktemp -d)"
 
       - name: Omanotch wallpaper runs through the notch strip (patch on Omarchy's file, both NOTCH places)
         run: src/tests/notch-wallpaper.sh
@@ -1077,6 +1078,12 @@ jobs:
 
       - name: USB security key, VM side (the relay's frames, UHID and states, random event orders, its VM step)
         run: src/fido/tests/run.sh
+
+      - name: iPhone simulators, VM side (the window builds, its wire and keys with the sanitizers, its command and VM step)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends gcc pkg-config jq desktop-file-utils wayland-protocols libwayland-dev libwayland-bin libxkbcommon-dev libpango1.0-dev libavcodec-dev libavutil-dev libswscale-dev
+          src/mac-windows/tests/run.sh
 
       - name: Mission Control, VM side (the plugin copy byte for byte as pinned; on, off, the owner's own copy, lock, a hung shell, a gesture of the user's own; made-up shell and Hyprland)
         run: src/missioncontrol/tests/run.sh

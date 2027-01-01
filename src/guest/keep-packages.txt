@@ -40,6 +40,7 @@ libva-utils
 imagemagick
 file
 ffmpeg
+pango
 pipewire-alsa
 pipewire-pulse
 pipewire-jack
