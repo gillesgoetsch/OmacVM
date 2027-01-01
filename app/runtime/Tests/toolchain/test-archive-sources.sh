@@ -1,7 +1,8 @@
 #!/bin/bash
 # The runtime build's downloads (download_and_verify, obtain_and_verify in
 # build-qemu-gpu-runtime.sh): one source after the other until a file has the
-# pinned checksum, never a file without it (#907). Offline: a stand-in curl.
+# pinned checksum, never a file without it (#907), and the archives of an
+# earlier build before any source (kept-archives.sh). Offline: a stand-in curl.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 script="$here/../../build-qemu-gpu-runtime.sh"
@@ -29,8 +30,13 @@ CURL
 chmod +x "$work/bin/curl"
 
 { echo 'die() { echo "die: $*" >&2; exit 1; }; log() { echo "log: $*"; }'
+  cat "$here/../../kept-archives.sh"
+  echo "kept_archives='$work/kept'"
   sed -n '/^download_and_verify() {/,/^}/p;/^obtain_and_verify() {/,/^}/p' "$script"
 } > "$work/lib.sh"
+
+# The kept archives stay from one t to the next; forget starts without any.
+forget() { rm -rf "${work:?}/kept"; }
 
 # t NAME WANTED_RC WANTED_SOURCES WANTED_TEXT CACHE URL [URL...]
 t() {
@@ -54,11 +60,22 @@ t() {
 }
 
 t "the first source has it: the second is not asked" 0 "https://good " "Downloading the archive" "" https://good https://repacked
+t "the next build downloads nothing" 0 "" "Using got from an earlier build" "" https://down
+printf 'half a fi' > "$work/kept/got"
+t "a kept file without the pinned checksum is downloaded again" 0 "https://good " "Downloading the archive" "" https://good
+t "... and replaced" 0 "" "Using got from an earlier build" "" https://down
+printf 'the last version\n' > "$work/kept/old-1.0.tar.gz"
+/bin/bash -c '. "$1"; keep_only "$2"' _ "$work/lib.sh" "$work"
+[[ $(ls "$work/kept") == got ]] && ok "an archive the build no longer uses goes" || bad "kept: $(ls "$work/kept" | tr '\n' ' ')"
+forget
 t "the first source packed it anew: the second" 0 "https://repacked https://good " "checksum mismatch" "" https://repacked https://good
+forget
 t "the first source is down: the second" 0 "https://down https://good " "download failed: https://down" "" https://down https://good
+forget
 t "no source has the pinned file" 1 "https://down https://repacked " "die: the archive checksum mismatch: expected $good" "" https://down https://repacked
 t "one source, packed anew" 1 "https://repacked " "die: the archive checksum mismatch" "" https://repacked
 t "one source, down" 1 "https://down " "die: the archive download failed" "" https://down
+[[ ! -e $work/kept ]] && ok "a failed download is not kept" || bad "kept: $(ls "$work/kept" | tr '\n' ' ')"
 cp "$work/good" "$work/cache/got"
 t "with an archive cache nothing is downloaded" 0 "" "Using cached the archive" "$work/cache" https://down https://down
 

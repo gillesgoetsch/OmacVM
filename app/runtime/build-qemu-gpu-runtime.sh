@@ -22,8 +22,9 @@ OMACVM_FIRMWARE=qemu keeps QEMU's prebuilt firmware instead.
 Set OMARCHY_RUNTIME_BUILD_JOBS to a positive integer to bound compilation.
 Set OMACVM_RUNTIME_KOSMICKRISP=1 to add KosmicKrisp (build-kosmickrisp.sh), which
 Venus uses on macOS 26 and newer; without it the runtime has MoltenVK only.
-With --archive-dir, reuse already-downloaded pinned archives from DIR. Every
-archive is copied into private scratch space and checksum-verified before use.
+The downloaded archives stay in .build/archives, so the next build downloads
+only what changed. With --archive-dir, reuse already-downloaded pinned archives
+from DIR instead. Every archive is checksum-verified before use.
 EOF
 }
 
@@ -317,6 +318,9 @@ log() {
 }
 # shellcheck source=macos/pinned-runtime-bottles.sh
 source "$pinned_bottles"
+# shellcheck source=kept-archives.sh
+source "$native_dir/kept-archives.sh"
+kept_archives="$native_dir/.build/archives/qemu"
 
 for tool in awk bash chmod curl ditto file grep install mkdir mktemp patch \
   pkg-config rm sed shasum sw_vers tar uname; do
@@ -452,8 +456,8 @@ download_and_verify() {
   die "$problem"
 }
 
-# LABEL URL SHA OUTPUT [URL...]: from the archive cache, else from URL, else
-# from the other sources of the same file.
+# LABEL URL SHA OUTPUT [URL...]: from the archive cache of --archive-dir, else
+# from an earlier build, else from URL or the other sources of the same file.
 obtain_and_verify() {
   local label=$1
   local url=$2
@@ -464,7 +468,10 @@ obtain_and_verify() {
   shift 4
 
   if [[ -z $archive_cache ]]; then
-    download_and_verify "$label" "$expected_sha" "$output" "$url" "$@"
+    if ! take_kept "$expected_sha" "$output"; then
+      download_and_verify "$label" "$expected_sha" "$output" "$url" "$@"
+      keep "$output"
+    fi
     return
   fi
 
@@ -563,9 +570,12 @@ obtain_and_verify "PyYAML source" "$pyyaml_url" "$pyyaml_sha256" "$pyyaml_archiv
 obtain_and_verify "ANGLE $angle_version" "$angle_url" "$angle_sha256" "$angle_archive"
 obtain_and_verify "libepoxy $epoxy_version" "$epoxy_url" "$epoxy_sha256" "$epoxy_archive"
 while IFS=$'\t' read -r formula version archive_name archive_root archive_sha; do
-  pinned_bottle_obtain \
-    "$formula" "$formula $version" "$archive_sha" \
-    "$archive_dir/$archive_name" "$archive_cache"
+  if [[ -n $archive_cache ]] || ! take_kept "$archive_sha" "$archive_dir/$archive_name"; then
+    pinned_bottle_obtain \
+      "$formula" "$formula $version" "$archive_sha" \
+      "$archive_dir/$archive_name" "$archive_cache"
+    [[ -n $archive_cache ]] || keep "$archive_dir/$archive_name"
+  fi
   pinned_bottle_validate_archive \
     "$formula $version" "$archive_dir/$archive_name" "$archive_root"
 done < <(pinned_core_bottle_manifest)
@@ -574,6 +584,7 @@ obtain_and_verify "setuptools" "$setuptools_url" "$setuptools_sha256" "$setuptoo
 obtain_and_verify "wheel" "$wheel_url" "$wheel_sha256" "$wheel_archive"
 obtain_and_verify "packaging" "$packaging_url" "$packaging_sha256" "$packaging_archive"
 obtain_and_verify "pip" "$pip_url" "$pip_sha256" "$pip_archive"
+[[ -n $archive_cache ]] || keep_only "$archive_dir"
 
 validate_tar_root "QEMU $qemu_commit" "$qemu_archive" "$qemu_root" "$listing_dir/qemu.txt"
 validate_tar_root "keycodemapdb" "$keycodemap_archive" "$keycodemap_root" "$listing_dir/keycodemapdb.txt"
@@ -2356,4 +2367,4 @@ else
   rm -f "$native_dir/.build/qemu-gpu-runtime.test-hooks"
 fi
 
-log "Pinned patched runtime is ready; scratch source and archives will now be removed"
+log "Pinned patched runtime is ready; scratch source will now be removed"
