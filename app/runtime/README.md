@@ -363,6 +363,12 @@ commit 82927e9. Changes here:
   counted ("ended while the guest closed it"). Checked by
   `Tests/virgl/test-venus-lost-count.c` and `test-venus-robust.c` (l-lost,
   l-teardown)
+- `patches/virgl-venus-object-cache.patch`: a Venus context keeps the objects
+  its commands named last in a small table, so most lookups need no mutex and no
+  hash search (WebGL Aquarium on Vulkan, Apple silicon Mac: 87 -> 102 fps). Only a
+  thread that holds the context's dispatch lock uses it, and an id that leaves the
+  object table leaves it too. Checked by `Tests/virgl/test-venus-commands.c`
+  (t-object-cache-), ADR 0079
 - `patches/qemu-cocoa-idle-refresh.patch`: QEMU's refresh tick (every 8 ms on
   a 120 Hz display, for every output) slows to 500 ms after a second without
   work for it (2D updates, new scanouts, the extra outputs' windows) and comes
@@ -460,7 +466,10 @@ commit 82927e9. Changes here:
   `build-kosmickrisp.sh` in name order (their hash is in its stamp).
   `mesa-kosmickrisp-shared-align.patch` declares a compute shader's shared
   memory 16-byte aligned; as a plain char array the MSL compiler made every
-  access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895)
+  access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895).
+  `mesa-kosmickrisp-draw-upload.patch` copies about half as much per draw and
+  keeps the memory it records into from one frame to the next (recording a
+  draw on an Apple silicon Mac: 0.43 -> 0.14 us), ADR 0079
 - `patches/virgl-test-shader-fault.patch`: test runtimes only
   (`OMACVM_RUNTIME_TEST_HOOKS=1 ./build-qemu-gpu-runtime.sh`): refuse shaders
   whose GLSL contains `OMACVM_VIRGL_TEST_FAIL_GLSL`. Such a runtime is marked

@@ -1,0 +1,164 @@
+virglrenderer: a Venus context remembers the objects it named last
+
+What: vkr turns every object id a guest command names into its object. It took
+a mutex and searched a hash table each time. Each context now also keeps its
+last lookups in a table of 1024 slots, one per low bits of the id, and a hit
+there needs neither. The guest's Mesa counts ids up, so objects made together
+have slots of their own.
+A slot never outlives its object. Ids leave the object table in one function,
+vkr_context_drop_id_locked, and it clears the slot too. Only a thread that holds
+the context's dispatch lock (virgl-venus-ring-lock.patch) reads or fills the
+slots, so a ring can't find an object while another thread destroys it. A
+thread without the lock takes the old way.
+Why: WebGL Aquarium with 30,000 fish names thousands of objects a frame. Its
+ring's thread took 8.1 to 8.2 ms a frame and takes 6.9 to 7.3 ms now, and
+Aquarium went from 87 to 102 fps (medians of 4 runs each in turns, Chromium on
+Vulkan in a VM on an Apple silicon Mac, on top of
+mesa-kosmickrisp-draw-upload.patch). A cheaper hash and no second mutex, without
+the slots, gave 93 fps.
+Upstream: not sent. vkr has no dispatch lock there, so it can't do this.
+Tests: Tests/virgl/test-venus-commands.c, the t-object-cache- cases. A ring
+names an object, the context's stream destroys it, frees its pool, keeps it as
+a held view or makes a new one under its id, and the ring names it again. Two
+rings and the stream also make and destroy objects that share slots. A build
+that leaves the slot in place fails them.
+
+diff --git a/src/venus/vkr_context.h b/src/venus/vkr_context.h
+index ac4d32a..5ff68d6 100644
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -121,6 +121,8 @@ struct vkr_context {
+ 
+    mtx_t object_mutex;
+    struct hash_table *object_table;
++   /* OmacVM (virgl-venus-object-cache.patch, vkr_cs.h) */
++   struct vkr_object_cache_entry object_cache[VKR_OBJECT_CACHE_SIZE];
+ 
+    mtx_t resource_mutex;
+    struct hash_table *resource_table;
+@@ -149,9 +151,6 @@ struct vkr_context {
+  * commands sets it too. */
+ extern _Thread_local struct vkr_context *vkr_dispatching_context;
+ 
+-/* OmacVM (virgl-venus-ring-lock.patch): the context whose dispatch lock this thread holds */
+-extern _Thread_local struct vkr_context *vkr_locked_context;
+-
+ /* takes ctx's dispatch lock unless this thread holds it already; pass the result to
+  * vkr_context_unlock */
+ static inline bool
+@@ -361,14 +360,24 @@ vkr_context_add_object(struct vkr_context *ctx, struct vkr_object *obj)
+    return !taken;
+ }
+ 
+-/* frees obj; its id leaves the table when the entry there is obj (not when the add was
+- * refused) */
++/* obj's id leaves the table when the entry there is obj (not when the add was refused).
++ * OmacVM (virgl-venus-object-cache.patch): the one place ids leave it, and the cache. */
++static inline void
++vkr_context_drop_id_locked(struct vkr_context *ctx, struct vkr_object *obj)
++{
++   struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &obj->id);
++   if (unlikely(!entry || entry->data != obj))
++      return;
++   _mesa_hash_table_remove(ctx->object_table, entry);
++   struct vkr_object_cache_entry *cached = &ctx->object_cache[obj->id % VKR_OBJECT_CACHE_SIZE];
++   if (cached->id == obj->id)
++      *cached = (struct vkr_object_cache_entry){ 0 };
++}
++
+ static inline void
+ vkr_context_remove_object_locked(struct vkr_context *ctx, struct vkr_object *obj)
+ {
+-   struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &obj->id);
+-   if (likely(entry && entry->data == obj))
+-      _mesa_hash_table_remove(ctx->object_table, entry);
++   vkr_context_drop_id_locked(ctx, obj);
+    vkr_object_free(obj);
+ }
+ 
+diff --git a/src/venus/vkr_cs.c b/src/venus/vkr_cs.c
+index 6cc6b45..9a4a30c 100644
+--- a/src/venus/vkr_cs.c
++++ b/src/venus/vkr_cs.c
+@@ -54,7 +54,9 @@ vkr_cs_decoder_init(struct vkr_cs_decoder *dec, struct vkr_context *ctx)
+ {
+    memset(dec, 0, sizeof(*dec));
+    dec->fatal_error = &ctx->cs_fatal_error;
++   dec->ctx = ctx;
+    dec->object_table = ctx->object_table;
++   dec->object_cache = ctx->object_cache;
+    dec->object_mutex = &ctx->object_mutex;
+    return mtx_init(&dec->resource_mutex, mtx_plain);
+ }
+diff --git a/src/venus/vkr_cs.h b/src/venus/vkr_cs.h
+index 353a876..9ee62c8 100644
+--- a/src/venus/vkr_cs.h
++++ b/src/venus/vkr_cs.h
+@@ -60,8 +60,24 @@ struct vkr_cs_decoder_temp_pool {
+    const uint8_t *end;
+ };
+ 
++/* OmacVM (virgl-venus-object-cache.patch, ADR 0079): the objects a context named last, a
++ * slot per low bits of the id (the guest's Mesa counts ids up, so objects made together
++ * have their own slots). An entry is always in the object table too:
++ * vkr_context_drop_id_locked takes an id out of both. Only a thread that holds the
++ * context's dispatch lock (ADR 0065) reads or fills it, so no ring sees it change. */
++#define VKR_OBJECT_CACHE_SIZE 1024
++struct vkr_object_cache_entry {
++   vkr_object_id id; /* 0: empty */
++   struct vkr_object *obj;
++};
++
++/* OmacVM (virgl-venus-ring-lock.patch): the context whose dispatch lock this thread holds */
++extern _Thread_local struct vkr_context *vkr_locked_context;
++
+ struct vkr_cs_decoder {
++   const struct vkr_context *ctx;
+    const struct hash_table *object_table;
++   struct vkr_object_cache_entry *object_cache;
+    mtx_t *object_mutex;
+ 
+    bool *fatal_error;
+@@ -311,11 +327,22 @@ vkr_cs_decoder_lookup_object(const struct vkr_cs_decoder *dec,
+    if (!id)
+       return NULL;
+ 
+-   mtx_lock(dec->object_mutex);
+-   const struct hash_entry *entry =
+-      _mesa_hash_table_search((struct hash_table *)dec->object_table, &id);
+-   obj = likely(entry) ? entry->data : NULL;
+-   mtx_unlock(dec->object_mutex);
++   /* OmacVM (virgl-venus-object-cache.patch) */
++   struct vkr_object_cache_entry *cached =
++      likely(vkr_locked_context == dec->ctx)
++         ? &dec->object_cache[id % VKR_OBJECT_CACHE_SIZE]
++         : NULL;
++   if (likely(cached && cached->id == id)) {
++      obj = cached->obj;
++   } else {
++      mtx_lock(dec->object_mutex);
++      const struct hash_entry *entry =
++         _mesa_hash_table_search((struct hash_table *)dec->object_table, &id);
++      obj = likely(entry) ? entry->data : NULL;
++      mtx_unlock(dec->object_mutex);
++      if (obj && cached)
++         *cached = (struct vkr_object_cache_entry){ id, obj };
++   }
+    if (unlikely(!obj || obj->type != type)) {
+       if (obj)
+          vkr_log("object %" PRIu64 " has type %d, not %d", id, obj->type, type);
+diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
+index 902ecea..43f9bd3 100644
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -688,9 +688,7 @@ vkr_device_object_held(struct vkr_context *ctx, struct vkr_object *obj, bool des
+    assert(dev && !obj->zombie);
+ 
+    mtx_lock(&ctx->object_mutex);
+-   struct hash_entry *entry = _mesa_hash_table_search(ctx->object_table, &obj->id);
+-   if (entry && entry->data == obj)
+-      _mesa_hash_table_remove(ctx->object_table, entry);
++   vkr_context_drop_id_locked(ctx, obj);
+    mtx_unlock(&ctx->object_mutex);
+ 
+    mtx_lock(&dev->object_mutex);
