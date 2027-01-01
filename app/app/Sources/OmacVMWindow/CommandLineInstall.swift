@@ -7,6 +7,9 @@ import Foundation
 /// (install.sh) or anything that is not a link to an OmacVM app stays.
 public enum CommandLineInstall {
     public static let appSuffix = "/Contents/Resources/omacvm/omacvm"
+    /// The only link an administrator makes. Another folder of the PATH can be the user's own, and
+    /// lead elsewhere by the time macOS has the password.
+    static let adminTarget = "/usr/local/bin/omacvm"
 
     /// What a path holds, as the planner needs it.
     public enum Entry: Equatable {
@@ -40,14 +43,15 @@ public enum CommandLineInstall {
             case .link(let to):
                 if resolve(p) == app { return .installed(at: p) }
                 // A link to an OmacVM app that is gone or older: ours to renew.
-                if to.hasSuffix(appSuffix) { return .available(target: p, needsAdmin: !userDir(d, home: home)) }
+                let user = userDir(d, home: home)
+                if to.hasSuffix(appSuffix), user || p == adminTarget { return .available(target: p, needsAdmin: !user) }
                 return .other(at: p)
             case .other:
                 return .other(at: p)
             }
         }
         let local = home + "/.local/bin"
-        let target = dirs.contains(local) ? local + "/omacvm" : "/usr/local/bin/omacvm"
+        let target = dirs.contains(local) ? local + "/omacvm" : adminTarget
         // Not on the PATH, but something sits there: leave it.
         switch entry(target) {
         case .other: return .other(at: target)

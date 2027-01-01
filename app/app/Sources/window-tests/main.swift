@@ -346,6 +346,8 @@ expect(plan("/Users/u/.local/bin:" + sysPath, ["/Users/u/.local/bin/omacvm": .li
 expect(plan(sysPath, ["/usr/local/bin/omacvm": .other]) == .other(at: "/usr/local/bin/omacvm"), "a plain file is kept")
 expect(plan(sysPath, ["/usr/local/bin/omacvm": .link(to: "/Applications/OmacVM.app/Contents/Resources/omacvm/omacvm")])
        == .available(target: "/usr/local/bin/omacvm", needsAdmin: true), "a link to an older OmacVM app: renewed")
+expect(plan("/opt/x/bin:" + sysPath, ["/opt/x/bin/omacvm": .link(to: "/Applications/OmacVM.app/Contents/Resources/omacvm/omacvm")])
+       == .other(at: "/opt/x/bin/omacvm"), "... in another folder of the PATH outside the home: kept, the password is for /usr/local/bin alone")
 expect(plan("/Users/u/.local/bin:" + sysPath, ["/usr/local/bin/omacvm": .link(to: app)]) == .installed(at: "/usr/local/bin/omacvm"),
        "installed further down the PATH still counts")
 expect(plan("/opt/x/bin:" + sysPath, ["/opt/x/bin/omacvm": .other, "/usr/local/bin/omacvm": .link(to: app)])
