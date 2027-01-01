@@ -121,14 +121,16 @@ hl.workspace_rule({ workspace = "name:notch", monitor = NOTCH_OUTPUT, default = 
 
 -- Omarchy (4.5 and newer) gives every monitor ten workspaces and moves it onto
 -- one of them, and its check of a workspace's id fails on a named one, which has
--- no id since Hyprland 0.57 (#916). So the Lua config's lists leave out NOTCH and
--- its workspace. A numbered workspace on NOTCH stays listed: Omarchy takes it
--- back to its monitor.
+-- no id since Hyprland 0.57 (#916). So its monitor-workspaces.lua sees neither
+-- NOTCH nor its workspace. Everyone else does: Mission Control looks for NOTCH.
+-- A numbered workspace on NOTCH stays listed: Omarchy takes it back to its monitor.
 local function hide(list, name)
   local get = hl[list]
   hl[list] = function(...)
-    local shown = {}
-    for _, o in ipairs(get(...)) do
+    local all, shown = get(...), {}
+    local caller = debug.getinfo(2, "S")  -- nil for hyprctl eval "return hl.get_monitors()"
+    if not (caller and caller.source:find("/monitor-workspaces.lua", 1, true)) then return all end
+    for _, o in ipairs(all) do
       if o.name ~= name then shown[#shown + 1] = o end
     end
     return shown

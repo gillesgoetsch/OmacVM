@@ -52,6 +52,7 @@ end
 
 local V1 = ud({ name = "Virtual-1" })
 local NOTCH = ud({ name = "NOTCH" })
+local lua_load = load
 local function load(wins)
   handlers, timers, moves = {}, {}, {}
   monitors = {
@@ -121,17 +122,20 @@ check("no built-in display: no move and no error", ok and #moves == 0)
 load({ ud({ address = "0xf1", workspace = ud({ id = -98, name = "special:scratchpad" }) }) })
 check("a window without a monitor: left alone", moved("0xf1") == nil)
 
--- What Omarchy's monitor-workspaces.lua reads (#916): on Hyprland 0.57 NOTCH's own
--- workspace has no id.
+-- Omarchy's monitor-workspaces.lua sees neither NOTCH nor its workspace, which has
+-- no id on Hyprland 0.57 (#916); any other code does.
 load({})
 workspaces = { ud({ id = 1, name = "1", monitor = V1 }), ud({ name = "notch", monitor = NOTCH }), ws11 }
-local function names(list)
-  local n = {}
-  for i, o in ipairs(list) do n[i] = o.name end
-  return table.concat(n, " ")
+local function seen_by(file, list)
+  local names = {}
+  for i, o in ipairs(lua_load("local l = hl." .. list .. "() return l", file)()) do names[i] = o.name end
+  return table.concat(names, " ")
 end
-check("hl.get_monitors: without NOTCH", names(hl.get_monitors()) == "Virtual-1")
-check("hl.get_workspaces: without NOTCH's own, with a numbered one on NOTCH", names(hl.get_workspaces()) == "1 11")
+local OMARCHY = "@/usr/share/omarchy/default/hypr/monitor-workspaces.lua"
+check("Omarchy's monitors: without NOTCH", seen_by(OMARCHY, "get_monitors") == "Virtual-1")
+check("Omarchy's workspaces: without NOTCH's own, with a numbered one on NOTCH", seen_by(OMARCHY, "get_workspaces") == "1 11")
+check("other code sees NOTCH", seen_by("@other.lua", "get_monitors") == "Virtual-1 NOTCH")
+check("... also when called straight from Hyprland", #coroutine.wrap(hl.get_monitors)() == 2)
 
 if failed > 0 then
   print(failed .. " failed")
