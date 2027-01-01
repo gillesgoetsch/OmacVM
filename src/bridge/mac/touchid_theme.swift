@@ -7,7 +7,6 @@
 // Mono, and the contrast rules keep the request readable whatever a VM sends.
 import Foundation
 
-let touchIDThemePath = "/omacvm/theme"
 let touchIDThemeBodyMax = 512
 
 /// An opaque sRGB colour from "#rrggbb" (alpha is never the guest's).

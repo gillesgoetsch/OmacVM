@@ -27,34 +27,6 @@ ask_value() {
   done
 }
 
-# pick DEFAULT_INDEX INFO_FUNCTION OPTION... -> the chosen index (0-based).
-# ←/→ (or h/l) move, 1-9 jump, Return confirms; INFO_FUNCTION <index> prints
-# a short description shown beside the options.
-pick() {
-  local i=$1 info=$2; shift 2
-  local n=$# k line j o
-  local opts=("$@")
-  while :; do
-    line=""
-    for ((j = 0; j < n; j++)); do
-      o=${opts[$j]}
-      if (( j == i )); then line+=$'\033[1;7m'" $o "$'\033[0m '; else line+=" $o  "; fi
-    done
-    printf '\r\033[K  ◀ %s▶   %s' "$line" "$($info "$i")" > "$TTY"
-    IFS= read -rsn1 k < "$TTY" || die "no answer (no terminal?)"
-    case $k in
-      $'\033') IFS= read -rsn2 -t 1 k < "$TTY" || k=""
-               case $k in '[D') (( i > 0 )) && i=$((i - 1)) ;; '[C') (( i < n - 1 )) && i=$((i + 1)) ;; esac ;;
-      h) (( i > 0 )) && i=$((i - 1)) ;;
-      l) (( i < n - 1 )) && i=$((i + 1)) ;;
-      [1-9]) (( k <= n )) && i=$((k - 1)) ;;
-      "") break ;;
-    esac
-  done
-  printf '\n' > "$TTY"
-  printf '%s\n' "$i"
-}
-
 # ---------- resources ----------
 TIERS=(Low Balanced High Best)
 
@@ -92,8 +64,6 @@ tier_values() {
   (( T_MEM > CAP_MEM_GB )) && T_MEM=$CAP_MEM_GB
   return 0
 }
-
-tier_info() { tier_values "$1"; printf '%s CPUs, %s GB memory' "$T_CPUS" "$T_MEM"; }
 
 # mem_warning TYPE MEMORY_MB VM [GRAPHICS_PEAK_MB]: what a VM memory above this
 # Mac's Best tier means, one line (nothing at or below it). As OmacVM.app's

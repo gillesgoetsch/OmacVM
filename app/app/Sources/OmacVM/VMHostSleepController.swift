@@ -298,8 +298,4 @@ final class VMHostSleepCoordinator {
     func scheduleWakeRetry(_ action: @escaping @MainActor () -> Void) -> Bool {
         wakeRetryScheduler.schedule(action)
     }
-
-    func cancelWakeRetry() {
-        wakeRetryScheduler.cancel()
-    }
 }

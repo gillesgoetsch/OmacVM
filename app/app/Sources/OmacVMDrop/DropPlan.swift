@@ -12,8 +12,6 @@ public enum DropPlan {
     public static let folderName = "drop"
     /// QEMU's window code takes drops only with this set (omacvm-cocoa-drop.patch).
     public static let socketVariable = "OMACVM_DROP_SOCKET"
-    /// Tests: QEMU and DropServer take "test-drop" lines (DropWire.testDropLine).
-    public static let testVariable = "OMACVM_DROP_TEST"
     /// The VM sees the files as its desktop user's (qemu-9p-guest-owner.patch).
     public static let guestUID = 1000
 

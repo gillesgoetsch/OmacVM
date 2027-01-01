@@ -119,9 +119,6 @@ struct ClipboardSyncState: Equatable {
     private var fromHost: Marker?
     private var fromGuest: Marker?
 
-    var lastFromHost: String? { fromHost?.fingerprint }
-    var lastFromGuest: String? { fromGuest?.fingerprint }
-
     private static func isEcho(_ marker: Marker?, _ key: String, at now: TimeInterval) -> Bool {
         guard let marker, marker.fingerprint == key else { return false }
         return now - marker.at <= echoWindow

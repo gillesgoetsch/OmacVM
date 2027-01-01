@@ -11,13 +11,6 @@ import Foundation
 /// shared integration for every route; FullPanel is OmacVM.app only.
 public enum NotchMode: String, CaseIterable, Sendable {
     case native, fullpanel
-
-    public var title: String {
-        switch self {
-        case .native: return "Full screen, notch via Omanotch"
-        case .fullpanel: return StartIn.fullScreenNotch.title(hasNotch: true)
-        }
-    }
 }
 
 /// The VM window's "Start in" picker: one choice for two settings that only
