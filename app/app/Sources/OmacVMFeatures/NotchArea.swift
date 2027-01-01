@@ -389,18 +389,24 @@ public struct NotchSkipLive: Sendable {
     public let atStart: Bool
     public private(set) var told: Bool?
     private var toldAt: Date?
+    /// A command had no answer but may have run: the VM can have either value
+    /// until it takes the next one.
+    private var unsure = false
     public static let again: TimeInterval = 30
 
     public init(atStart: Bool) { self.atStart = atStart }
 
     public func due(_ now: Bool, at date: Date) -> Bool {
-        if now != (told ?? atStart) { return true }
+        if unsure || now != (told ?? atStart) { return true }
         if now != atStart, let t = toldAt, date.timeIntervalSince(t) >= Self.again { return true }
         return false
     }
 
+    public mutating func noAnswer() { unsure = true }
+
     public mutating func sent(_ value: Bool, at date: Date) {
         told = value
         toldAt = date
+        unsure = false
     }
 }
