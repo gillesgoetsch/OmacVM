@@ -1,0 +1,26 @@
+#!/bin/bash
+# Runs the helper for one simulator, over ssh from the VM (guest/omacvm-mac, which
+# copies this folder to the Mac), and builds it at the first use.
+#   serve UDID
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ ! -x omacvm-mac-window ]]; then
+  echo "mac-windows: Preparing the Mac. This takes up to a minute…" >&2
+  new=$(mktemp -d ./build.XXXXXX)
+  trap 'rm -rf -- "${new:?}"' EXIT
+  ./build.sh "$new" >&2 || { echo "mac-windows: The helper did not build on the Mac." >&2; exit 1; }
+  mv "$new/omacvm-mac-window" . # at once, as another window may do the same
+fi
+status=0; ./omacvm-mac-window "$1" || status=$?
+
+# A simulator that the helper started goes off with its window. A lost connection (2)
+# may come back, and then the apps are still open, so that one stays for 10 minutes.
+{
+  for ((left = status == 2 ? 120 : 0; ; left--)); do
+    ! ps -axwwo command= | grep -xF "./omacvm-mac-window $1" >/dev/null || exit 0
+    (( left > 0 )) || break
+    sleep 5
+  done
+  [[ $(xcrun simctl getenv "$1" OMACVM) != 1 ]] || xcrun simctl shutdown "$1"
+} </dev/null >/dev/null 2>&1 &
+exit $status

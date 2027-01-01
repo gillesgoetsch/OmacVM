@@ -27,4 +27,5 @@ drag-drop	drop/**
 security-key	fido/**
 mission-control	missioncontrol/**
 fewer-animations	animations/**
+mac-windows	mac-windows/**
 core	**

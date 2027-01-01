@@ -47,6 +47,9 @@ sections 7-8 before fixing anything by hand.
 - OmacVM cannot get into an OmacVM.app VM over SSH: `./omacvm apply --vm NAME`;
   exit 3 prints one command for the person to run in the VM's terminal, then
   apply again.
+- iPhone simulators in the VM (`mac-windows`): enable it, then the person names a
+  Mac with Xcode and Remote Login in the VM: `omacvm-mac use HOST`. It needs an
+  `ssh` login without a password. The rest is in `docs/mac-windows.md`.
 - A VM from before 3.4.0 (Omarchy 4.0): OmacVM.app's **Move to Omarchy 4.5**
   card (app only, opt-in, backup and Undo); no omacvm command does it.
 - Update: `./omacvm update` (or `--vm NAME`).

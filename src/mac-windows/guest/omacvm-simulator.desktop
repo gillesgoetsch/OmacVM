@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=iPhone Simulator
+Comment=The iPhone, iPad and Apple Watch simulators of a Mac
+Exec=omacvm-mac choose simulator
+Icon=/usr/local/share/omacvm/mac-windows/guest/omacvm-simulator.svg
+Terminal=false
+Categories=Development;
+Keywords=ios;ipad;watch;xcode;mac;
+StartupWMClass=omacvm-simulator

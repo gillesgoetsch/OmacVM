@@ -1,0 +1,105 @@
+#!/bin/bash
+# omacvm-mac: the iPhone, iPad and Apple Watch simulators of a Mac as windows of
+# this desktop (feature mac-windows, docs/mac-windows.md). It talks to the Mac with
+# your own ssh login, so nothing listens there for it.
+set -euo pipefail
+shopt -s inherit_errexit
+
+usage() {
+  cat <<'EOF'
+omacvm-mac use HOST                the Mac with Xcode: a name or address that ssh knows
+omacvm-mac simulators              its simulators
+omacvm-mac open simulator [NAME]   open one, such as iPhone Air. Without a name, the last one
+omacvm-mac choose simulator        pick one from a menu
+
+In the window, hold Alt and drag to pinch. Ctrl+Shift+H is the Home button,
+Ctrl+Shift+L the side button, and Ctrl+Shift+Left or Right turn the device.
+EOF
+}
+
+here=${OMACVM_MAC_WINDOWS:-/usr/local/share/omacvm/mac-windows}
+window=${OMACVM_MAC_WINDOW:-/usr/local/lib/omacvm/omacvm-mac-window}
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/omacvm/mac-windows
+last=${XDG_STATE_HOME:-$HOME/.local/state}/omacvm/mac-windows-last
+host=$(cat "$conf" 2>/dev/null || true)
+# A connection of its own, as video would hold up others on a shared one.
+connection=(ssh -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
+  -o ControlPath=none -o Compression=no --)
+# The helper's source goes there, in a folder of its own for each version. In C, as the
+# order of the files depends on the language.
+folder=Library/Caches/org.omacvm.mac-windows/$(LC_ALL=C; cat "$here"/mac/* | sha256sum | cut -c1-16)
+
+# To the terminal, or as a notification when the app launcher started this.
+say() {
+  if [[ ! -t 2 ]] && command -v omarchy-notification-send >/dev/null; then omarchy-notification-send Simulator "$*"
+  else echo "$*" >&2; fi
+}
+die() { say "$*"; exit 1; }
+
+# The Mac's simulators as one a line: UDID, name, details. The one that was open last
+# comes first. The helper's source goes over in the same connection. xcode-select is
+# there because xcrun opens a dialog on a Mac without any developer tools.
+simulators() {
+  local log devices
+  [[ -n $host ]] || die "Name a Mac with Xcode first: omacvm-mac use HOST"
+  log=$(mktemp)
+  devices=$(tar -C "$here/mac" -c . | timeout 60 "${connection[@]}" "$host" \
+    "mkdir -p $folder && tar -x -C $folder && xcode-select -p >/dev/null && xcrun simctl list -j devices available" 2>"$log") || {
+    log=$(tail -n 1 "$log" | tr -d '\r'; rm -f "$log")
+    die "$host did not answer as it should. ${log:-It took too long.} Check that this works in a terminal: ssh $host"
+  }
+  rm -f "$log"
+  jq -r --arg last "$(cat "$last" 2>/dev/null)" '
+    [.devices | to_entries[] | (.key | split(".")[-1] | split("-")) as $system | .value[]
+      | select(.deviceTypeIdentifier | test("\\.(iPhone|iPad|Apple-Watch)"))
+      | { udid, name, state, system: "\($system[0]) \($system[1:] | join("."))", age: ($system[1:] | map(-tonumber)) }] as $all
+    | $all | sort_by(.udid != $last, .age, .system)[] | . as $one
+    | [.udid, .name, .system + (if .state == "Booted" then ", running" else "" end)
+       + (if [$all[] | select(.name == $one.name and .system == $one.system)] | length > 1 then ", \(.udid[:4])" else "" end)] | @tsv' <<<"$devices"
+}
+
+# use HOST: the Mac from now on, once it answered with its simulators.
+use() {
+  host=$1
+  simulators
+  mkdir -p "${conf%/*}"
+  printf '%s\n' "$host" >"$conf"
+}
+
+# open_simulator LINE: one line of the list.
+open_simulator() {
+  local udid name room state
+  [[ -n $1 ]] || die "$host has no such simulator. This lists them: omacvm-mac simulators"
+  state=$("$here/guest/install.sh" --status)
+  [[ $state == ok* ]] || die "iPhone simulators: ${state#* }"
+  IFS=$'\t' read -r udid name _ <<<"$1"
+  room=$(hyprctl monitors -j | jq -r '.[] | select(.focused) | "\(.width / .scale * 0.9 | floor)x\(.height / .scale * 0.9 | floor)"' || true)
+  mkdir -p "${last%/*}"
+  printf '%s\n' "$udid" >"$last"
+  setsid -f systemd-cat -t omacvm-mac "$window" "$name" "${room:-1000x800}" \
+    "${connection[@]}" "$host" "/bin/bash $folder/serve $udid" </dev/null >/dev/null 2>&1
+}
+
+choose() {
+  local list name details picked rows=()
+  if [[ -z $host ]]; then
+    host=$(omarchy-menu-input "Which Mac has Xcode? Enter its ssh host name" --width 460) && [[ -n $host ]] || exit 0
+    list=$(use "$host")
+  else list=$(simulators); fi
+  [[ -n $list ]] || die "$host has no simulators. Add iOS in Xcode > Settings > Components."
+  while IFS=$'\t' read -r _ name details; do rows+=($'\uf10b\t'"$name"$'\t'"$details"); done <<<"$list"
+  # Omarchy's menu gives back the name and the details.
+  picked=$(omarchy-menu-select "Open a simulator" "${rows[@]}" -- --width 460) || exit 0
+  open_simulator "$(grep -F -m1 $'\t'"$picked" <<<"$list")"
+}
+
+case "${1:-} ${2:-}" in
+  "use "?*) use "$2" >/dev/null; say "Simulators come from $2 now." ;;
+  "simulators ") simulators | awk -F'\t' '{ printf "%-34s %s\n", $2, $3 }' ;;
+  "open simulator")
+    list=$(simulators)
+    open_simulator "$(awk -F'\t' -v want="${*:3}" 'want == "" || tolower($2) == tolower(want) { print; exit }' <<<"$list")" ;;
+  "choose simulator") choose ;;
+  "-h "|"--help "|"help ") usage ;;
+  *) usage >&2; exit 2 ;;
+esac

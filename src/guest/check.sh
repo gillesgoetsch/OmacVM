@@ -1336,6 +1336,17 @@ app)
   elif [[ ${fido%% *} == ok || ${fido%% *} == needed ]]; then
     bad "USB security key" "off, but its relay is still installed: omacvm apply"
   else skip "USB security key" "off (experimental: omacvm enable security-key)"; fi
+  # iPhone simulators (mac-windows, docs/mac-windows.md): the window and its command, and a
+  # Mac to ask. That Mac isn't asked here, as it may sleep.
+  FEATURE=mac-windows
+  mw=$(/usr/local/share/omacvm/mac-windows/guest/install.sh --status 2>/dev/null || true)
+  if [[ ${OMACVM_FEATURE_mac_windows:-off} == on ]]; then
+    if [[ ${mw%% *} != ok ]]; then bad "iPhone simulators" "${mw#* }"
+    elif [[ -s $H/.config/omacvm/mac-windows ]]; then ok "iPhone simulators" "from the Mac named with omacvm-mac use"
+    else skip "iPhone simulators" "no Mac with Xcode yet: omacvm-mac use HOST in the VM" human; fi
+  elif [[ ${mw%% *} == ok || ${mw%% *} == needed ]]; then
+    bad "iPhone simulators" "off, but its window or command is still installed: omacvm apply"
+  else skip "iPhone simulators" "off (experimental: omacvm enable mac-windows)"; fi
   FEATURE="" ;;
 esac
 

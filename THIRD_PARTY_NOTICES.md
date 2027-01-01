@@ -70,6 +70,10 @@ each file taken from them:
   `0.57.0/` and `0.57.2/`), put into OmacVM.app's VMs for
   Hyprland to read in place of its own (screenshots and screen sharing of
   HDR windows, #579).
+- **idb** (github.com/facebook/idb), MIT, (c) Meta Platforms, Inc. and
+  affiliates, and **OpenDeviceHub** (github.com/samuelabada/OpenDeviceHub),
+  MIT, (c) Samuel Abada: the layout of the simulator's touch and turn messages
+  in `src/mac-windows/mac` (feature `mac-windows`).
 - In the VM, nothing else is bundled: Arch Linux ARM and Omarchy
   (omarchy-mac) come from their own servers, v4l2loopback too (built in the
   VM by DKMS, GPL-2.0), each package under its own licence.
