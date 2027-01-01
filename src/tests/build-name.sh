@@ -4,7 +4,8 @@
 # a broken symlink, another folder) as taken, like VMPick.freeName in the app:
 # --yes / --plan picks the next free name ("Omarchy 2"), explicit --vm-name
 # refuses with a suggestion, and interactive mode asks for another name up front
-# instead of exiting after the resources question. Throwaway HOME and settings;
+# instead of exiting after the resources question. The questions and the summary
+# list only the features the build switches itself. Throwaway HOME and settings;
 # no VM, no network.
 #   src/tests/build-name.sh
 set -uo pipefail
@@ -194,5 +195,17 @@ expect "interactive dry-run: asks for new VM name" yes \
   "$(has "name for the new VM [Omarchy 2]:" "$pty_out")"
 expect "interactive dry-run: summary uses Omarchy 2" yes \
   "$(has "Omarchy 2, in OmacVM.app" "$pty_out")"
+
+# 9. The build takes a feature, or says that it goes on after the build and
+# leaves it out of the questions and the summary.
+source "$R/src/lib/features.sh"
+features_load
+for ((i = 0; i < ${#FN[@]}; i++)); do
+  out=$("$R/omacvm" build --feature "${FN[$i]}=on" --help 2>&1) && continue
+  expect "--feature ${FN[$i]}=on: says how to switch it on after the build" yes \
+    "$(has "after the build: omacvm enable ${FN[$i]} --vm NAME" "$out")"
+  expect "interactive dry-run: does not list ${FTITLE[$i]}" no \
+    "$([[ $pty_out == *"${FTITLE[$i]}"* ]] && echo yes || echo no)"
+done
 
 exit $fail
