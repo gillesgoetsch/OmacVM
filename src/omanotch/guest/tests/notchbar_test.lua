@@ -5,7 +5,7 @@
 -- (Lua 5.5, as Hyprland 0.56.)
 local modpath = assert(arg[1], "usage: see the top of this file")
 
-local handlers, timers, moves, monitors, windows
+local handlers, timers, moves, monitors, windows, workspaces
 -- Hyprland 0.56 gives its windows, workspaces and monitors as userdata (seen
 -- in a 4.5 guest: type() "userdata", fields read by name, a missing one nil).
 -- The fakes are tables that type() calls userdata, so code that checks for a
@@ -25,6 +25,7 @@ hl = {
   config = function() end,
   get_config = function() return false end,
   get_monitors = function() return monitors end,
+  get_workspaces = function() return workspaces end,
   get_windows = function() return windows end,
   on = function(name, fn) handlers[name] = handlers[name] or {}; table.insert(handlers[name], fn) end,
   timer = function(fn) timers[#timers + 1] = fn end,
@@ -119,6 +120,18 @@ check("no built-in display: no move and no error", ok and #moves == 0)
 -- A window table without a monitor (a special workspace): left alone.
 load({ ud({ address = "0xf1", workspace = ud({ id = -98, name = "special:scratchpad" }) }) })
 check("a window without a monitor: left alone", moved("0xf1") == nil)
+
+-- What Omarchy's monitor-workspaces.lua reads (#916): on Hyprland 0.57 NOTCH's own
+-- workspace has no id.
+load({})
+workspaces = { ud({ id = 1, name = "1", monitor = V1 }), ud({ name = "notch", monitor = NOTCH }), ws11 }
+local function names(list)
+  local n = {}
+  for i, o in ipairs(list) do n[i] = o.name end
+  return table.concat(n, " ")
+end
+check("hl.get_monitors: without NOTCH", names(hl.get_monitors()) == "Virtual-1")
+check("hl.get_workspaces: without NOTCH's own, with a numbered one on NOTCH", names(hl.get_workspaces()) == "1 11")
 
 if failed > 0 then
   print(failed .. " failed")
