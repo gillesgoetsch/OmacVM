@@ -41,6 +41,7 @@ do {
     expect(RestartCheck.upToDate("3.0.1").answer.code == "not-newer", "up to date: not-newer")
     expect(RestartCheck.busy("a VM is being built").answer.code == "busy", "busy")
     expect(RestartCheck.cannot("no key").answer.code == "app-cannot-update", "cannot update")
+    expect(RestartCheck.ownBuild("yours").answer.code == "own-build", "an own build: not sent to Check Now")
     expect(RestartCheck.needsMacOS("3.0.2", "26.0").answer.text.contains("macOS 26.0"), "needs macOS")
     expect(RestartCheck.failed("offline").answer.status == 502, "failed: 502")
     expect(RestartCheck.slow.answer.status == 504, "slow: 504, nothing shuts down")
@@ -195,6 +196,20 @@ let unsigned = tmp.appendingPathComponent("unsigned")
 try! Data("#!/bin/sh\n".utf8).write(to: unsigned)
 expect(CodeCheck.problem(unsigned, requirement: req) != nil, "an unsigned file: refused")
 
+// An own build: a certificate signed it, and not a Developer ID. Apple's
+// tools stand in for one signed with somebody's Apple Development certificate.
+expect(CodeCheck.ownBuild(URL(fileURLWithPath: "/bin/ls")), "a certificate, not a Developer ID: an own build")
+expect(!CodeCheck.ownBuild(unsigned), "unsigned: no own build")
+let adHoc = tmp.appendingPathComponent("ad-hoc")
+try! FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/ls"), to: adHoc)
+let resign = Process()
+resign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+resign.arguments = ["--force", "--sign", "-", adHoc.path]
+resign.standardError = FileHandle.nullDevice
+try! resign.run()
+resign.waitUntilExit()
+expect(resign.terminationStatus == 0 && !CodeCheck.ownBuild(adHoc), "ad hoc, as a renamed release is: no own build")
+
 // A Developer ID signed app (OMACVM_TEST_DEVID_APP, e.g. a test build made
 // with OMACVM_SIGN_ID): its own team passes, another team does not.
 if let path = ProcessInfo.processInfo.environment["OMACVM_TEST_DEVID_APP"], !path.isEmpty {
@@ -205,6 +220,7 @@ if let path = ProcessInfo.processInfo.environment["OMACVM_TEST_DEVID_APP"], !pat
     if let code { SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) }
     let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String ?? ""
     expect(CodeCheck.teams([team]) != nil, "test app has a team (\(team))")
+    expect(!CodeCheck.ownBuild(app), "a Developer ID: no own build")
     expect(CodeCheck.problem(app, requirement: CodeCheck.developerID(teams: [team])) == nil, "its own team: accepted")
     expect(CodeCheck.problem(app, requirement: CodeCheck.developerID(teams: ["0000000000", team])) == nil, "its team second in the list: accepted")
     expect(CodeCheck.problem(app, requirement: CodeCheck.developerID(teams: ["0000000000"]))?.contains("Developer ID") == true,

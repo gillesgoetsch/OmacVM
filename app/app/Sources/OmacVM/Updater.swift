@@ -65,6 +65,10 @@ final class Updater: ObservableObject {
     let settings = SharedSettings.standard
     let bundle = Bundle.main.bundleURL.standardizedFileURL
     let bundleID = Bundle.main.bundleIdentifier ?? "org.omacvm.app"
+    /// Somebody built this copy and signed it with their own certificate: a
+    /// release over it would take their changes away, and every macOS
+    /// permission given to their signature.
+    let ownBuild = CodeCheck.ownBuild(Bundle.main.bundleURL)
     let home: URL
     /// previous/ and incoming/: on the app's volume (UpdateFolders.work).
     let work: URL
@@ -116,6 +120,7 @@ final class Updater: ObservableObject {
     var unavailableReason: String? {
         if keys.shipped.isEmpty { return "This build has no release key yet: updates start with a release that has one." }
         if Version(currentVersion) == nil { return "This build (\(currentVersion)) is not a release version." }
+        if ownBuild { return "This is a build of your own, signed with your certificate: releases do not replace it. Build the new version instead." }
         if ProcessInfo.processInfo.environment["OMACVM_RESOURCES"] != nil { return "Updates are off when run from the source tree." }
         if bundle.path.contains("/AppTranslocation/") {
             return "macOS runs this copy from a temporary place. Move \(Product.name) to Applications first."
@@ -206,7 +211,7 @@ final class Updater: ObservableObject {
     /// step back the newer one is kept instead: not offered as "back").
     var previousVersion: String? {
         if let shownPrevious { return shownPrevious }
-        guard let p = previousApp, let v = BundleInfo.read(p)?.version,
+        guard !ownBuild, let p = previousApp, let v = BundleInfo.read(p)?.version,
               let pv = Version(v), let cv = Version(currentVersion), pv < cv else { return nil }
         return v
     }
@@ -431,7 +436,8 @@ final class Updater: ObservableObject {
         if let p = CodeCheck.problem(qemu, requirement: req) { throw HelperError.io(p) }
     }
 
-    /// A staged update from an earlier check, checked again.
+    /// A staged update from an earlier check, checked again. One that a release
+    /// left here before a build of your own took its place goes.
     private func loadStaged() async {
         guard let current = Version(currentVersion),
               let dirs = try? FileManager.default.contentsOfDirectory(at: stagedRoot, includingPropertiesForKeys: nil) else { return }
@@ -444,7 +450,7 @@ final class Updater: ObservableObject {
                     try? Appcast.verified(feed: d, signature: s, keys: keys).get()
                 }
             }
-            guard let v = Version(dir.lastPathComponent), current < v, skip.map({ $0 < v }) ?? true,
+            guard !ownBuild, let v = Version(dir.lastPathComponent), current < v, skip.map({ $0 < v }) ?? true,
                   let feed, feed.version == v,
                   let app = Files.singleApp(in: dir.appendingPathComponent("x")),
                   (try? await Task.detached { try Updater.verifyApp(app, id: id, version: v, teams: feed.teams) }.value) != nil else {
@@ -776,7 +782,7 @@ final class Updater: ObservableObject {
     /// not touched yet: shutDownForRestart does that. vmName: the VM that
     /// asked (the relay), which must be the one this launcher runs.
     func prepareRestart(vmName: String?) async -> RestartCheck {
-        if let why = unavailableReason { return .cannot(why) }
+        if let why = unavailableReason { return ownBuild ? .ownBuild(why) : .cannot(why) }
         if restarting || swapping { return .busy("an update runs") }
         if checking { return .busy("a check for updates runs") }
         if let why = restartBlocker() { return .busy(why) }
@@ -918,7 +924,10 @@ final class Updater: ObservableObject {
         if case .ready = r { shutDownForRestart(); return }
         log("restart-update not started: \(r.answer.text)")
         if case .busy(let why) = r { notice = Self.sentence(why) }
-        if case .cannot(let why) = r { notice = why }
+        switch r {
+        case .cannot(let why), .ownBuild(let why): notice = why
+        default: break
+        }
     }
 
     /// The VM ended (any status). During a restart-update: install now; the

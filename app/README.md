@@ -101,6 +101,9 @@ The app updates itself ([ADR 0033](../docs/adr/0033-app-self-update.md)):
   comes back by itself and that version is skipped. The previous version is
   kept for one step back: *OmacVM › Go Back to <version>…*.
 - A copy installed under its own name keeps it.
+- A build of your own, signed with a certificate that is not a Developer ID
+  (`OMACVM_SIGN_ID` with your Apple Development identity), stays: no weekly
+  check, and Check Now says why. `omacvm update` leaves it alone too.
 - *Check for updates once a week* in the window switches it off: no checks,
   no messages. It is the same switch as in OmacVM's control centre
   (`update_checks` in `~/Library/Application Support/omacvm/settings.json`).

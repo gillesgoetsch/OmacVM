@@ -36,12 +36,29 @@ public enum CodeCheck {
         return out
     }
 
+    /// Developer ID Application, issued by Apple, of any team.
+    static let anyDeveloperID = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+        + "certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+
     /// Developer ID Application, issued by Apple, of one of TEAMS (checked
     /// by teams() first: they go into the requirement's text).
     public static func developerID(teams: [String]) -> String {
         let ou = teams.map { "certificate leaf[subject.OU] = \"\($0)\"" }.joined(separator: " or ")
-        return "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
-            + "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and (\(ou))"
+        return "\(anyDeveloperID) and (\(ou))"
+    }
+
+    /// Signed with a certificate that is not a Developer ID, such as an Apple
+    /// Development one. A release has a Developer ID, and a renamed copy or a
+    /// build without an identity is ad hoc, so somebody built this one for
+    /// themselves. src/lib/app.sh (app_own_build) asks the same. Reads the
+    /// app's signature alone, not every file under it.
+    public static func ownBuild(_ app: URL) -> Bool {
+        let own = "certificate leaf[subject.CN] exists and !(\(anyDeveloperID))"
+        var code: SecStaticCode?
+        var req: SecRequirement?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(own as CFString, [], &req) == errSecSuccess else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), req) == errSecSuccess
     }
 
     /// nil when the code at URL is intact (nested code too) and meets the

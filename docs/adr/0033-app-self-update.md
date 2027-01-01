@@ -217,6 +217,14 @@ update path itself is tested with test builds.
   New VMs get the new app's copy.
 - `omacvm update` still replaces the app when it is closed (same checks, no
   rollback). Both paths keep working side by side.
+- Neither path replaces an app that somebody built and signed with their own
+  certificate. A release would take their changes away, and macOS would ask
+  for every permission again, as those belong to the signature. The app sees
+  it by its own signature: a certificate that is not a Developer ID. A
+  release has one, and a renamed copy is ad hoc, so both update as before.
+  The feed's teams don't decide this: after a change of Developer ID, a
+  release that skipped a few versions finds only the new team there. So an
+  own build signed with a Developer ID still updates to the release.
 - Test hooks: `OMACVM_APPCAST_URL`, `OMACVM_APPCAST_KEY` (test keys, space-separated),
   `OMACVM_SETTINGS_DIR`, `OMACVM_COCOA_HIDDEN`; `build-app.sh --id` makes test
   builds that share nothing with an installed OmacVM. Only test builds read
