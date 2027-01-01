@@ -90,7 +90,6 @@ PY
 # A guest with the driver built for $K, the strings given.
 guest() {   # STRING...
   rm -rf "$T/root" && mkdir -p "$T/root/$VG/$K"
-  cp "$G/virtio-gpu/linux-virtio-gpu-deep-color.patch" "$G/virtio-gpu/linux-virtio-gpu-cursor-plane.patch" "$G/virtio-gpu/linux-virtio-gpu-damage-clips.patch" "$G/virtio-gpu/linux-virtio-gpu-hdr-metadata.patch" "$T/root/$VG/"
   echo "not a real module" > "$T/root/$VG/$K/virtio-gpu.ko"
   echo "$PATCH_SUM $K" > "$T/root/$VG/$K/stamp"
   echo ours > "$T/root/$VG/$K/damage"
@@ -292,14 +291,15 @@ expect "not asked, not built for this kernel: stock, and why" "stock not built f
 
 guest omacvm.deepcolor=1
 echo "0000 $K" > "$T/root/$VG/$K/stamp"
-load; expect "asked, built from another patch: stock" "stock stamp out of date" "$(said)"
-expect "stamp out of date: no insmod" "$STOCK" "$(calls)"
-guest omacvm.vkwindows=1
-echo "0000 $K" > "$T/root/$VG/$K/stamp"
-load; expect "not asked, built from another patch (the damage fix before it was added): stock" "stock stamp out of date" "$(said)"
+load; expect "asked, built from older patches (the new build failed): ours" "omacvm" "$(said)"
+has "built from older patches: insmod" "insmod $KO opt=1 deep_color=1;" "$(calls)"
 guest omacvm.deepcolor=1
 rm "$T/root/$VG/$K/stamp"
-load; expect "asked, no stamp: stock" "stock stamp out of date" "$(said)"
+load; expect "asked, no stamp (its install was cut off): stock" "stock stamp out of date" "$(said)"
+expect "no stamp: no insmod" "$STOCK" "$(calls)"
+guest omacvm.deepcolor=1
+echo "$PATCH_SUM 7.3.0-1-aarch64-ARCH" > "$T/root/$VG/$K/stamp"
+load; expect "asked, the stamp names another kernel: stock" "stock stamp out of date" "$(said)"
 
 guest omacvm.deepcolor=1
 FAKE_INSMOD_FAIL=1 load; expect "insmod fails: exit 0 (the stock driver loaded)" 0 $?
@@ -406,7 +406,7 @@ mkdir -p "$B/lib/modules/7.2.8-1-aarch64-ARCH/kernel" "$B/$VG/7.2.8-1-aarch64-AR
 echo module > "$B/$VG/7.2.8-1-aarch64-ARCH/virtio-gpu.ko"; echo "0000 7.2.8-1-aarch64-ARCH" > "$B/$VG/7.2.8-1-aarch64-ARCH/stamp"
 out=$(FAKE_KERNEL=7.2.8-1-aarch64-ARCH builder --status); rc=$?
 expect "status: stale build, no headers: out of date (exit 1)" \
-  "1 out of date for 7.2.8-1-aarch64-ARCH (another patch), and no kernel headers to build it again (this start: omacvm 8-bit)" "$rc $out"
+  "1 out of date for 7.2.8-1-aarch64-ARCH (another patch), the new one: no kernel headers (this start: omacvm 8-bit)" "$rc $out"
 rm -rf "$B/lib/modules/7.2.8-1-aarch64-ARCH" "$B/$VG/7.2.8-1-aarch64-ARCH"; mv "$T/held-7.1.4" "$B/lib/modules/7.1.4-1-aarch64-ARCH"
 echo omacvm > "$B/run/omacvm/virtio-gpu"
 
@@ -421,10 +421,10 @@ has "stale build: kernel, its tag's version" "--unprivileged $K 7.2.9 " "$(calls
 has "stale build: within the time cap" "timeout --kill-after=10 " "$(calls)"
 has "stale build: its work folder belongs to the build's user id" "chown 64917:64917 " "$(calls)"
 has "stale build: says why it failed" "$K: not built: curl: (6) Could not resolve host: git.kernel.org" "$out"
-expect "stale build: the old one stays (the loader refuses it by its stamp)" "module" "$(cat "$B/$VG/$K/virtio-gpu.ko")"
+expect "stale build: the old one and its stamp stay (the loader goes on using it)" "module 0000 $K" "$(cat "$B/$VG/$K/virtio-gpu.ko" "$B/$VG/$K/stamp" | paste -sd ' ' -)"
 out=$(builder --status)
 expect "status: the failed build's reason" \
-  "not built for $K: build failed: curl: (6) Could not resolve host: git.kernel.org (this start: stock, loaded without omacvm-virtio-gpu-load)" "$out"
+  "out of date for $K (another patch), the new one: build failed: curl: (6) Could not resolve host: git.kernel.org (this start: stock, loaded without omacvm-virtio-gpu-load)" "$out"
 expect "nothing left in the temp folder" "" "$(ls -A "$B/tmp")"
 
 mkdir -p "$B/lib/modules/7.3.0-1-aarch64-ARCH/build"
@@ -548,14 +548,12 @@ has "damage fix: the builder knows Linux 7.4's own fix (the line the patch puts 
 
 # Order and stamp: deep colour first, then the cursor plane (its hunks sit on the first one's),
 # then the damage fix (src/tests/virtio-gpu-patches.sh applies them to real kernel sources).
-# The vsync-lock patch (Frames in step with the Mac) is gone since 3.2.7: builder and loader
-# leave it out of the stamp alike (else every start would load the stock driver), install.sh
-# removes the copy an earlier version put there.
+# The vsync-lock patch (Frames in step with the Mac) is gone since 3.2.7: install.sh removes
+# the copy an earlier version put there.
 has "build: deep colour first" \
   "$(printf '%s\n' '  local -a use=("$patch_file") left=()')" "$(cat "$BUILD")"
 has "build: then the cursor plane, the damage fix and the HDR metadata" '  for p in "$cursor_file" "$damage_file" "$meta_file"; do' "$(cat "$BUILD")"
 has "build: a stale stamp when any patch changes" 'cat "$patch_file" "$cursor_file" "$damage_file" "$meta_file" 2>/dev/null | sha256sum' "$(cat "$BUILD")"
-has "loader: the same stamp" '"$root/linux-virtio-gpu-deep-color.patch" "$root/linux-virtio-gpu-cursor-plane.patch" "$root/linux-virtio-gpu-damage-clips.patch" "$root/linux-virtio-gpu-hdr-metadata.patch" 2>/dev/null | sha256sum' "$(cat "$LOAD")"
 lacks "build: no vsync lock" "vsync" "$(cat "$BUILD")"
 lacks "loader: no vsync_lock option" "vsync_lock" "$(cat "$LOAD")"
 lacks "loader: OMACVM_VSYNCLOCK not read" "OMACVM_VSYNCLOCK" "$(cat "$LOAD")"
