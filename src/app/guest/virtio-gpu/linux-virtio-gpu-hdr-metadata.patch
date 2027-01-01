@@ -13,13 +13,13 @@ Test: hdrprobe lists HDR_OUTPUT_METADATA on each connector, and with
 Hyprland's supports_hdr its blob has EOTF 2 (SMPTE ST 2084).
 --- a/drivers/gpu/drm/virtio/virtgpu_display.c
 +++ b/drivers/gpu/drm/virtio/virtgpu_display.c
-@@ -305,6 +305,9 @@
+@@ -302,6 +302,9 @@
+ 	drm_connector_init(dev, connector, &virtio_gpu_connector_funcs,
+ 			   DRM_MODE_CONNECTOR_VIRTUAL);
  	drm_connector_helper_add(connector, &virtio_gpu_conn_helper_funcs);
- 	if (vgdev->has_edid)
- 		drm_connector_attach_edid_property(connector);
 +	/* compositors set their HDR output's metadata; KMS recorders read it */
 +	if (vgdev->has_virgl_3d && virtio_gpu_deep_color)
 +		drm_connector_attach_hdr_output_metadata_property(connector);
+ 	if (vgdev->has_edid)
+ 		drm_connector_attach_edid_property(connector);
  
- 	drm_simple_encoder_init(dev, encoder, DRM_MODE_ENCODER_VIRTUAL);
- 	drm_encoder_helper_add(encoder, &virtio_gpu_enc_helper_funcs);
