@@ -919,35 +919,48 @@ jobs:
   # The guest agents are Linux programs: their inotify and pidfd waits only
   # run here (on the Mac those tests skip). Arm, like the guest. The control
   # centre runs in the VM too, so its tests run here, not on the Macs' runners.
-  guest:
+  # Three jobs side by side: the control centre's tests take about 5.5 min, the
+  # HDR capture shader variants about 7.5, the rest about 7 (one job took 19-20.5,
+  # 2026-12-30). A slow runner takes minutes longer (#765, #811, #814, #817, #824):
+  # 20 leaves room; a step that hangs still ends its job.
+  guest-control:
     runs-on: ubuntu-24.04-arm
-    # Green runs take 19.5-19.8 min (2026-11-17): the control centre's tests about
-    # 5.5, the HDR capture shader variants about 7.5, the rest 6-7. With a 20-min
-    # limit one slow minute on GitHub's runner cancelled it (#765, #811, #814, #817,
-    # #824). 35 leaves room; a step that hangs still ends the job.
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       # Python 3.14 as the VM and the Macs run them (Ubuntu's python3 is 3.12).
-      # Only for that step: the other steps keep Ubuntu's python3 (python3-gi).
       - name: Python 3.14 for the control centre tests
-        id: py
         uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-          update-environment: false
 
       - name: Control centre tests (state, redaction, Textual Pilot against a fake Mac)
-        env:
-          PY: ${{ steps.py.outputs.python-path }}
         run: |
-          "$PY" -m venv "$RUNNER_TEMP/venv"
+          python3 -m venv "$RUNNER_TEMP/venv"
           # Textual as the VM gets it: OmacVM's own wheels (src/control/vendor).
           "$RUNNER_TEMP/venv/bin/pip" install -q --no-deps src/control/vendor/*.whl
           "$RUNNER_TEMP/venv/bin/pip" install -q pytest pyte
           "$RUNNER_TEMP/venv/bin/python" --version
           cd src/control && "$RUNNER_TEMP/venv/bin/python" -m pytest -q tests
+
+  guest-hdr:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Screenshots and screen sharing of HDR apps (a cm_helpers.glsl with OmacVM's two changes per Hyprland release, 0.56.2, 0.57.0 and 0.57.2; its guard, hooks, check line naming the installed Hyprland; every shader variant compiles)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends glslang-tools
+          OMACVM_HC_STRICT=1 src/tests/hypr-capture.sh
+
+  guest-agents:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Guest agents tests on Linux (inotify, pidfd, idle waits)
         run: |
@@ -1127,13 +1140,6 @@ jobs:
       - name: omacvm check's HDR line says what Hyprland's SDR copy does (the check catches code without it)
         run: src/tests/hdr-copy-check.sh
 
-      - name: Screenshots and screen sharing of HDR apps (a cm_helpers.glsl with OmacVM's two changes per Hyprland release, 0.56.2, 0.57.0 and 0.57.2; its guard, hooks, check line naming the installed Hyprland; every shader variant compiles)
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends glslang-tools
-          OMACVM_HC_STRICT=1 src/tests/hypr-capture.sh
-
-
       - name: Chromium's video decoder builds, and waits for a GPU that is not usable (no render node here)
         run: |
           sudo apt-get update -q
@@ -1160,3 +1166,14 @@ jobs:
 
       - name: omacvm check's "Ghostty" line (OpenGL 4.3 on Mesa's CPU renderer; also against the EGL vendor library built from source)
         run: src/tests/ghostty-check.sh
+
+  # main's branch protection asks for a check named guest: green only when all
+  # three are. always(): a skipped guest would count as passed there.
+  guest:
+    if: always()
+    needs: [guest-control, guest-hdr, guest-agents]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: The three guest jobs passed
+        run: test "${{ join(needs.*.result, ' ') }}" = "success success success"
