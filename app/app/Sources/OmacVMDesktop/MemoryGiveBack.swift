@@ -62,13 +62,11 @@ import Foundation
 /// (giveback.sh compact): compaction moves pages in use, so never while
 /// macOS is short of memory, compresses the VM, or the VM is busy.
 ///
-/// On the memory-optimized kernel (MGLRU) the `cold` step replaces the idle
-/// give-back: every 5 minutes, also while someone works, the VM gives back the
-/// files nothing read for 5 to 10 minutes (from Linux 7.4), and compacts its
-/// free memory when 1/32 of the VM more than last time is in small blocks
-/// (giveback.sh cold).
-/// It frees only what the VM does not use, so it has no gap to the others, and
-/// they have none to it.
+/// On the memory-optimized kernel the VM also compacts while someone works
+/// (`working`, giveback.sh working, ADR 0080): every 5 minutes, for 2 s at
+/// most, when 1/32 of the VM more than the last one left is in small blocks.
+/// It takes nothing from the VM, so it has no gap to the others, and they have
+/// none to it.
 /// Foundation only: `swift run desktop-tests`.
 public struct MemoryGiveBack: Sendable {
     public static let mib: UInt64 = 1 << 20
@@ -91,9 +89,7 @@ public struct MemoryGiveBack: Sendable {
     /// 4-10 % (a hidden 4 GB VM on the M1 Max: 9.5 %), a video 31-60 %.
     public static let quietCPU = 0.20
     public static let quietWindow: TimeInterval = 60
-    /// The `cold` step: every 5 minutes. The same as giveback.sh's age (A),
-    /// which has to pass between two steps, or the later one does nothing.
-    public static let coldGap: TimeInterval = 300
+    public static let workingGap: TimeInterval = 300
 
     public enum Trigger: String, Sendable { case compressing, warning, critical, idle }
 
@@ -155,11 +151,7 @@ public struct MemoryGiveBack: Sendable {
     private var lastMinute: [(time: TimeInterval, cpu: UInt64, compressed: UInt64)] = []
     /// The compaction-only call after the warning's drop is due (`compactAfterDrop`).
     public private(set) var compactDue = false
-    /// The VM's kernel has MGLRU: `cold` runs instead of `idle`.
-    public private(set) var mglru = false
-    private var coldNext: TimeInterval?
-    /// The VM did not answer the `cold` step this many times in a row.
-    public private(set) var coldMisses = 0
+    private var workingNext: TimeInterval?
 
     public init(ram: UInt64, pagesGoBack: Bool = false, idle: Bool = true) {
         self.ram = ram
@@ -253,12 +245,12 @@ public struct MemoryGiveBack: Sendable {
     }
 
     /// Every look, before `compressing` and `idle`, also while a give-back
-    /// runs: QEMU's CPU time, for "quiet".
+    /// runs: QEMU's CPU time, for "quiet", and what macOS compressed.
     public mutating func seen(_ s: Sample) {
         lastMinute.append((s.time, s.cpu, s.compressed))
         while lastMinute.count > 1 && s.time - lastMinute[1].time >= Self.quietWindow { lastMinute.removeFirst() }
         if idleNext == nil { idleNext = s.time + Self.idleGap }
-        if coldNext == nil { coldNext = s.time + Self.coldGap }
+        if workingNext == nil { workingNext = s.time + Self.workingGap }
     }
 
     /// QEMU used at most `quietCPU` of a core over the last minute (a whole
@@ -280,39 +272,28 @@ public struct MemoryGiveBack: Sendable {
     /// Every look after `compressing` said no: true when the VM should give
     /// back now because it is quiet (`seen` first).
     public func idle(_ s: Sample) -> Bool {
-        guard idleOn, pagesGoBack, !off, !mglru, s.normal, quiet, !compressingHolds(s),
+        guard idleOn, pagesGoBack, !off, s.normal, quiet, !compressingHolds(s),
               let n = idleNext, s.time >= n else { return false }
         return allowed(.idle, at: s.time)
     }
 
-    /// Every look: true when the VM should let go of the files it has not used
-    /// for a while (giveback.sh cold). A stock kernel answers that it cannot.
-    public func cold(_ s: Sample) -> Bool {
-        guard idleOn, pagesGoBack, !off, let n = coldNext else { return false }
-        return s.time >= n
-    }
-
-    /// The `cold` step may also compact: macOS's pressure is normal and it
-    /// compressed under 256 MB in the last minute (compaction moves pages,
-    /// which macOS would have to decompress). What it compressed earlier does
-    /// not count: a VM with most of the Mac's memory always has some GB
-    /// compressed, and compacting it then still gives memory back.
-    public func coldCompacts(_ s: Sample) -> Bool {
-        guard s.normal, let first = lastMinute.first else { return false }
+    /// Every look: true when the VM should compact although someone may be
+    /// working. macOS's pressure is normal and it compressed under 256 MB in
+    /// the last minute, as it would have to decompress the pages that move.
+    /// What it compressed earlier does not count: a VM with most of the Mac's
+    /// memory always has some GB compressed, and compacting it then still
+    /// gives memory back.
+    public func working(_ s: Sample) -> Bool {
+        guard idleOn, pagesGoBack, !off, s.normal, let first = lastMinute.first, let n = workingNext, s.time >= n
+        else { return false }
         return s.compressed < first.compressed + Self.small
     }
 
-    /// The VM answered the `cold` step (nil: not, or not readable). A stock
-    /// kernel is asked again after 2 hours, as the VM may start another one.
-    public mutating func coldAnswered(_ r: Result?, at t: TimeInterval) {
-        coldMisses = r == nil ? coldMisses + 1 : 0
-        coldNext = t + (r?.act == "stock" ? Self.longestGap : Self.coldGap)
-        switch r?.act {
-        case "norep": off = true
-        case "stock": mglru = false
-        case "cold", "nogens", "killed": mglru = true
-        default: break
-        }
+    /// The VM answered `working` (nil: not, or not readable). A stock kernel
+    /// is asked again after 2 hours, as the VM may start another one.
+    public mutating func workingAnswered(_ r: Result?, at t: TimeInterval) {
+        workingNext = t + (r?.act == "stock" ? Self.longestGap : Self.workingGap)
+        if r?.act == "norep" { off = true }
         if r?.compaction == "ran" { compactDue = false }
     }
 
@@ -552,19 +533,9 @@ public struct MemoryGiveBack: Sendable {
         }
     }
 
-    /// qemu.log's line once the `cold` step found MGLRU.
-    public static func coldLine(_ r: Result) -> String {
-        "OmacVM: the VM runs the memory-optimized kernel: every 5 minutes it gives back " + (r.act == "nogens"
-            ? "scattered free memory, but not its unused files (this kernel does not show which are the oldest)"
-            : "the files nothing read for 5 to 10 minutes, and scattered free memory")
-    }
-
-    /// qemu.log's line for a `cold` step that brought back 256 MB or more.
-    public static func coldStepLine(_ r: Result) -> String? {
-        guard r.gotMB + r.compactedMB >= Int(small / mib) else { return nil }
-        func g(_ mb: Int) -> String { gb(UInt64(max(mb, 0)) * mib) }
-        return "OmacVM: the VM gave back \(g(r.gotMB)) of files it had not used lately (\(g(r.cacheMB)) -> \(g(r.cacheAfterMB)))"
-            + (r.compactedMB > 0 ? " and " + compactionWords(r) : "")
+    /// qemu.log's line for a `working` compaction that joined 256 MB or more.
+    public static func workingLine(_ r: Result) -> String? {
+        r.compactedMB >= Int(small / mib) ? "OmacVM: the VM " + compactionWords(r) : nil
     }
 
     /// qemu.log's line for the answer to the compaction after the drop
@@ -604,12 +575,10 @@ public struct MemoryGiveBack: Sendable {
         public var idle = 0
         public var idleMB = 0
         public var idleAt = 0
-        /// The `cold` step: how many this run, the files they let go of by
-        /// the VM's own count, the last one and its answer.
-        public var cold = 0
-        public var coldMB = 0
-        public var coldAt = 0
-        public var coldAct = ""
+        /// Compactions while someone may have worked (`working`) this run, and
+        /// what they joined by the VM's own count.
+        public var working = 0
+        public var workingMB = 0
 
         public init() {}
 
@@ -633,10 +602,8 @@ public struct MemoryGiveBack: Sendable {
             idle=\(idle)
             idle_mb=\(idleMB)
             idle_at=\(idleAt)
-            cold=\(cold)
-            cold_mb=\(coldMB)
-            cold_at=\(coldAt)
-            cold_act=\(coldAct)
+            working=\(working)
+            working_mb=\(workingMB)
 
             """
         }

@@ -625,68 +625,41 @@ d2.started(.idle, at: 900)
 d2.idleAnswered(MemoryGiveBack.Result.parse("act=norep rep=0", maxMB: 8192), at: 901)
 expect(d2.off && !d2.allowed(.idle, at: 9000) && !d2.allowed(.compressing, at: 9000) && d2.allowed(.warning, at: 9000),
        "norep: no more idle or compressing give-backs; the warning's drop stays")
-// The cold step (memory-optimized kernel): every 5 minutes, also while the VM is busy, instead of the idle give-back.
-func coldLooks(_ m: inout MemoryGiveBack, from t0: Double, to t1: Double, normal: Bool = true) -> Double? {
-    var t = t0
-    while t <= t1 {
-        var s = sample(t, fp: 30, res: 20, comp: 100)
+// The compaction while someone works (memory-optimized kernel): every 5 minutes, also while the VM is busy.
+func workingLooks(_ m: inout MemoryGiveBack, from t0: Double, to t1: Double, comp: Double = 100, normal: Bool = true) -> Double? {
+    for t in stride(from: t0, through: t1, by: 5) {
+        var s = sample(t, fp: 30, res: 20, comp: comp)
         s.cpu = UInt64(t * 3 * core); s.normal = normal
         m.seen(s)
-        if m.cold(s) { return t }
-        t += 5
+        if m.working(s) { return t }
     }
     return nil
 }
-func stepAnswer(_ line: String) -> MemoryGiveBack.Result { MemoryGiveBack.Result.parse(line, maxMB: 14336)! }
-var cs = withFix(24 * GB)
-expect(coldLooks(&cs, from: 0, to: 2000) == 300, "the cold step: 5 minutes after the start, with QEMU at 3 cores and 10 GB of graphics")
-cs.coldAnswered(stepAnswer("act=cold got=0"), at: 301)
-expect(cs.mglru && coldLooks(&cs, from: 305, to: 2000, normal: false) == 605,
-       "  again 5 minutes after the answer (the VM's own clock wants them whole), also with macOS's pressure high")
-expect(idleLooks(&cs, from: 605, to: 9000) == nil, "  no idle give-back beside it")
-expect(cs.last == nil && cs.allowed(.warning, at: 606) && cs.allowed(.compressing, at: 606), "  no gap for the others")
-cs.coldAnswered(nil, at: 700)
-expect(cs.coldMisses == 1 && coldLooks(&cs, from: 700, to: 2000) == 1000, "no answer: again in 5 minutes")
-cs.coldAnswered(stepAnswer("act=locked"), at: 1000)
-expect(cs.coldMisses == 0 && cs.mglru && coldLooks(&cs, from: 1000, to: 2000) == 1300,
-       "another run still goes on in the VM: the same, still the memory-optimized kernel")
-var cn = withFix(24 * GB)
-cn.coldAnswered(stepAnswer("act=nogens"), at: 300)
-expect(cn.mglru && coldLooks(&cn, from: 305, to: 2000) == 600, "a kernel that does not show its files' ages: the step goes on (compaction)")
-cn.coldAnswered(stepAnswer("act=stock"), at: 600)
-expect(!cn.mglru && coldLooks(&cn, from: 605, to: 9000) == 7800, "the VM started the stock kernel: asked again after 2 hours")
-var cb = withFix(24 * GB)
-cb.coldAnswered(stepAnswer("act=cold"), at: 300)
-let before = idleLooks(&cb, from: 305, to: 2000)
-cb.coldAnswered(stepAnswer("act=stock"), at: 2001)
-expect(before == nil && idleLooks(&cb, from: 2005, to: 9000) == 2005, "  and the idle give-back is back")
-cn.coldAnswered(stepAnswer("act=norep rep=0"), at: 7800)
-expect(cn.off && coldLooks(&cn, from: 7805, to: 20000) == nil, "a balloon that does not report: never again")
-var co = MemoryGiveBack(ram: 24 * GB, pagesGoBack: true, idle: false), ck = MemoryGiveBack(ram: 24 * GB)
-expect(coldLooks(&co, from: 0, to: 2000) == nil && coldLooks(&ck, from: 0, to: 2000) == nil,
-       "OMACVM_GIVEBACK_IDLE=0, or a QEMU that keeps given-back pages: no cold step")
-// Compaction moves pages, which macOS would have to decompress: not while it compresses.
-var cc = withFix(24 * GB)
-for t in stride(from: 0.0, through: 60, by: 5) { cc.seen(sample(t, fp: 20, res: 12, comp: 40)) }
-expect(cc.coldCompacts(sample(60, fp: 20, res: 12, comp: 40.2)), "the step may compact with 8 GB of the VM outside its resident memory")
-expect(!cc.coldCompacts(sample(60, fp: 20, res: 12, comp: 40.3)), "  not when macOS compressed 0.3 GB in the last minute")
-var short = sample(60, fp: 20, res: 12, comp: 40); short.normal = false
-expect(!cc.coldCompacts(short), "  nor when macOS's pressure is not normal")
-for t in stride(from: 65.0, through: 130, by: 5) { cc.seen(sample(t, fp: 20, res: 12, comp: 40.3)) }
-expect(cc.coldCompacts(sample(130, fp: 20, res: 12, comp: 40.3)), "  again a minute after macOS stopped")
-expect(MemoryGiveBack.coldLine(stepAnswer("act=cold")) == "OmacVM: the VM runs the memory-optimized kernel: every 5 minutes it gives back the files nothing read for 5 to 10 minutes, and scattered free memory"
-       && MemoryGiveBack.coldLine(stepAnswer("act=nogens")).hasSuffix("scattered free memory, but not its unused files (this kernel does not show which are the oldest)"),
-       "qemu.log's line once the kernel is known")
-expect(MemoryGiveBack.coldStepLine(stepAnswer("act=cold got=200 small=300 small_to=300 cpt=small")) == nil, "under 256 MB back: no line")
-expect(MemoryGiveBack.coldStepLine(stepAnswer("act=cold got=3000 cache=9000 cache_to=6000 small=300 small_to=300 cpt=small"))
-       == "OmacVM: the VM gave back 2.9 GB of files it had not used lately (8.8 GB -> 5.9 GB)", "files only: no word about compaction")
-expect(MemoryGiveBack.coldStepLine(stepAnswer("act=cold got=0 cache=900 cache_to=900 small=1460 small_to=553 cpt=ran cpt_ms=290"))
-       == "OmacVM: the VM gave back 0 MB of files it had not used lately (900 MB -> 900 MB) and compacted its free memory: 1.4 GB -> 553 MB in blocks too small to give back (0.3 s)",
-       "after a big app closed: the compaction")
-// The script checks the age itself: a longer one there would make every second step do nothing.
-let giveback = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../src/memory/guest/giveback.sh")
-expect((try? String(contentsOf: giveback, encoding: .utf8))?.contains("\nA=${OMACVM_GIVEBACK_AGE:-\(Int(MemoryGiveBack.coldGap))}") == true,
-       "giveback.sh's age is the step's gap")
+func workingAnswer(_ line: String) -> MemoryGiveBack.Result { MemoryGiveBack.Result.parse(line, maxMB: 14336)! }
+var wk = withFix(24 * GB)
+expect(workingLooks(&wk, from: 0, to: 2000) == 300, "while someone works: 5 minutes after the start, with QEMU at 3 cores and 10 GB of the VM outside its resident memory")
+wk.workingAnswered(workingAnswer("act=working cpt=small"), at: 301)
+expect(workingLooks(&wk, from: 305, to: 2000) == 605, "  again 5 minutes after the answer")
+expect(wk.last == nil && wk.allowed(.warning, at: 606) && wk.allowed(.compressing, at: 606), "  no gap for the others")
+wk.workingAnswered(workingAnswer("act=working cpt=small"), at: 605)
+expect(workingLooks(&wk, from: 610, to: 1200, normal: false) == nil && workingLooks(&wk, from: 1205, to: 2000) == 1205,
+       "  not while macOS's pressure is high, and at once after that")
+wk.workingAnswered(workingAnswer("act=working cpt=small"), at: 1205)
+_ = workingLooks(&wk, from: 1210, to: 1500)
+expect(workingLooks(&wk, from: 1505, to: 2000, comp: 100.3) == 1565, "  macOS compressed 0.3 GB, of any process: a minute after it stopped")
+expect(workingLooks(&wk, from: 1570, to: 1700, comp: 100.5) == 1570, "  under 256 MB in the last minute: no wait")
+wk.workingAnswered(nil, at: 2000)
+expect(workingLooks(&wk, from: 2000, to: 3000, comp: 100.5) == 2300, "no answer: again in 5 minutes")
+wk.workingAnswered(workingAnswer("act=stock"), at: 2300)
+expect(workingLooks(&wk, from: 2305, to: 12000, comp: 100.5) == 9500, "a stock kernel: asked again after 2 hours")
+wk.workingAnswered(workingAnswer("act=norep rep=0"), at: 9500)
+expect(wk.off && workingLooks(&wk, from: 9505, to: 20000, comp: 100.5) == nil, "a balloon that does not report: never again")
+var wo = MemoryGiveBack(ram: 24 * GB, pagesGoBack: true, idle: false), wq = MemoryGiveBack(ram: 24 * GB)
+expect(workingLooks(&wo, from: 0, to: 2000) == nil && workingLooks(&wq, from: 0, to: 2000) == nil,
+       "OMACVM_GIVEBACK_IDLE=0, or a QEMU that keeps given-back pages: not at all")
+expect(MemoryGiveBack.workingLine(workingAnswer("act=working small=1300 small_to=1050 cpt=ran cpt_ms=200")) == nil, "under 256 MB joined: no line in qemu.log")
+expect(MemoryGiveBack.workingLine(workingAnswer("act=working small=1460 small_to=553 cpt=ran cpt_ms=290"))
+       == "OmacVM: the VM compacted its free memory: 1.4 GB -> 553 MB in blocks too small to give back (0.3 s)", "  more: what it joined")
 // After the warning's drop: one compaction-only call once the pressure is normal again and the VM is quiet (compaction
 // moves pages in use: on the M1 Max with a video playing, waits of 10 ms or more went from 11-14 to about 50 per CPU in 150 s).
 func looks(_ m: inout MemoryGiveBack, from t0: Double, to t1: Double, load: Double, normal: Bool = true,
@@ -716,10 +689,10 @@ e3.dropped()
 e3.started(.idle, at: 50)
 expect(!e3.compactDue, "an idle give-back before it compacts too: the call after the drop is dropped")
 e3.dropped()
-e3.coldAnswered(stepAnswer("act=cold cpt=small"), at: 60)
+e3.workingAnswered(workingAnswer("act=working cpt=small"), at: 60)
 let stillDue = e3.compactDue
-e3.coldAnswered(stepAnswer("act=cold cpt=ran"), at: 360)
-expect(stillDue && !e3.compactDue, "  the same for a cold step that compacted")
+e3.workingAnswered(workingAnswer("act=working cpt=ran"), at: 360)
+expect(stillDue && !e3.compactDue, "  the same for a compaction while someone works")
 var e2 = MemoryGiveBack(ram: 32 * GB)
 e2.dropped()
 expect(!e2.compactDue, "a QEMU that keeps given-back pages: no compaction after the drop")
@@ -823,7 +796,7 @@ expect(bad == 0, "5000 random answers: every number within range, act and cpt le
 var st = MemoryGiveBack.Status()
 st.count = 3; st.at = 1_793_177_520; st.trigger = "compressing"; st.act = "reclaim"; st.givenMB = 11900; st.returnedMB = 11200
 expect(st.text.hasPrefix("count=3\nat=1793177520\ntrigger=compressing\nact=reclaim\ngiven_mb=11900\nreturned_mb=11200\n")
-       && st.text.hasSuffix("off=0\nkept=0\nidle=0\nidle_mb=0\nidle_at=0\ncold=0\ncold_mb=0\ncold_at=0\ncold_act=\n"), "status file: key=value lines")
+       && st.text.hasSuffix("off=0\nkept=0\nidle=0\nidle_mb=0\nidle_at=0\nworking=0\nworking_mb=0\n"), "status file: key=value lines")
 st.givenMB = nil
 expect(st.text.contains("\ngiven_mb=\n"), "the warning's drop: no count from the VM, given_mb empty")
 expect(MemoryGiveBack.gb(900 * MB) == "900 MB" && MemoryGiveBack.gb(11900 * MB) == "11.6 GB", "sizes as the log says them")

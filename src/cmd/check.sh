@@ -485,7 +485,7 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
   # What the VM said it freed (given_mb); for the warning's drop, which says
   # nothing, how much QEMU's footprint fell in the minute after.
   mgn=$(mgv count) mgb=$(mgv given_mb) mga=$(mgv at) mgw=$(mgv trigger) mgf=0
-  mgi=$(mgv idle) mgc=$(mgv cold) mgoff=$(mgv off)
+  mgi=$(mgv idle) mgk=$(mgv working) mgoff=$(mgv off)
   [[ $mgb =~ ^[0-9]+$ ]] || { mgb=$(mgv returned_mb); mgf=1; }
   if [[ $mgoff == 1 ]]; then
     what="${what:+$what; }its balloon does not report free pages: what it frees stays on the Mac this run"
@@ -505,7 +505,7 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
     if (( mgb < 256 )) && [[ $stored =~ ^[0-9]+$ && $pgsz =~ ^[0-9]+$ && $ram =~ ^[0-9]+$ ]] && (( stored * pgsz >= ram / 4 )); then
       what="$what; macOS holds $(gb $(( stored * pgsz / 1048576 ))) compressed and the VM had little left to give: a smaller VM memory leaves the Mac more (omacvm resources)"
     fi
-  elif [[ ! $mgi$mgc =~ [1-9] ]]; then
+  elif [[ ! $mgi$mgk =~ [1-9] ]]; then
     what="${what:+$what; }the VM freed no file cache this run"
   fi
   # The idle give-backs (cache and compacted free memory, by the VM's own count).
@@ -514,15 +514,11 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
     if [[ $mgi == 1 ]]; then mgi="once"; else mgi="$mgi times"; fi
     what="${what:+$what; }while the VM was idle it gave back memory $mgi this run, $(gb "$mgim") by its own count"
   fi
-  # The memory-optimized kernel instead lets go of its unused files every 5 minutes (giveback.sh cold).
-  mgcm=$(mgv cold_mb) mgca=$(mgv cold_at)
-  if [[ $mgoff != 1 && $mgc =~ ^[1-9][0-9]*$ && $mgcm =~ ^[0-9]+$ && $mgca =~ ^[0-9]+$ ]]; then
-    case $(mgv cold_act) in
-      cold) mgw="every 5 minutes the VM gives back files it no longer uses: $(gb "$mgcm") this run, last at $(date -r "$mgca" +%H:%M)" ;;
-      nogens) mgw="the VM keeps files it no longer uses (its kernel does not show which are the oldest) and gives back only scattered free memory" ;;
-      *) mgw="the VM's last look for files it no longer uses did not finish ($(date -r "$mgca" +%H:%M))" ;;
-    esac
-    what="${what:+$what; }$mgw"
+  # The compactions of the memory-optimized kernel while someone works (giveback.sh working).
+  mgkm=$(mgv working_mb)
+  if [[ $mgoff != 1 && $mgk =~ ^[1-9][0-9]*$ && $mgkm =~ ^[0-9]+$ ]]; then
+    if [[ $mgk == 1 ]]; then mgk="once"; else mgk="$mgk times"; fi
+    what="${what:+$what; }while the VM worked it gave back scattered free memory $mgk this run, $(gb "$mgkm") by its own count"
   fi
   [[ -n $what ]] && ok "VM memory" "$what"
   # Activity Monitor's Memory for the VM (QEMU's footprint) and what it is made

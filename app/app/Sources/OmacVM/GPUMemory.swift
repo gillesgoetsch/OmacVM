@@ -72,9 +72,9 @@ extension VMStalls {
 ///   and they leave QEMU's footprint. qemu.log has two lines per give-back
 ///   while macOS compresses, one per idle give-back that ran, and
 ///   logs/memory-giveback the last one (omacvm check).
-///   With the memory-optimized kernel the VM lets go of its unused files
-///   every 5 minutes instead of when it is quiet (coldStep), with a qemu.log
-///   line for 256 MB or more.
+///   With the memory-optimized kernel the VM also compacts every 5 minutes
+///   while someone works (compactWhileWorking), with a qemu.log line for 256
+///   MB or more.
 /// - When the desktop's GPU context is lost (the VM would stay black), the
 ///   desktop session starts again by itself, or a window says so and offers
 ///   to restart it (DesktopRecovery says which). After Later, QEMU's app menu
@@ -264,10 +264,10 @@ final class GPUMemoryWatch {
             giveBackCache(s)
         } else if settling == nil, giveBack.compactAfterDrop(s) {
             compactAfterDrop()
-        } else if settling == nil, giveBack.cold(s) {
-            coldStep(s)
         } else if settling == nil, giveBack.idle(s) {
             idleGiveBack(s)
+        } else if settling == nil, giveBack.working(s) {
+            compactWhileWorking(s)
         }
     }
 
@@ -286,7 +286,7 @@ final class GPUMemoryWatch {
         switch mode {
         case "idle": idleAnswered(outcome, s, cap)
         case "compact": compacted(outcome, cap)
-        case "cold", "coldcache": coldAnswered(outcome, cap)
+        case "working": workingAnswered(outcome, cap)
         default: gaveBack(outcome, s, cap)
         }
         lookAtPressure()   // macOS's warning found this one under way (macOSShort): now
@@ -342,38 +342,24 @@ final class GPUMemoryWatch {
         settling = Settling(due: Self.now + MemoryGiveBack.settle, trigger: .idle, result: r, before: before)
     }
 
-    /// Every 5 minutes: the files the VM has not used for a while and its
-    /// scattered free memory (giveback.sh cold; coldcache: only the files).
-    private func coldStep(_ s: MemoryGiveBack.Sample) {
+    /// Every 5 minutes, also while someone works: the VM's scattered free
+    /// memory (giveback.sh working).
+    private func compactWhileWorking(_ s: MemoryGiveBack.Sample) {
         guard let script = MemoryGiveBack.script else { return }
         givingBack = true
-        askVM(giveBack.coldCompacts(s) ? "cold" : "coldcache", script, s)
+        askVM("working", script, s)
     }
 
-    private func coldAnswered(_ outcome: GuestAgent.Outcome, _ cap: Int) {
+    private func workingAnswered(_ outcome: GuestAgent.Outcome, _ cap: Int) {
         givingBack = false
         var r: MemoryGiveBack.Result?
         if case .exited(_, let out) = outcome { r = MemoryGiveBack.Result.parse(out, maxMB: cap) }
-        let known = giveBack.mglru
-        giveBack.coldAnswered(r, at: Self.now)
-        guard let r else {
-            if giveBack.coldMisses == 1 {
-                log("OmacVM: the VM did not answer whether it has unused files to give back: asking again every 5 minutes (no more lines until it answers)")
-            }
-            return
-        }
+        giveBack.workingAnswered(r, at: Self.now)
         if giveBack.off { return balloonSilent() }
-        guard giveBack.mglru else {
-            if known { status.cold = 0; writeStatus() }   // the VM restarted with a stock kernel
-            return
-        }
-        if r.act == "locked" { return }
-        if !known { log(MemoryGiveBack.coldLine(r)) }
-        if let line = MemoryGiveBack.coldStepLine(r) { log(line) }
-        status.cold += 1
-        status.coldMB += r.gotMB
-        status.coldAt = Int(Date().timeIntervalSince1970)
-        status.coldAct = r.act
+        guard let r, r.compactedMB > 0 else { return }
+        if let line = MemoryGiveBack.workingLine(r) { log(line) }
+        status.working += 1
+        status.workingMB += r.compactedMB
         writeStatus()
     }
 
