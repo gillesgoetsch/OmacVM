@@ -49,7 +49,7 @@ confirm):
    | External display brightness: the brightness keys (and Omarchy's own) set the external display the VM is on, over DDC/CI (needs the Bridge) | on |
    | Screensaver and lock disabled: Omarchy's own screensaver and lock after idle stay off, the Mac's lock protects the VM | off |
    | Autologin | off |
-   | Memory-optimized kernel: Arch Linux ARM's kernel rebuilt with transparent huge pages and MGLRU (its own has neither), for memory-heavy work; a kernel build in the VM: about 10 minutes with 16 CPUs, over an hour with 4 | off |
+   | Memory-optimized kernel: Arch Linux ARM's kernel rebuilt with transparent huge pages, MGLRU and locks for a VM (its own has none of them), for memory-heavy work and for a VM on a busy Mac; a kernel build in the VM: about 10 minutes with 16 CPUs, over an hour with 4 | off |
    | The OmacVM control centre: `omacvm` in Omarchy, also in the Omarchy menu and the bar | on |
 
    Switched on after the build (`omacvm enable NAME`, the app's VM window or

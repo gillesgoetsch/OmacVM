@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build and install linux-aarch64-thp: Arch Linux ARM's current linux-aarch64,
-# with transparent huge pages "always" and MGLRU on (see thp-pkgbuild.py).
+# with transparent huge pages "always", MGLRU on and spinlocks for a VM (see
+# thp-pkgbuild.py).
 # Run as root inside the VM: ./build-thp-kernel.sh <desktop-user>
 # Takes ~10 min on 16 vCPUs, over an hour on 4 (an M2 MacBook Air). The stock kernel stays installed as the fallback
 # entry in GRUB's advanced menu; GRUB boots the THP kernel by default.
@@ -79,6 +80,7 @@ if ! sudo -u "$U" env MAKEFLAGS="-j$(nproc)" SRCDEST="$SRC" makepkg --noconfirm 
   echo "build-thp-kernel: the build failed, full log in the VM: $LOG" >&2
   exit 1
 fi
+sed -n 's/^OmacVM: //p' "$LOG"   # prepare() says if the VM's spinlocks are in
 # Keep only the downloads this PKGBUILD uses.
 keep=$(sudo -u "$U" makepkg --printsrcinfo | sed -n 's/^[[:space:]]*source = //p' | sed 's/::.*//; s#.*/##')
 for f in "$SRC"/*; do

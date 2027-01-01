@@ -1356,6 +1356,12 @@ lru=$(cat /sys/kernel/mm/lru_gen/enabled 2>/dev/null)
 if [[ -n $lru && $lru != 0x0000 ]]; then ok "MGLRU" "$lru"
 elif [[ $k == *thp* ]]; then bad "MGLRU" "${lru:-unavailable}"
 else skip "MGLRU" "${lru:-not in this kernel} (part of the memory-optimized kernel)"; fi
+# Spinlocks for a VM (kernel/linux-arm64-virt-spinlock.patch, ADR 0081): without them a busy Mac can slow the VM to a crawl.
+if ! grep -q ' virt_spin_lock_key$' /proc/kallsyms; then
+  if [[ $k == *thp* ]]; then skip "VM spinlocks" "not in this kernel: built before OmacVM had them, or without them (the kernel build says why)"
+  else skip "VM spinlocks" "not in this kernel (part of the memory-optimized kernel)"; fi
+elif grep -qw nopvspin /proc/cmdline; then skip "VM spinlocks" "off: nopvspin is on the kernel's command line"
+else ok "VM spinlocks" "on (a busy Mac slows the VM less)"; fi
 FEATURE=""
 # OmacVM.app: what Linux frees leaves QEMU's footprint in 256 KiB blocks (memory/guest/90-omacvm-mm.tmpfiles).
 # That is the footprint, not memory back to the Mac: 3.2.11's QEMU keeps holding those pages (ADR 0059).

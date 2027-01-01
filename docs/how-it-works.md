@@ -82,8 +82,10 @@ Gestures, `notchcast` in the VM.
   size, refresh rate and place in your macOS arrangement
   ([every Mac display](routes/app.md#every-mac-display)).
 - **The memory-optimized kernel** (`src/kernel/`, opt-in) is Arch Linux ARM's
-  own `linux-aarch64`, rebuilt with transparent huge pages always on and
-  MGLRU; the stock kernel stays in GRUB as a fallback.
+  own `linux-aarch64`, rebuilt with transparent huge pages always on, MGLRU
+  and spinlocks for a VM, which keep the VM working while other work fills the
+  Mac's cores ([ADR 0081](adr/0081-spinlocks-for-a-vm.md)); the stock kernel
+  stays in GRUB as a fallback.
 - **Memory** (`src/memory/`): the guest keeps a small zram (a quarter of its
   memory, at most 8 GiB; Omarchy 4.5's own default is all of it) and reclaims
   smoothly instead of hoarding. What the VM frees leaves QEMU's

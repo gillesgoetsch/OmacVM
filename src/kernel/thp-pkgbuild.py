@@ -8,6 +8,8 @@ The result is the same kernel with the same config, except:
   * transparent huge pages "always" (instead of madvise) and MGLRU on: faster
     memory access and calmer reclaim in a VM that cannot hand memory back;
   * zswap defaults to zstd;
+  * spinlocks for a VM (linux-arm64-virt-spinlock.patch, ADR 0081), as long as the patch
+    fits ALARM's Linux and compiles; the kernel is built without them otherwise;
   * named linux-aarch64-thp, installed as /boot/vmlinuz-linux-aarch64-thp next
     to the stock kernel (which stays the fallback in the boot menu);
   * no device-tree blobs and no Chromebook image (a VM needs neither).
@@ -27,6 +29,19 @@ THP_CONFIG = '''
   make olddefconfig
   grep -E "^CONFIG_(TRANSPARENT_HUGEPAGE|LRU_GEN)" .config
 '''
+VM_LOCKS = "linux-arm64-virt-spinlock.patch"
+VM_LOCKS_PREPARE = f'''
+  # OmacVM: spinlocks for a VM. An early compile of the two files it changes, so that a patch for another
+  # Linux costs the patch and not the kernel.
+  if ! git apply ../{VM_LOCKS}; then
+    echo "OmacVM: built without spinlocks for a VM: the patch does not fit Linux ${{pkgver}}"
+  elif env -u LDFLAGS make ${{MAKEFLAGS}} arch/arm64/kernel/paravirt.o kernel/locking/qspinlock.o; then
+    echo "OmacVM: built with spinlocks for a VM"
+  else
+    git apply -R ../{VM_LOCKS}
+    echo "OmacVM: built without spinlocks for a VM: the patch does not compile with Linux ${{pkgver}}"
+  fi
+'''
 CHROMEBOOK_FILES = {"generate_chromebook_its.sh", "kernel.keyblock", "kernel_data_key.vbprivk"}
 
 
@@ -38,7 +53,7 @@ def sub(pattern, repl, text, count=1, flags=0):
 
 
 def array(name, text):
-    m = re.search(rf"^{name}=\((.*?)\)", text, re.S | re.M)
+    m = re.search(rf"^(?:{name})=\((.*?)\)", text, re.S | re.M)
     if not m:
         sys.exit(f"thp-pkgbuild: no {name}=() in PKGBUILD")
     # Lines ALARM commented out are no entries (7.3: a #"...patch-${pkgver}.xz" line in source=()).
@@ -68,19 +83,25 @@ def main(d):
     p = sub(r"'uboot-tools' 'vboot-utils' ", "", p)
     p = sub(r"(^makedepends=\([^)]*)\)", r"\1 'pahole' 'cpio')", p, flags=re.M)
 
-    # source/md5sums: drop the Chromebook files, re-hash the rewritten preset
+    locks = (Path(__file__).parent / VM_LOCKS).read_bytes()
+    (d / VM_LOCKS).write_bytes(locks)
+
+    # source and its checksums (md5sums up to ALARM's 7.3, sha256sums since 7.4): drop the Chromebook files,
+    # re-hash the rewritten preset, add the patch
     src_m, sources = array("source", p)
-    sum_m, sums = array("md5sums", p)
+    sum_m, sums = array("md5sums|sha256sums", p)
+    algo = sum_m.group(0).split("sums=")[0]
     if len(sources) != len(sums):
-        sys.exit("thp-pkgbuild: source and md5sums differ in length")
+        sys.exit(f"thp-pkgbuild: source and {algo}sums differ in length")
     keep = [(s, h) for s, h in zip(sources, sums) if s not in CHROMEBOOK_FILES]
-    keep = [(s, hashlib.md5(preset.encode()).hexdigest() if s == "linux.preset" else h) for s, h in keep]
+    keep = [(s, hashlib.new(algo, preset.encode()).hexdigest() if s == "linux.preset" else h) for s, h in keep]
+    keep.append((VM_LOCKS, hashlib.new(algo, locks).hexdigest()))
     src_text = "source=(" + "\n        ".join(f'"{s}"' if "$" in s else f"'{s}'" for s, _ in keep) + ")"
-    sum_text = "md5sums=(" + "\n         ".join(f"'{h}'" for _, h in keep) + ")"
+    sum_text = f"{algo}sums=(" + ("\n" + " " * len(f"{algo}sums=(")).join(f"'{h}'" for _, h in keep) + ")"
     p = p[:sum_m.start()] + sum_text + p[sum_m.end():]
     p = p[:src_m.start()] + src_text + p[src_m.end():]
 
-    p = sub(r'(  cat "\$\{srcdir\}/config" > \./\.config\n)', r"\1" + THP_CONFIG.replace("\\", "\\\\"), p)
+    p = sub(r'(  cat "\$\{srcdir\}/config" > \./\.config\n)', r"\1" + (THP_CONFIG + VM_LOCKS_PREPARE).replace("\\", "\\\\"), p)
     p = sub(r"make \$\{MAKEFLAGS\} Image Image\.gz modules\n.*\n.*dtbs\n", "make ${MAKEFLAGS} Image modules\n", p)
     p = sub(r'provides=\("linux=\$\{pkgver\}" ', 'provides=(', p)
     p = sub(r"^  conflicts=\('linux'\)\n", "", p, flags=re.M)
