@@ -208,7 +208,11 @@ udp_patch_sha256=95e8ee890be78cdce70b3ee54a8adac27be02421be08b986ae987c74ef8cec8
 slirp_patch_sha256=20f3d424c79929fb82d240d0ee06b99e9f93ecfb9460579dc414303820d59f90
 slirp_source_root=libslirp-v4.9.4
 slirp_archive_name="$slirp_source_root.tar.gz"
+# Two sources of the same file, as for virglrenderer below: GitLab packs its
+# archives on request, and for a part of 2026-12-31 the first one had another
+# checksum. The second is the QEMU project's own mirror.
 slirp_url="https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.4/$slirp_archive_name"
+slirp_url_2="https://gitlab.com/qemu-project/libslirp/-/archive/v4.9.4/$slirp_archive_name"
 slirp_sha256=3998863b020aeda34bddc567097c6efba55a78cdf6eeee6bcd42c11ef23967da
 meson_root=meson-1.9.0
 meson_archive_name="$meson_root.tar.gz"
@@ -548,7 +552,7 @@ wheel_archive="$archive_dir/$wheel_archive_name"
 packaging_archive="$archive_dir/$packaging_archive_name"
 pip_archive="$archive_dir/$pip_archive_name"
 
-obtain_and_verify "libslirp source" "$slirp_url" "$slirp_sha256" "$slirp_archive"
+obtain_and_verify "libslirp source" "$slirp_url" "$slirp_sha256" "$slirp_archive" "$slirp_url_2"
 obtain_and_verify "Meson" "$meson_url" "$meson_sha256" "$meson_archive"
 obtain_and_verify "QEMU $qemu_commit" "$qemu_url" "$qemu_sha256" "$qemu_archive"
 obtain_and_verify "keycodemapdb $keycodemap_commit" "$keycodemap_url" "$keycodemap_sha256" "$keycodemap_archive"
