@@ -5,7 +5,7 @@
 -- (Lua 5.5, as Hyprland 0.56.)
 local modpath = assert(arg[1], "usage: see the top of this file")
 
-local handlers, timers, moves, monitors, windows
+local handlers, timers, moves, monitors, windows, workspaces
 -- Hyprland 0.56 gives its windows, workspaces and monitors as userdata (seen
 -- in a 4.5 guest: type() "userdata", fields read by name, a missing one nil).
 -- The fakes are tables that type() calls userdata, so code that checks for a
@@ -25,6 +25,7 @@ hl = {
   config = function() end,
   get_config = function() return false end,
   get_monitors = function() return monitors end,
+  get_workspaces = function() return workspaces end,
   get_windows = function() return windows end,
   on = function(name, fn) handlers[name] = handlers[name] or {}; table.insert(handlers[name], fn) end,
   timer = function(fn) timers[#timers + 1] = fn end,
@@ -51,6 +52,7 @@ end
 
 local V1 = ud({ name = "Virtual-1" })
 local NOTCH = ud({ name = "NOTCH" })
+local lua_load = load
 local function load(wins)
   handlers, timers, moves = {}, {}, {}
   monitors = {
@@ -119,6 +121,21 @@ check("no built-in display: no move and no error", ok and #moves == 0)
 -- A window table without a monitor (a special workspace): left alone.
 load({ ud({ address = "0xf1", workspace = ud({ id = -98, name = "special:scratchpad" }) }) })
 check("a window without a monitor: left alone", moved("0xf1") == nil)
+
+-- Omarchy's monitor-workspaces.lua sees neither NOTCH nor its workspace, which has
+-- no id on Hyprland 0.57 (#916); any other code does.
+load({})
+workspaces = { ud({ id = 1, name = "1", monitor = V1 }), ud({ name = "notch", monitor = NOTCH }), ws11 }
+local function seen_by(file, list)
+  local names = {}
+  for i, o in ipairs(lua_load("local l = hl." .. list .. "() return l", file)()) do names[i] = o.name end
+  return table.concat(names, " ")
+end
+local OMARCHY = "@/usr/share/omarchy/default/hypr/monitor-workspaces.lua"
+check("Omarchy's monitors: without NOTCH", seen_by(OMARCHY, "get_monitors") == "Virtual-1")
+check("Omarchy's workspaces: without NOTCH's own, with a numbered one on NOTCH", seen_by(OMARCHY, "get_workspaces") == "1 11")
+check("other code sees NOTCH", seen_by("@other.lua", "get_monitors") == "Virtual-1 NOTCH")
+check("... also when called straight from Hyprland", #coroutine.wrap(hl.get_monitors)() == 2)
 
 if failed > 0 then
   print(failed .. " failed")

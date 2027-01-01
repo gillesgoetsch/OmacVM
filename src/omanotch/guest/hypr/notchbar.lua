@@ -119,6 +119,26 @@ hl.layer_rule({ match = { namespace = "^omarchy-background$" }, order = -10 })
 -- Its own workspace, so no real workspace or window is ever moved onto it.
 hl.workspace_rule({ workspace = "name:notch", monitor = NOTCH_OUTPUT, default = true, persistent = true })
 
+-- Omarchy (4.5 and newer) gives every monitor ten workspaces and moves it onto
+-- one of them, and its check of a workspace's id fails on a named one, which has
+-- no id since Hyprland 0.57 (#916). So its monitor-workspaces.lua sees neither
+-- NOTCH nor its workspace. Everyone else does: Mission Control looks for NOTCH.
+-- A numbered workspace on NOTCH stays listed: Omarchy takes it back to its monitor.
+local function hide(list, name)
+  local get = hl[list]
+  hl[list] = function(...)
+    local all, shown = get(...), {}
+    local caller = debug.getinfo(2, "S")  -- nil for hyprctl eval "return hl.get_monitors()"
+    if not (caller and caller.source:find("/monitor-workspaces.lua", 1, true)) then return all end
+    for _, o in ipairs(all) do
+      if o.name ~= name then shown[#shown + 1] = o end
+    end
+    return shown
+  end
+end
+hide("get_monitors", NOTCH_OUTPUT)
+hide("get_workspaces", "notch")
+
 -- Keyboard focus cycling could still select the hidden output; hand focus back
 -- to the built-in display without moving the cursor (and without touching the
 -- user's own cursor.no_warps setting).
