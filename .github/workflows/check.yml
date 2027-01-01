@@ -1044,6 +1044,9 @@ jobs:
       - name: omacvm check's "HDR recordings" line says whether the running driver gives recorders the HDR metadata
         run: src/tests/hdr-recording-check.sh
 
+      - name: omacvm check's "Graphics driver" line warns when OmacVM's driver does not fit the VM's kernel
+        run: src/tests/driver-check.sh
+
       - name: omacvm check's "Changed parts" line says whether the compositor's damage reaches the Mac
         run: src/tests/damage-check.sh
 

@@ -685,6 +685,21 @@ media_line() {
   esac
 }
 
+# The "Graphics driver" line: whether OmacVM's virtio-gpu driver is built for
+# this kernel with all its patches, from omacvm-virtio-gpu-build --status. A
+# new VM gets Arch Linux ARM's newest kernel, and on one the patches do not fit
+# yet the stock driver runs: that warns, also while no switch asks for the
+# driver. Not built yet or no headers is a skip. "STATUS<TAB>DETAIL".
+# src/tests/driver-check.sh.
+driver_line() {   # THE BUILDER'S STATUS LINE
+  case ${1%%this start: *} in
+    "") printf 'skip\t%s\n' "omacvm-virtio-gpu-build does not answer (Update VM)" ;;
+    *"build failed: "*) printf 'warn\t%s\n' "$1: a kernel without it has no 10-bit colour, pointer layer or HDR recordings. Update VM tries again; a new kernel can need a newer OmacVM" ;;
+    *" without "*) printf 'warn\t%s\n' "$1: a new kernel can need a newer OmacVM for what is left out" ;;
+    *"not built for "*|*"out of date for "*) printf 'skip\t%s\n' "$1" ;;
+    *) printf 'ok\t%s\n' "$1" ;;
+  esac
+}
 # The "Changed parts" line: whether the compositor's damage reaches QEMU (Linux
 # 7.4's fix: the kernel's own, or OmacVM's driver with it). Without it every
 # frame goes to the Mac whole and the Mac's "Copy only what changed" (partial
@@ -1134,12 +1149,20 @@ app)
       *) skip "HDR recordings" "$rt" ;;
     esac
   fi
+  # OmacVM's virtio-gpu driver fits this kernel.
+  IFS=$'\t' read -r gs gd < <(driver_line "$(omacvm-virtio-gpu-build --status 2>/dev/null)")
+  case $gs in
+    ok) ok "Graphics driver" "$gd" ;;
+    warn) warn "Graphics driver" "$gd" ;;
+    *) skip "Graphics driver" "$gd" ;;
+  esac
   # The compositor's damage reaches QEMU (OmacVM's driver when the start asks
   # for it with "Copy only what changed" or "Draw only what changed", or the
-  # kernel's own fix).
+  # kernel's own fix, which 7.4 and newer have also without a build of ours).
   asked=0; grep -qx 'OMACVM_DAMAGE=1' /run/omacvm/host.env 2>/dev/null && asked=1
-  IFS=$'\t' read -r ds dd < <(damage_line "$(cat "/usr/local/lib/omacvm/virtio-gpu/$(uname -r)/damage" 2>/dev/null)" \
-    "$(cat /run/omacvm/virtio-gpu 2>/dev/null)" "$asked")
+  fix=$(cat "/usr/local/lib/omacvm/virtio-gpu/$(uname -r)/damage" 2>/dev/null)
+  if [[ -z $fix ]] && (( $(vercmp "$(uname -r)" 7.4) >= 0 )); then fix=kernel; fi
+  IFS=$'\t' read -r ds dd < <(damage_line "$fix" "$(cat /run/omacvm/virtio-gpu 2>/dev/null)" "$asked")
   case $ds in
     ok) ok "Changed parts" "$dd" ;;
     warn) warn "Changed parts" "$dd" ;;

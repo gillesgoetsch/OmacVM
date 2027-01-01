@@ -433,6 +433,17 @@ run_logged() {
   return "$rc"
 }
 
+# driver_warning: a new VM gets Arch Linux ARM's newest kernel, which the
+# patches of OmacVM's graphics driver may not fit yet. The app shows this line
+# after the setup; omacvm check has it too ("Graphics driver").
+driver_warning() {
+  local s
+  s=$(vssh "omacvm-virtio-gpu-build --status" < /dev/null 2>/dev/null | printable) || true
+  case $s in
+    *"no build: "*) echo "WARN: The VM works, but without OmacVM's graphics driver (${s%% (this start: *})" ;;
+  esac
+}
+
 # Which Omarchy a new VM gets: "4.5", Omarchy 4.5 on Omarchy's own aarch64
 # repos (guest/omarchy-move.sh; always the latest stable release). Tests
 # only: OMACVM_TEST_OMARCHY=4.0 builds omarchy-mac 4.0 as before 3.4.0;
