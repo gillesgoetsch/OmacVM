@@ -2,7 +2,7 @@ Omarchy's own shell files, unchanged, for the offline tests of what OmacVM
 patches in them (Omanotch's bar and background, the notifications, the display
 panels, the night light indicator, the shell colours), finds by their shape
 (the tray, for Omanotch's strip) or uses (`shell/Ui`: the
-switch and tooltip of OmacVM.app's Extra brightness row; 4.5's and 4.6's
+switch and tooltip of OmacVM.app's Extra brightness row; 4.5's, 4.6's and the branch's
 `qmldir` and `PluginBarApi.qml`, what Omanotch's copies may name, #877):
 
 - `omarchy-mac-ba546a61/`: https://github.com/omacom/omarchy-mac branch
@@ -29,5 +29,11 @@ switch and tooltip of OmacVM.app's Extra brightness row; 4.5's and 4.6's
   (`migrations/1793179949.sh`), for `src/gestures/guest/test-swipe-out.py`,
   `src/gestures/guest/test-omarchy-swipes.py` and
   `src/tests/workspace-swipes.sh`.
+- `omarchy-cce27cc9/`: https://github.com/omacom/omarchy branch `quattro` at
+  cce27cc9 (2026-12-30), what comes after 4.6: the bar unmaps while its edge
+  changes, a solid bar has the theme's border and texture, the centre goes
+  around a display notch that `display-cutouts.json` knows, the wallpaper
+  decodes at the output's size before its window has one, and Dictation is
+  among the indicators. Only the shell files, not its Hyprland gestures.
 
 Same paths as in Omarchy (`shell/plugins/...`, `default/hypr/...`). Omarchy's MIT licence: `LICENSE`.

@@ -249,7 +249,7 @@ class Build(unittest.TestCase):
 
     def test_extra_brightness_on_omarchys_panels(self):
         # Omarchy's own files: omarchy-mac's and upstream's newer shell.
-        for v in ("omarchy-mac-ba546a61", "omarchy-a06ec133", "omarchy-ac2690cd", "omarchy-1b37ae97"):
+        for v in ("omarchy-mac-ba546a61", "omarchy-a06ec133", "omarchy-ac2690cd", "omarchy-1b37ae97", "omarchy-cce27cc9"):
             source = OMARCHY_COPIES / v / "shell/plugins/panels/monitor"
             out = self.tmp / v
             with mock.patch.object(sys, "argv", ["build.py", str(out), str(source)]), mock.patch("sys.stderr"):
