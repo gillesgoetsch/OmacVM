@@ -1076,5 +1076,58 @@ class Waiting(unittest.TestCase):
         self.assertEqual(held, [(True, False)])
 
 
+class RestartLogs(unittest.TestCase):
+    """restart_and_check() reads what the shell it started logged, whatever
+    other Quickshell the restart starts beside it."""
+
+    ERROR = (f"2026-12-31 12:00:00.000  WARN qml: service plugin load failed for {USER}.background: "
+             f"qs:///home/x/.config/omarchy/plugins/{USER}.background/Background.qml:683:9: "
+             "Cannot assign to non-existent property \"retainWhileLoading\"\n")
+    LOADED = "2026-12-31 12:00:00.000  INFO: Configuration Loaded\n"
+    COVER = "2026-12-31 12:00:01.000  INFO: Launching config: \"/usr/share/omarchy/shell/restart-cover.qml\"\n"
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        spec = importlib.util.spec_from_file_location("copies_logs", GUEST / "copies.py")
+        self.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.m)
+        self.m.RUNTIME = str(self.tmp)
+        self.m.QML_CACHE = str(self.tmp / "qmlcache")
+        self.m.time = mock.Mock(time=lambda: 0)
+        self.m.run = self.run_command
+        self.background = next(c for c in self.m.COPIES if c.name == "background")
+        self.background.dir = f"/home/x/.config/omarchy/plugins/{USER}.background"
+        self.starts = []   # the logs of the next restart, the newest last
+        self.log("before", self.ERROR, 1)
+
+    def log(self, instance, text, mtime):
+        p = self.tmp / "quickshell/by-id" / instance / "log.log"
+        p.parent.mkdir(parents=True)
+        p.write_text(text)
+        os.utime(p, (mtime, mtime))
+
+    def run_command(self, cmd, timeout=30, errors=False):
+        if cmd == ["omarchy-restart-shell"]:
+            for i, (instance, text) in enumerate(self.starts):
+                self.log(instance, text, 10 + i)
+        return 0, ""
+
+    def bad(self):
+        return self.m.restart_and_check([self.background])
+
+    def test_the_restart_covers_log_is_the_newest(self):
+        self.starts = [("shell", self.ERROR), ("cover", self.COVER)]
+        self.assertEqual(self.bad(), {"background": 'Background.qml:683:9: Cannot assign to non-existent property'
+                                                    ' "retainWhileLoading"'})
+
+    def test_a_copy_that_loads(self):
+        self.starts = [("shell", self.LOADED), ("cover", self.COVER)]
+        self.assertEqual(self.bad(), {})
+
+    def test_no_new_log_is_no_restart(self):
+        self.assertEqual(self.bad(), self.m.LATER)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
