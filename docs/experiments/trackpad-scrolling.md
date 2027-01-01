@@ -568,6 +568,26 @@ turns the feature off in the flags files where it puts
 `--disable-smooth-scrolling`, and T3 Code (`com.t3tools.T3Code`, Electron)
 joins the Chromium-based windows.
 
+### The start of the glide (2026-12-31, a made-up clock)
+
+The 25 ms smoothing of test 24 starts empty at the lift, so a page that moved
+with the fingers slowed to a tenth of its speed and took a while to catch up
+with macOS's momentum. It now starts with 8 ms and is back at 25 ms after
+0.17 s. The daemon's own code on a made-up clock: flicks of 200, 500 and
+1000 mm/s, macOS's momentum from 8 to 12 ms after the lift, a 120 Hz screen,
+speeds as a share of macOS's.
+
+| | 25 ms | 8 to 25 ms |
+|---|---|---|
+| Way in the momentum's first 40 ms, of macOS's | 53 % | 73 % |
+| Back at 85 % of macOS's speed, after the lift | 58 ms | 40 ms |
+| Whole glide, of macOS's | 99 % | 99 % |
+| Speed change from frame to frame, momentum at 120 Hz | 4 % | 3 % |
+| ... at 60 Hz | 17 % | 26 % |
+
+Not compared on a real trackpad. If a Mac sends its momentum at 60 Hz, a page
+on a 120 Hz screen moves less evenly for the first 0.17 s.
+
 ## Candidate if the wheel cannot pan a zoomed page
 
 Replay macOS's physics as **touchpad** movement instead of wheel steps: move

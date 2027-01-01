@@ -5,7 +5,8 @@ recorded, a made-up clock. No VM, no uinput.
   - a quick flick for which macOS also reports a pinch ("P") scrolls as one without;
   - a pinch goes to the raw fingers, as a new touch, also after scrolling, and
     libinput sees it at once: small and slow ones, one finger resting;
-  - fingers that drift apart over a long scroll stay a scroll.
+  - fingers that drift apart over a long scroll stay a scroll;
+  - after the lift the page soon moves as fast as macOS scrolls, and as far.
 """
 import contextlib
 import importlib.machinery
@@ -62,10 +63,11 @@ class Pad:
         self.frames.append([(c[1], c[2]) for c in contacts])
 
 
-def play(steps, natural=True, momentum=()):
+def play(steps, natural=True, momentum=(), rest=200):
     """The fingers' positions (mm; x, y down) and macOS's lines, one step each
-    STEP, then the lift and macOS's momentum. Returns (touch, glide): the frames
-    on the virtual touchpad while the fingers touch, and after."""
+    STEP, then the lift, macOS's momentum and `rest` steps without any. Returns
+    (touch, glide): the frames on the virtual touchpad while the fingers touch,
+    and after."""
     pad = Pad()
     glide = g.Glide(pad)
     say = lambda line: g.handle(line.encode().split(), pad, None, glide)
@@ -83,13 +85,13 @@ def play(steps, natural=True, momentum=()):
         now[0] += STEP
     touch, pad.frames = pad.frames, []
     say("F 0")
-    for dy in momentum:
-        now[0] += STEP
-        say(f"W 0 {dy:.2f}")
-        glide.idle()
-    for _ in range(200):
-        now[0] += STEP
-        glide.idle()
+    now[0] += STEP
+    for dy in [*momentum, *[0] * rest]:
+        if dy:
+            say(f"W 0 {dy:.2f}")
+        for _ in range(3):         # the daemon looks every 2 to 3 ms
+            now[0] += STEP / 3
+            glide.idle()
     return touch, pad.frames
 
 
@@ -210,5 +212,19 @@ expect("fingers apart, no pinch from macOS: spacing kept", set(seen) == {25.0}, 
 # further than a pinch needs at once.
 seen = gaps(play(flick(True, pinch_at=4, drift=9.0, length=75.0))[0])
 expect("a long flick, the fingers 9 mm further apart at its end: a scroll", set(seen) == {24.0}, seen)
+
+# The glide smooths macOS's momentum: that must not hold the page back at the lift.
+momentum = [-7 * 300 * STEP * math.exp(-i * STEP / 0.325) for i in range(200)]
+
+
+def share(momentum, rest):
+    """How far the page came, of macOS's way."""
+    touch, glide = play(flick(True), True, momentum, rest)
+    return travel(touch[-1:] + glide) * g.RES / g.POINT_UNITS / sum(momentum)
+
+
+early, whole = share(momentum[:5], 0), share(momentum, 200)
+expect("the page comes 70 % of macOS's way in the momentum's first 40 ms", early > 0.7, f"{early:.0%}")
+expect("... and as far as macOS in the end", 0.95 < whole < 1.05, f"{whole:.0%}")
 
 sys.exit(1 if fails else 0)
