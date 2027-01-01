@@ -197,7 +197,8 @@ Rules:
   (IOSurface path). The CAOpenGLLayer fallback does: the main thread draws
   inside `drawInCGLContext` holding the BQL.
 - Venus threads do not take the BQL; they talk to the main loop only
-  through the proxy's fence fd and resource callbacks.
+  through the proxy's fence fd and resource callbacks. They run at
+  user-initiated QoS, above the vCPUs and never above the main loop.
 - Only the vCPU threads ever join the VM CPU clock saver's work interval
   (ADR 0073, experimental): macOS then sets their clock by their own load.
   The main loop, vrend-sync, the present queue, the display link and the
@@ -693,6 +694,10 @@ Patches (all in `app/runtime/patches`, one per concern):
   a time (`vkr_set_walk_*`, tested against a model by
   `Tests/virgl/test-venus-descriptor-walk.c`); `Tests/virgl/test-venus-threads.c`
   drives every thread site to its refusal.
+- `virgl-venus-thread-qos.patch`: every Venus thread runs at user-initiated. A
+  ring that comes with a positive nice value stays at the default class, and
+  nothing calls `setpriority`, which on macOS slowed all of QEMU.
+  `Tests/virgl/test-venus-threads.c` (`contexts`, `priorities`).
 - `virgl-venus-test-pause.patch`, `virgl-venus-ring-lock.patch`,
   `virgl-venus-command-holds.patch` (3.2.19, ADR 0065's fourth amendment): one
   dispatch lock per Venus context (a ring per batch, the context's stream per
