@@ -111,11 +111,11 @@ if [[ $(grep -c '^home_.*() {$' "$T/inst.sh") == 2 ]] && bash -n "$T/inst.sh"; t
   expect "asked for, not there: the install stops" \
     "ERROR: this VM was to get a home disk, but the live system sees none (serial omacvm-home) 1" "$(inst home_disk 1 | tr '\n' ' ')$(inst home_disk 1 >/dev/null; echo $?)"
   printf '# /dev/nvme0n1p2\nUUID=1-2\t/         \tbtrfs     \trw,noatime,subvol=/@\t0 0\n\n# /dev/nvme1n1 LABEL=omacvm-home\nUUID=3-4\t/home     \txfs       \trw,noatime,attr2,inode64\t0 2\n' > "$T/fstab"
-  sed '$d' "$T/fstab" > "$T/fstab.want"; printf 'LABEL=omacvm-home\t/home\txfs\tnoatime,discard,x-systemd.growfs\t0 0\n' >> "$T/fstab.want"
-  inst home_fstab "$T/fstab" noatime,discard
+  sed '$d' "$T/fstab" > "$T/fstab.want"; printf 'LABEL=omacvm-home\t/home\txfs\tnoatime,x-systemd.growfs\t0 0\n' >> "$T/fstab.want"
+  inst home_fstab "$T/fstab" "$(sed -n 's/^HOME_OPT=//p' "$R/src/vm/base-install.sh")"
   expect "fstab: the home by its label, every other line kept" "$(cat "$T/fstab.want")" "$(cat "$T/fstab")"
   printf 'UUID=1-2 / btrfs rw 0 0\nUUID=1-2 /home btrfs rw,subvol=/@home 0 0\n' > "$T/fstab"; cp "$T/fstab" "$T/fstab.want"
-  inst home_fstab "$T/fstab" noatime,discard; rc=$?
+  inst home_fstab "$T/fstab" noatime; rc=$?
   expect "fstab without an xfs /home: exit 1, the file as it was" "1 $(cat "$T/fstab.want")" "$rc $(cat "$T/fstab")"
 else
   echo "FAIL base-install.sh has no home_disk and home_fstab, or they do not parse"; fail=1
@@ -139,11 +139,13 @@ if grep -q '^home_disk_line()' "$T/fn.sh" && bash -n "$T/fn.sh"; then
   expect "/home on the disk, xfs, discard: ok" "ok	/home on xfs on nvme1n1 (data.img), 187.5 of 200.0 GiB free; discard" \
     "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,attr2,discard,inode64 1 $((375 * G / 2)) $((200 * G)))"
   expect "the disk attached, /home elsewhere: fail, says which line mounts it" \
-    "fail	the home disk (nvme1n1) is attached, but /home is on /dev/nvme0n1p2[/@home] (btrfs): /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,discard,x-systemd.growfs 0 0)" \
+    "fail	the home disk (nvme1n1) is attached, but /home is on /dev/nvme0n1p2[/@home] (btrfs): /etc/fstab has to mount it (LABEL=omacvm-home /home xfs noatime,x-systemd.growfs 0 0)" \
     "$(home_disk_line /dev/nvme1n1 '/dev/nvme0n1p2[/@home]' btrfs rw,noatime 1 0 0)"
   expect "xfs that stopped after an error: fail" fail "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime,discard "" 1 1 | cut -f1)"
-  expect "mounted without discard: warn" \
-    "warn	/home on xfs on nvme1n1, mounted without discard: what is deleted there keeps its space on the Mac until the weekly trim" \
+  expect "mounted without discard, fstrim.timer on: ok" "ok	/home on xfs on nvme1n1 (data.img), 9.0 of 64.0 GiB free; weekly trim" \
+    "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime 1 $((9 * G)) $((64 * G)) 1)"
+  expect "mounted without discard, fstrim.timer off: warn, says how to turn it on" \
+    "warn	/home on xfs on nvme1n1, mounted without discard, and fstrim.timer is off: what is deleted there keeps its space on the Mac (systemctl enable --now fstrim.timer)" \
     "$(home_disk_line /dev/nvme1n1 /dev/nvme1n1 xfs rw,noatime 1 $((9 * G)) $((64 * G)))"
   room="make it larger (VM window, Home disk › Change… with the VM shut down), or delete files in your home"
   expect "nearly full: warn, with the way out" "warn	only 4.9 of 64.0 GiB free on the home disk (nvme1n1): $room" \
