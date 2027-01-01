@@ -485,8 +485,9 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
   # What the VM said it freed (given_mb); for the warning's drop, which says
   # nothing, how much QEMU's footprint fell in the minute after.
   mgn=$(mgv count) mgb=$(mgv given_mb) mga=$(mgv at) mgw=$(mgv trigger) mgf=0
+  mgi=$(mgv idle) mgk=$(mgv working) mgoff=$(mgv off)
   [[ $mgb =~ ^[0-9]+$ ]] || { mgb=$(mgv returned_mb); mgf=1; }
-  if [[ $(mgv off) == 1 ]]; then
+  if [[ $mgoff == 1 ]]; then
     what="${what:+$what; }its balloon does not report free pages: what it frees stays on the Mac this run"
   elif [[ $mgn =~ ^[1-9][0-9]*$ && $mgb =~ ^[0-9]+$ && $mga =~ ^[0-9]+$ ]]; then
     case $mgw in
@@ -504,14 +505,20 @@ if [[ $TYPE == app && -n $miclog && -f $miclog ]]; then
     if (( mgb < 256 )) && [[ $stored =~ ^[0-9]+$ && $pgsz =~ ^[0-9]+$ && $ram =~ ^[0-9]+$ ]] && (( stored * pgsz >= ram / 4 )); then
       what="$what; macOS holds $(gb $(( stored * pgsz / 1048576 ))) compressed and the VM had little left to give: a smaller VM memory leaves the Mac more (omacvm resources)"
     fi
-  elif [[ ! $(mgv idle) =~ ^[1-9][0-9]*$ ]]; then
+  elif [[ ! $mgi$mgk =~ [1-9] ]]; then
     what="${what:+$what; }the VM freed no file cache this run"
   fi
   # The idle give-backs (cache and compacted free memory, by the VM's own count).
-  mgi=$(mgv idle) mgim=$(mgv idle_mb)
-  if [[ $(mgv off) != 1 && $mgi =~ ^[1-9][0-9]*$ && $mgim =~ ^[0-9]+$ ]]; then
+  mgim=$(mgv idle_mb)
+  if [[ $mgoff != 1 && $mgi =~ ^[1-9][0-9]*$ && $mgim =~ ^[0-9]+$ ]]; then
     if [[ $mgi == 1 ]]; then mgi="once"; else mgi="$mgi times"; fi
     what="${what:+$what; }while the VM was idle it gave back memory $mgi this run, $(gb "$mgim") by its own count"
+  fi
+  # The compactions of the memory-optimized kernel while someone works (giveback.sh working).
+  mgkm=$(mgv working_mb)
+  if [[ $mgoff != 1 && $mgk =~ ^[1-9][0-9]*$ && $mgkm =~ ^[0-9]+$ ]]; then
+    if [[ $mgk == 1 ]]; then mgk="once"; else mgk="$mgk times"; fi
+    what="${what:+$what; }while the VM worked it gave back scattered free memory $mgk this run, $(gb "$mgkm") by its own count"
   fi
   [[ -n $what ]] && ok "VM memory" "$what"
   # Activity Monitor's Memory for the VM (QEMU's footprint) and what it is made

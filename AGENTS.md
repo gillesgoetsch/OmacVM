@@ -790,7 +790,11 @@ The less obvious ones, with causes and where the fix lives, are in
   more, so the idle give-back and one call after the warning's drop end
   with a compaction (`compact_memory`, only when the VM does not wait for
   memory, KILL-capped, one at a time; never while macOS compresses the VM,
-  which must decompress what moves). Do not
+  which must decompress what moves). The memory-optimized kernel also gets
+  one every 5 minutes while someone works, for 2 s at most (`giveback.sh
+  working`, ADR 0080). Do not evict by MGLRU's generations (`lru_gen`): a
+  file just read goes into the oldest one, and an app that closes puts its
+  files at the old end, so the newest go first (ADR 0080). Do not
   inflate the balloon to give memory back: on macOS inflating frees nothing
   (`MADV_DONTNEED`, held -2 MB) and deflating adds a second count (+913 MB);
   the app sends no balloon command (`src/tests/memory-giveback.sh`).

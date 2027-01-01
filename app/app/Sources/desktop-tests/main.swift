@@ -625,6 +625,41 @@ d2.started(.idle, at: 900)
 d2.idleAnswered(MemoryGiveBack.Result.parse("act=norep rep=0", maxMB: 8192), at: 901)
 expect(d2.off && !d2.allowed(.idle, at: 9000) && !d2.allowed(.compressing, at: 9000) && d2.allowed(.warning, at: 9000),
        "norep: no more idle or compressing give-backs; the warning's drop stays")
+// The compaction while someone works (memory-optimized kernel): every 5 minutes, also while the VM is busy.
+func workingLooks(_ m: inout MemoryGiveBack, from t0: Double, to t1: Double, comp: Double = 100, normal: Bool = true) -> Double? {
+    for t in stride(from: t0, through: t1, by: 5) {
+        var s = sample(t, fp: 30, res: 20, comp: comp)
+        s.cpu = UInt64(t * 3 * core); s.normal = normal
+        m.seen(s)
+        if m.working(s) { return t }
+    }
+    return nil
+}
+func workingAnswer(_ line: String) -> MemoryGiveBack.Result { MemoryGiveBack.Result.parse(line, maxMB: 14336)! }
+var wk = withFix(24 * GB)
+expect(workingLooks(&wk, from: 0, to: 2000) == 300, "while someone works: 5 minutes after the start, with QEMU at 3 cores and 10 GB of the VM outside its resident memory")
+wk.workingAnswered(workingAnswer("act=working cpt=small"), at: 301)
+expect(workingLooks(&wk, from: 305, to: 2000) == 605, "  again 5 minutes after the answer")
+expect(wk.last == nil && wk.allowed(.warning, at: 606) && wk.allowed(.compressing, at: 606), "  no gap for the others")
+wk.workingAnswered(workingAnswer("act=working cpt=small"), at: 605)
+expect(workingLooks(&wk, from: 610, to: 1200, normal: false) == nil && workingLooks(&wk, from: 1205, to: 2000) == 1205,
+       "  not while macOS's pressure is high, and at once after that")
+wk.workingAnswered(workingAnswer("act=working cpt=small"), at: 1205)
+_ = workingLooks(&wk, from: 1210, to: 1500)
+expect(workingLooks(&wk, from: 1505, to: 2000, comp: 100.3) == 1565, "  macOS compressed 0.3 GB, of any process: a minute after it stopped")
+expect(workingLooks(&wk, from: 1570, to: 1700, comp: 100.5) == 1570, "  under 256 MB in the last minute: no wait")
+wk.workingAnswered(nil, at: 2000)
+expect(workingLooks(&wk, from: 2000, to: 3000, comp: 100.5) == 2300, "no answer: again in 5 minutes")
+wk.workingAnswered(workingAnswer("act=stock"), at: 2300)
+expect(workingLooks(&wk, from: 2305, to: 12000, comp: 100.5) == 9500, "a stock kernel: asked again after 2 hours")
+wk.workingAnswered(workingAnswer("act=norep rep=0"), at: 9500)
+expect(wk.off && workingLooks(&wk, from: 9505, to: 20000, comp: 100.5) == nil, "a balloon that does not report: never again")
+var wo = MemoryGiveBack(ram: 24 * GB, pagesGoBack: true, idle: false), wq = MemoryGiveBack(ram: 24 * GB)
+expect(workingLooks(&wo, from: 0, to: 2000) == nil && workingLooks(&wq, from: 0, to: 2000) == nil,
+       "OMACVM_GIVEBACK_IDLE=0, or a QEMU that keeps given-back pages: not at all")
+expect(MemoryGiveBack.workingLine(workingAnswer("act=working small=1300 small_to=1050 cpt=ran cpt_ms=200")) == nil, "under 256 MB joined: no line in qemu.log")
+expect(MemoryGiveBack.workingLine(workingAnswer("act=working small=1460 small_to=553 cpt=ran cpt_ms=290"))
+       == "OmacVM: the VM compacted its free memory: 1.4 GB -> 553 MB in blocks too small to give back (0.3 s)", "  more: what it joined")
 // After the warning's drop: one compaction-only call once the pressure is normal again and the VM is quiet (compaction
 // moves pages in use: on the M1 Max with a video playing, waits of 10 ms or more went from 11-14 to about 50 per CPU in 150 s).
 func looks(_ m: inout MemoryGiveBack, from t0: Double, to t1: Double, load: Double, normal: Bool = true,
@@ -653,6 +688,11 @@ var e3 = withFix(32 * GB)
 e3.dropped()
 e3.started(.idle, at: 50)
 expect(!e3.compactDue, "an idle give-back before it compacts too: the call after the drop is dropped")
+e3.dropped()
+e3.workingAnswered(workingAnswer("act=working cpt=small"), at: 60)
+let stillDue = e3.compactDue
+e3.workingAnswered(workingAnswer("act=working cpt=ran"), at: 360)
+expect(stillDue && !e3.compactDue, "  the same for a compaction while someone works")
 var e2 = MemoryGiveBack(ram: 32 * GB)
 e2.dropped()
 expect(!e2.compactDue, "a QEMU that keeps given-back pages: no compaction after the drop")
@@ -709,7 +749,7 @@ for (answer, words) in [
 var ist = MemoryGiveBack.Status()
 ist.idle = 4; ist.idleMB = 2150; ist.idleAt = 1_793_177_520
 expect(ist.text.contains("\ncount=0\n") || ist.text.hasPrefix("count=0\n"), "idle give-backs do not count in count= (omacvm check's N times)")
-expect(ist.text.hasSuffix("idle=4\nidle_mb=2150\nidle_at=1793177520\n"), "  their own lines: idle=, idle_mb=, idle_at=")
+expect(ist.text.contains("\nidle=4\nidle_mb=2150\nidle_at=1793177520\n"), "  their own lines: idle=, idle_mb=, idle_at=")
 
 // The VM's answer is untrusted.
 let line = "mode=compressing act=reclaim want=12444 got=12380 cache=15550 cache_to=3170 small=1191 small_to=131 cpt=ran cpt_ms=430 psi=0 rf=812 rep=1 order=6 steps=13 secs=19"
@@ -756,7 +796,7 @@ expect(bad == 0, "5000 random answers: every number within range, act and cpt le
 var st = MemoryGiveBack.Status()
 st.count = 3; st.at = 1_793_177_520; st.trigger = "compressing"; st.act = "reclaim"; st.givenMB = 11900; st.returnedMB = 11200
 expect(st.text.hasPrefix("count=3\nat=1793177520\ntrigger=compressing\nact=reclaim\ngiven_mb=11900\nreturned_mb=11200\n")
-       && st.text.hasSuffix("off=0\nkept=0\nidle=0\nidle_mb=0\nidle_at=0\n"), "status file: key=value lines")
+       && st.text.hasSuffix("off=0\nkept=0\nidle=0\nidle_mb=0\nidle_at=0\nworking=0\nworking_mb=0\n"), "status file: key=value lines")
 st.givenMB = nil
 expect(st.text.contains("\ngiven_mb=\n"), "the warning's drop: no count from the VM, given_mb empty")
 expect(MemoryGiveBack.gb(900 * MB) == "900 MB" && MemoryGiveBack.gb(11900 * MB) == "11.6 GB", "sizes as the log says them")

@@ -72,6 +72,9 @@ extension VMStalls {
 ///   and they leave QEMU's footprint. qemu.log has two lines per give-back
 ///   while macOS compresses, one per idle give-back that ran, and
 ///   logs/memory-giveback the last one (omacvm check).
+///   With the memory-optimized kernel the VM also compacts every 5 minutes
+///   while someone works (compactWhileWorking), with a qemu.log line for 256
+///   MB or more.
 /// - When the desktop's GPU context is lost (the VM would stay black), the
 ///   desktop session starts again by itself, or a window says so and offers
 ///   to restart it (DesktopRecovery says which). After Later, QEMU's app menu
@@ -192,6 +195,13 @@ final class GPUMemoryWatch {
         if let w = alert?.window, w.isVisible { NSApp.abortModal(); w.orderOut(nil) }
     }
 
+    /// macOS tells only some processes about a warning, one at a time, so this
+    /// looks for itself.
+    private func lookAtPressure() {
+        let level = HostMemory.pressure()
+        if level > 1 { macOSShort(critical: level >= 4) }
+    }
+
     private func macOSShort(critical: Bool) {
         let now = Self.now
         let trigger: MemoryGiveBack.Trigger = critical ? .critical : .warning
@@ -237,15 +247,15 @@ final class GPUMemoryWatch {
         if missed > 0 { log("OmacVM: the VM's agent answers again (it had not answered \(missed) times in a row)") }
     }
 
-    /// Every 5 s (the only place QEMU's and macOS's numbers are read), before
-    /// the graphics file (a QEMU that writes none still gets its memory
+    /// Every 5 s (the only place QEMU's and macOS's numbers are read), also
+    /// without a graphics file (a QEMU that writes none still gets its memory
     /// back): the footprint after a give-back, and whether macOS is
     /// compressing the VM.
     private func lookAtMemory() {
         if giveBack.pagesGoBack { qemuKeepsPages() }
         guard let p = HostMemory.process(qemuPID), let c = HostMemory.compressed() else { return }
         let s = MemoryGiveBack.Sample(time: Self.now, footprint: p.footprint, resident: p.resident, compressed: c,
-                                      cpu: p.cpu, normal: HostMemory.pressureNormal())
+                                      cpu: p.cpu, normal: HostMemory.pressure() == 1)
         lastSample = s
         giveBack.seen(s)
         if let w = settling, s.time >= w.due { settled(w, s) }
@@ -256,6 +266,8 @@ final class GPUMemoryWatch {
             compactAfterDrop()
         } else if settling == nil, giveBack.idle(s) {
             idleGiveBack(s)
+        } else if settling == nil, giveBack.working(s) {
+            compactWhileWorking(s)
         }
     }
 
@@ -274,8 +286,10 @@ final class GPUMemoryWatch {
         switch mode {
         case "idle": idleAnswered(outcome, s, cap)
         case "compact": compacted(outcome, cap)
+        case "working": workingAnswered(outcome, cap)
         default: gaveBack(outcome, s, cap)
         }
+        lookAtPressure()   // macOS's warning found this one under way (macOSShort): now
     }
 
     /// The VM's answer from `outcome`, or nil with one qemu.log line saying why.
@@ -319,19 +333,42 @@ final class GPUMemoryWatch {
         }
         let r = answer(outcome, cap, "idle give-back")
         if giveBack.idleAnswered(r, at: Self.now) > 0 { log("OmacVM: the VM's agent answers the idle give-back again") }
-        if giveBack.off {
-            log("OmacVM: the VM's balloon does not report free pages, so what it frees stays on the Mac: no more give-backs this run")
-            status.trigger = "off"
-            status.off = true
-            writeStatus()
-            return
-        }
+        if giveBack.off { return balloonSilent() }
         if r?.act == "busy" || r?.act == "locked" { return }
         if r?.act == "mglru" && !mglruSaid {
             mglruSaid = true
             log("OmacVM: the VM runs the memory-optimized kernel (MGLRU, nearly all its file cache counts as cold): the idle give-back leaves its cache and only compacts")
         }
         settling = Settling(due: Self.now + MemoryGiveBack.settle, trigger: .idle, result: r, before: before)
+    }
+
+    /// Every 5 minutes, also while someone works: the VM's scattered free
+    /// memory (giveback.sh working).
+    private func compactWhileWorking(_ s: MemoryGiveBack.Sample) {
+        guard let script = MemoryGiveBack.script else { return }
+        givingBack = true
+        askVM("working", script, s)
+    }
+
+    private func workingAnswered(_ outcome: GuestAgent.Outcome, _ cap: Int) {
+        givingBack = false
+        var r: MemoryGiveBack.Result?
+        if case .exited(_, let out) = outcome { r = MemoryGiveBack.Result.parse(out, maxMB: cap) }
+        giveBack.workingAnswered(r, at: Self.now)
+        if giveBack.off { return balloonSilent() }
+        guard let r, r.compactedMB > 0 else { return }
+        if let line = MemoryGiveBack.workingLine(r) { log(line) }
+        status.working += 1
+        status.workingMB += r.compactedMB
+        writeStatus()
+    }
+
+    /// The VM's balloon does not report free pages: no more give-backs this run.
+    private func balloonSilent() {
+        log("OmacVM: the VM's balloon does not report free pages, so what it frees stays on the Mac: no more give-backs this run")
+        status.trigger = "off"
+        status.off = true
+        writeStatus()
     }
 
     /// After the warning's drop, once macOS's pressure is normal again: one
@@ -391,13 +428,7 @@ final class GPUMemoryWatch {
         }
         let result = answer(outcome, cap, "give-back")
         answeredAgain(giveBack.answered(result))
-        if giveBack.off {
-            log("OmacVM: the VM's balloon does not report free pages, so what it frees stays on the Mac: no more give-backs this run")
-            status.trigger = "off"
-            status.off = true
-            writeStatus()
-            return
-        }
+        if giveBack.off { return balloonSilent() }
         settling = Settling(due: Self.now + MemoryGiveBack.settle, trigger: .compressing, result: result, before: before)
     }
 
@@ -469,12 +500,10 @@ final class GPUMemoryWatch {
     }
 
     private func poll() {
+        lookAtPressure()   // before a give-back starts, which would hold up the drop
         lookAtMemory()
         lookAtStalls()
         guard let m = GPUMemory.read(for: config) else { return }
-        // macOS tells only some processes about a warning, one at a time; QEMU
-        // also looks for itself once a second and writes what it sees.
-        if m.pressure != "normal" { macOSShort(critical: m.pressure == "critical") }
         if m.lost > lostSeen {
             // Several can be lost between two looks (the desktop, then a browser).
             let count = min(m.lost - lostSeen, m.lostRecent.count)
@@ -490,7 +519,7 @@ final class GPUMemoryWatch {
         }
     }
 
-    /// Every 5 s, before the graphics file: a new stall in QEMU's
+    /// Every 5 s, also without a graphics file: a new stall in QEMU's
     /// logs/vm-stalls. One of 10 s or more for memory: a note in the VM (a VM
     /// from before has no such note: one log line, nothing else happens).
     private func lookAtStalls() {

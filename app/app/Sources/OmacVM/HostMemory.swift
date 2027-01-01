@@ -23,12 +23,12 @@ enum HostMemory {
         return t
     }()
 
-    /// macOS's memory pressure is normal (kern.memorystatus_vm_pressure_level 1;
-    /// 2 warn, 4 critical). false when it cannot be read.
-    static func pressureNormal() -> Bool {
+    /// macOS's memory pressure (kern.memorystatus_vm_pressure_level): 1 normal,
+    /// 2 warn, 4 critical; 0 when it cannot be read.
+    static func pressure() -> Int32 {
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.size
-        return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 && level == 1
+        return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? level : 0
     }
 
     private static let host = mach_host_self()

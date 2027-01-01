@@ -2,11 +2,13 @@
 # OmacVM.app: gives the VM's cold file cache and its scattered free memory back
 # to the Mac (ADR 0059). The app runs this from its own bundle through the
 # guest agent, as root:
-#   /bin/sh -c "$(cat giveback.sh)" giveback compressing|idle|compact|report
+#   /bin/sh -c "$(cat giveback.sh)" giveback compressing|idle|working|compact|report
 # compressing: macOS is compressing the VM. idle: the VM is quiet (the app saw
-# QEMU use little CPU for a minute, macOS's pressure normal). compact: after
-# macOS's warning made the VM drop its file cache, once the pressure is normal
-# again and the VM quiet. report: numbers only.
+# QEMU use little CPU for a minute, macOS's pressure normal). working: every 5
+# minutes on the memory-optimized kernel, also while someone works (ADR 0080),
+# compaction only; a stock kernel answers act=stock. compact: after macOS's
+# warning made the VM drop its file cache, once the pressure is normal again
+# and the VM quiet. report: numbers only.
 # Prints one line of key=value for the app, at most 200 characters (sizes in MB).
 # The cache: only file cache read once and not again (Linux's inactive file
 # list; memory.reclaim with swappiness=0, oldest first), except the newest
@@ -14,11 +16,12 @@
 # macOS compresses, min(2 GB, a quarter) when idle. Never programs' memory,
 # zram, swap or the balloon. The memory-optimized kernel (MGLRU) counts nearly
 # all of its cache as inactive, so idle leaves its cache alone (act=mglru).
-# Compaction (idle and compact): free page reporting hands only free blocks
-# of page_reporting_order (256 KiB) and up to QEMU; free memory in smaller
-# blocks stays on the Mac. compact_memory moves pages in use to join them, so
-# it runs only when 256 MB or more is in such blocks and the VM does not wait
-# for memory (PSI memory some avg10 <= 0.10), at most 10 s (SIGKILL stops
+# Compaction (idle, working and compact): free page reporting hands only free
+# blocks of page_reporting_order (256 KiB) and up to QEMU; free memory in
+# smaller blocks stays on the Mac. compact_memory moves pages in use to join
+# them, so it runs only when 256 MB or more is in such blocks (working: 1/32
+# of the VM more than the last one left) and the VM does not wait for memory
+# (PSI memory some avg10 <= 0.10), at most 10 s, working 2 s (SIGKILL stops
 # it); never while macOS compresses the VM (moving pages makes macOS
 # decompress them: not shown to be safe there, ADR 0059).
 # The whole script stays under 25 s (the app waits 30 s), and only one runs at
@@ -49,7 +52,8 @@ small() {   # free memory in blocks too small for free page reporting
     /zone/ { for (i = 5; i <= NF && i - 5 < o; i++) s += $i * 2 ^ (i - 5) }
     END { print int(s * p / 1048576) }' "$R/proc/buddyinfo" 2>/dev/null
 }
-case $mode in compressing|idle|compact|report) ;; *) echo "act=usage"; exit 2 ;; esac
+LEFT=$R/run/omacvm-giveback.left; due=256; most=10
+case $mode in compressing|idle|working|compact|report) ;; *) echo "act=usage"; exit 2 ;; esac
 t0=$(ms); total=$(mb MemTotal); inact=$(mb 'Inactive(file)'); before=$(cache)
 sf=$(small); sf=${sf:-0}; sfa=$sf; psi=$(avg10 memory); act=$mode; want=0; steps=0; cpt=skip; cms=0; lk=0
 L=$R/run/omacvm-giveback.lock
@@ -84,10 +88,16 @@ elif [ "$act" = compressing ] || [ "$act" = idle ]; then
     # warning; idle leaves it.
     [ "$act" = refused ] && [ "$mode" = compressing ] && sync && echo 1 > "$R/proc/sys/vm/drop_caches" && act=drop
   fi
+elif [ "$act" = working ]; then
+  case $(cat "$R/sys/kernel/mm/lru_gen/enabled" 2>/dev/null) in ''|0x0000) act=stock ;; esac
+  # A compaction leaves some small blocks each time, so the next one counts from there.
+  left=$(cat "$LEFT" 2>/dev/null); case $left in ''|*[!0-9]*) left=0 ;; esac
+  [ "$left" -le "$sf" ] || { left=$sf; echo "$left" > "$LEFT"; }
+  due=$(( left + total / 32 )); most=2
 fi
-case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|compact:compact)
-  c=$(( B - ($(ms) - t0) / 1000 )); [ "$c" -le 10 ] || c=10
-  if [ "$sf" -lt 256 ]; then cpt=small
+case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|working:working|compact:compact)
+  c=$(( B - ($(ms) - t0) / 1000 )); [ "$c" -le "$most" ] || c=$most
+  if [ "$sf" -lt "$due" ]; then cpt=small
   elif [ "$lk" = 0 ] || [ ! -e "$R/proc/sys/vm/compact_memory" ] || ! command -v timeout >/dev/null 2>&1; then cpt=no
   elif [ -z "$psi" ]; then cpt=nopsi
   elif ! le "$psi" 0.10; then cpt=busy
@@ -97,6 +107,8 @@ case $mode:$act in idle:reclaim|idle:none|idle:refused|idle:mglru|compact:compac
     timeout -s KILL "$c" sh -c 'echo 1 > "$1"' sh "$R/proc/sys/vm/compact_memory" 2>/dev/null
     case $? in 0) cpt=ran ;; 137) cpt=cap ;; *) cpt=fail ;; esac
     cms=$(( $(ms) - c0 )); sfa=$(small)
+    # Stopped after it joined a lot: the next one goes on while 1/32 of the VM is left.
+    case $mode:$cpt:$(( sf - sfa > 255 )) in working:cap:1) echo 0 > "$LEFT" ;; working:*) echo "$sfa" > "$LEFT" ;; esac
   fi ;;
 esac
 rf=$(awk -v p="$pg" '$1 == "workingset_refault_file" { print int($2 * p / 1048576) }' "$R/proc/vmstat" 2>/dev/null)

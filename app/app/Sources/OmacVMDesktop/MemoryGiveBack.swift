@@ -61,6 +61,12 @@ import Foundation
 /// outside its resident memory (as for idle), one compaction-only call
 /// (giveback.sh compact): compaction moves pages in use, so never while
 /// macOS is short of memory, compresses the VM, or the VM is busy.
+///
+/// On the memory-optimized kernel the VM also compacts while someone works
+/// (`working`, giveback.sh working, ADR 0080): every 5 minutes, for 2 s at
+/// most, when 1/32 of the VM more than the last one left is in small blocks.
+/// It takes nothing from the VM, so it has no gap to the others, and they have
+/// none to it.
 /// Foundation only: `swift run desktop-tests`.
 public struct MemoryGiveBack: Sendable {
     public static let mib: UInt64 = 1 << 20
@@ -83,6 +89,7 @@ public struct MemoryGiveBack: Sendable {
     /// 4-10 % (a hidden 4 GB VM on the M1 Max: 9.5 %), a video 31-60 %.
     public static let quietCPU = 0.20
     public static let quietWindow: TimeInterval = 60
+    public static let workingGap: TimeInterval = 300
 
     public enum Trigger: String, Sendable { case compressing, warning, critical, idle }
 
@@ -140,10 +147,11 @@ public struct MemoryGiveBack: Sendable {
     private var idleNext: TimeInterval?
     /// The VM's refaults (MB, since it started) and what it gave at the last idle step.
     private var idleRefault: (rf: Int, got: Int)?
-    /// QEMU's CPU time over the last minute (`seen`).
-    private var cpuSeen: [(time: TimeInterval, cpu: UInt64)] = []
+    /// The looks of the last minute (`seen`): QEMU's CPU time and what macOS compressed.
+    private var lastMinute: [(time: TimeInterval, cpu: UInt64, compressed: UInt64)] = []
     /// The compaction-only call after the warning's drop is due (`compactAfterDrop`).
     public private(set) var compactDue = false
+    private var workingNext: TimeInterval?
 
     public init(ram: UInt64, pagesGoBack: Bool = false, idle: Bool = true) {
         self.ram = ram
@@ -237,17 +245,18 @@ public struct MemoryGiveBack: Sendable {
     }
 
     /// Every look, before `compressing` and `idle`, also while a give-back
-    /// runs: QEMU's CPU time, for "quiet".
+    /// runs: QEMU's CPU time, for "quiet", and what macOS compressed.
     public mutating func seen(_ s: Sample) {
-        cpuSeen.append((s.time, s.cpu))
-        while cpuSeen.count > 1 && s.time - cpuSeen[1].time >= Self.quietWindow { cpuSeen.removeFirst() }
+        lastMinute.append((s.time, s.cpu, s.compressed))
+        while lastMinute.count > 1 && s.time - lastMinute[1].time >= Self.quietWindow { lastMinute.removeFirst() }
         if idleNext == nil { idleNext = s.time + Self.idleGap }
+        if workingNext == nil { workingNext = s.time + Self.workingGap }
     }
 
     /// QEMU used at most `quietCPU` of a core over the last minute (a whole
     /// minute of looks; CPU time that went back counts as busy).
     public var quiet: Bool {
-        guard let first = cpuSeen.first, let last = cpuSeen.last, last.time - first.time >= Self.quietWindow,
+        guard let first = lastMinute.first, let last = lastMinute.last, last.time - first.time >= Self.quietWindow,
               last.cpu >= first.cpu else { return false }
         return Double(last.cpu - first.cpu) / 1e9 <= Self.quietCPU * (last.time - first.time)
     }
@@ -266,6 +275,26 @@ public struct MemoryGiveBack: Sendable {
         guard idleOn, pagesGoBack, !off, s.normal, quiet, !compressingHolds(s),
               let n = idleNext, s.time >= n else { return false }
         return allowed(.idle, at: s.time)
+    }
+
+    /// Every look: true when the VM should compact although someone may be
+    /// working. macOS's pressure is normal and it compressed under 256 MB in
+    /// the last minute, as it would have to decompress the pages that move.
+    /// What it compressed earlier does not count: a VM with most of the Mac's
+    /// memory always has some GB compressed, and compacting it then still
+    /// gives memory back.
+    public func working(_ s: Sample) -> Bool {
+        guard idleOn, pagesGoBack, !off, s.normal, let first = lastMinute.first, let n = workingNext, s.time >= n
+        else { return false }
+        return s.compressed < first.compressed + Self.small
+    }
+
+    /// The VM answered `working` (nil: not, or not readable). A stock kernel
+    /// is asked again after 2 hours, as the VM may start another one.
+    public mutating func workingAnswered(_ r: Result?, at t: TimeInterval) {
+        workingNext = t + (r?.act == "stock" ? Self.longestGap : Self.workingGap)
+        if r?.act == "norep" { off = true }
+        if r?.compaction == "ran" { compactDue = false }
     }
 
     /// Whether a give-back for `trigger` may start now. A retry of
@@ -504,6 +533,11 @@ public struct MemoryGiveBack: Sendable {
         }
     }
 
+    /// qemu.log's line for a `working` compaction that joined 256 MB or more.
+    public static func workingLine(_ r: Result) -> String? {
+        r.compactedMB >= Int(small / mib) ? "OmacVM: the VM " + compactionWords(r) : nil
+    }
+
     /// qemu.log's line for the answer to the compaction after the drop
     /// (giveback.sh compact): locked (another run of the script) and norep
     /// (no free page reporting) ran nothing.
@@ -541,6 +575,10 @@ public struct MemoryGiveBack: Sendable {
         public var idle = 0
         public var idleMB = 0
         public var idleAt = 0
+        /// Compactions while someone may have worked (`working`) this run, and
+        /// what they joined by the VM's own count.
+        public var working = 0
+        public var workingMB = 0
 
         public init() {}
 
@@ -564,6 +602,8 @@ public struct MemoryGiveBack: Sendable {
             idle=\(idle)
             idle_mb=\(idleMB)
             idle_at=\(idleAt)
+            working=\(working)
+            working_mb=\(workingMB)
 
             """
         }
