@@ -38,7 +38,7 @@ LOCALTIME = ROOT + "/etc/localtime"
 RECORD = ROOT + "/var/lib/omacvm/timezone"
 STATE = ROOT + "/run/omacvm/timezone"
 ENV_FILE = ROOT + "/etc/omacvm/env"
-CLIENT = os.environ.get("OMACVM_TZ_CLIENT", "/usr/local/share/omacvm/bridge/guest/omacvm-bridge")
+CLIENT = os.environ.get("OMACVM_TZ_CLIENT", "/usr/local/bin/omacvm-bridge")
 SET = os.environ.get("OMACVM_TZ_SET", "timedatectl set-timezone").split()
 ZONE = re.compile(r"[A-Za-z0-9_+-]{1,32}(/[A-Za-z0-9_+-]{1,32}){0,2}")
 SILENCE_SECONDS = 45   # the Bridge pings every 15 s
@@ -155,8 +155,8 @@ def from_bridge(follower: Follower) -> bool:
     # stream is there.
     shared = f"{ROOT}/run/user/{pw.pw_uid}/omacvm-bridge-events.sock"
     direct = not os.path.exists(shared)
-    # Its own process group: the client is a script whose socat or curl holds
-    # the pipes; killing only the script would leave the stream running.
+    # Its own process group: the client is a script, and killing only that one
+    # could leave the stream running.
     proc = subprocess.Popen([CLIENT, "events"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                             start_new_session=True, **as_user)
     event, buffer, seen, got = "", b"", time.monotonic(), False

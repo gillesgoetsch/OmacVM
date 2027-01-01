@@ -171,7 +171,7 @@ expect "omanotch off, the next apply unlocked: the uninstall in the session, the
 # The Bridge, nobody logged in: services, client, queued widgets; the widgets
 # in the bar are disabled at the next login.
 reset_root
-for b in omacvm-bridge omacvm-bridge-osd omacvm-bridge-events omarchy-toggle-nightlight; do file "/usr/local/bin/$b"; done
+for b in omacvm-bridge omacvm-bridge-http omacvm-bridge-osd omacvm-bridge-events omarchy-toggle-nightlight; do file "/usr/local/bin/$b"; done
 NLO=/usr/local/lib/omacvm/omarchy-overrides   # omacvm_vm.lua puts it first on the session's PATH (#748)
 link "$NLO/omarchy-toggle-nightlight" /usr/local/bin/omarchy-toggle-nightlight
 for u in omacvm-bridge-osd.service omacvm-bridge-events.socket omacvm-bridge-events.service omacvm-plugins.service; do file "/etc/systemd/user/$u"; done
@@ -181,7 +181,7 @@ file "$H/.local/state/omacvm/pending-plugins" "$(printf '%s\n' omacvm.workspaces
 file "$H/.config/omarchy/shell.json" '{"bar": {"layout": {"right": [{"id": "omacvm.wifi"}, {"id": "omarchy.clock"}]}}}'
 run_off bridge_off 0
 expect "bridge off: says so" "bridge: off" "$(cat "$OUT")"
-for p in /usr/local/bin/omacvm-bridge /usr/local/bin/omacvm-bridge-osd /usr/local/bin/omacvm-bridge-events \
+for p in /usr/local/bin/omacvm-bridge /usr/local/bin/omacvm-bridge-http /usr/local/bin/omacvm-bridge-osd /usr/local/bin/omacvm-bridge-events \
          /etc/systemd/user/omacvm-bridge-osd.service /etc/systemd/user/omacvm-bridge-events.socket \
          "$H/.config/systemd/user/graphical-session.target.wants/omacvm-bridge-osd.service" \
          "$H/.config/systemd/user/sockets.target.wants/omacvm-bridge-events.socket" \

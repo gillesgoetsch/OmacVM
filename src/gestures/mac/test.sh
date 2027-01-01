@@ -252,8 +252,8 @@ PY
   { echo "FAIL gateway: $(gw)" >&2; fail=1; }
 echo 1 > "$T/sys/enp0s2/carrier"
 [[ $(gw) == 192.168.77.1 ]] && echo "ok   gateway: both cards up, the lower metric (fast network)" || { echo "FAIL gateway: $(gw)" >&2; fail=1; }
-# The Bridge client and the guest check pick it the same way (their
-# default_gateway(), with `ip` showing the same table).
+# The Bridge client (its on_fast_network(), on the same table) and the guest
+# check (its default_gateway(), with `ip` showing it) pick it the same way.
 mkdir -p "$T/bin"
 cat > "$T/bin/ip" <<'SH'
 #!/bin/sh
@@ -262,9 +262,9 @@ echo "default via 10.0.2.2 dev enp1s0 proto dhcp src 10.0.2.15 metric 101"
 SH
 chmod +x "$T/bin/ip"
 for f in "$HERE/../../bridge/guest/omacvm-bridge" "$HERE/../../guest/check.sh"; do
-  fn=$(sed -n '/^default_gateway() {/,/^}/p' "$f")
-  bgw() { PATH="$T/bin:$PATH" bash -c "SYS_NET='$T/sys'; $fn"'
-default_gateway'; }
+  fn=$(sed -n '/^on_fast_network() {/,/^}/p; /^default_gateway() {/,/^}/p' "$f")
+  bgw() { PATH="$T/bin:$PATH" bash -c "SYS_NET='$T/sys' ROUTES='$T/route'; $fn"'
+if ! declare -F on_fast_network > /dev/null; then default_gateway; elif on_fast_network; then echo 192.168.77.1; else echo 10.0.2.2; fi'; }
   echo 0 > "$T/sys/enp0s2/carrier"; a=$(bgw)
   echo 1 > "$T/sys/enp0s2/carrier"; b=$(bgw)
   if [[ $a == 10.0.2.2 && $b == 192.168.77.1 ]]; then echo "ok   gateway: $(basename "$f") picks it the same way"

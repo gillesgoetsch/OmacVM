@@ -56,7 +56,7 @@ git ls-files -z '*.py' | xargs -0 python3 -m py_compile
 (cd app/app && swift build)
 src/gestures/mac/build.sh && src/bridge/mac/build.sh
 src/omanotch/mac/test.sh
-src/bridge/mac/test.sh && src/tests/external-brightness.sh
+src/bridge/mac/test.sh && src/tests/external-brightness.sh && src/tests/bridge-client.sh
 src/tests/install-defaults.sh
 src/tests/mac-tools.sh
 src/tests/no-clt.sh

@@ -4,6 +4,7 @@
 #   ./install.sh <desktop-user>
 # Idempotent. Installs:
 #   /usr/local/bin/omacvm-bridge, /usr/local/bin/omacvm-bridge-osd, /usr/local/bin/omacvm-bridge-events
+#   /usr/local/bin/omacvm-bridge-http (built here, C: sends omacvm-bridge's requests)
 #   /usr/local/bin/omarchy-toggle-nightlight (the menu's Nightlight, and
 #   Super+Ctrl+N on Omarchy 4.0, drive the Mac's Night Shift), linked from
 #   /usr/local/lib/omacvm/omarchy-overrides: ahead of Omarchy's on the session's PATH
@@ -25,8 +26,14 @@ H=$(getent passwd "$U" | cut -d: -f6)
 source ../../guest/home-files.sh   # the home is written as the user
 as_user() { sudo -u "$U" env XDG_RUNTIME_DIR="/run/user/$(id -u "$U")" "$@"; }
 
-# python: omacvm-bridge checks the Bridge's proof with it (no key on a command line).
-../../guest/pkg-add python || true
+# python runs omacvm-bridge-events, gcc builds omacvm-bridge-http.
+../../guest/pkg-add python gcc || true
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# Before anything is replaced: without it the client from before keeps working,
+# for the time zone service too (guest/install.sh replaced that one first).
+gcc -O2 -Wall -Wextra -I../../omanotch/guest/notchcast -o "$T/omacvm-bridge-http" omacvm-bridge-http.c ||
+  { echo "bridge: omacvm-bridge-http did not build" >&2; exit 1; }
+install -m755 "$T/omacvm-bridge-http" /usr/local/bin/
 install -m755 omacvm-bridge omacvm-bridge-osd omacvm-bridge-events omarchy-toggle-nightlight \
   omarchy-network-qr omarchy-network-password /usr/local/bin/
 # Omarchy's envs.lua puts its own bin first on the session's PATH, so
@@ -43,7 +50,7 @@ systemctl --user -M "$U@" enable --now omacvm-bridge-events.socket >/dev/null 2>
 systemctl --user -M "$U@" try-restart omacvm-bridge-events.service 2>/dev/null || true
 # Widgets still streaming straight from the Mac (from before the shared
 # stream) switch over: their stream ends and they reconnect through it.
-pkill -u "$U" -f -- "-N http://[^ ]*:47831/events" 2>/dev/null || true
+pkill -u "$U" -f -- " http://[^ ]*:47831/events" 2>/dev/null || true
 systemctl --user -M "$U@" enable omacvm-bridge-osd.service >/dev/null 2>&1
 # Update VM starts the VM without a display: with autologin the desktop ends right after it began there,
 # and takes a restart that runs then with it ("Job ... canceled"), which stopped the whole update

@@ -216,6 +216,9 @@ jobs:
           src/bridge/mac/test.sh
           src/tests/external-brightness.sh
 
+      - name: The VM's Bridge client against a stand-in Bridge (each command's request, the proof before the token, a Bridge that hangs)
+        run: src/tests/bridge-client.sh
+
       - name: Building behind a proxy (scutil samples, the VM's variables, sudo, systemd-run, retries, a stub proxy)
         run: src/tests/proxy.sh
 
@@ -952,12 +955,14 @@ jobs:
       - name: Guest agents tests on Linux (inotify, pidfd, idle waits)
         run: |
           sudo apt-get update -qq   # the runner image's package lists go stale, and a replaced package then gives a 404
-          sudo apt-get install -y -qq socat >/dev/null   # Omarchy's base packages have it (the Bridge's event readers)
           python3 src/app/guest/tests/test_omacvm_displays.py -v
           python3 src/app/guest/tests/test_idle_waits.py -v
           python3 src/app/guest/tests/test_monitor_widget.py -v
           python3 src/omanotch/guest/tests/test_display_panel.py -v
           python3 src/camera/guest/tests/test_frames.py -v
+
+      - name: The VM's Bridge client on Linux (as in the VM, with address and undefined behaviour checks)
+        run: OMACVM_TEST_CFLAGS=-fsanitize=address,undefined src/tests/bridge-client.sh
 
       - name: AirPods and media controls, the VM's agent with fake MPRIS players on a private session bus
         run: |

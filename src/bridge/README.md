@@ -12,7 +12,7 @@ camera come through OmacVM.app's own ports.)
 | Listens on | port 47831 of `127.0.0.1` (an OmacVM.app VM's `10.0.2.2`) and `192.168.77.1` (its fast network), never `0.0.0.0`. Waits for an address while its network is not up and re-binds after wake. On the retired routes' addresses it answers only that they are retired (below) |
 | Token | Mac `~/Library/Application Support/omacvm-bridge/token` (0600, made on first start); VM `~/.config/omacvm-bridge/token` (copied by `omacvm apply`) |
 | Config | `~/Library/Application Support/omacvm-bridge/config.json`: `capture_keys`, `menu_bar_icon`, `keyboard_low_steps`, `external_brightness`, `brightness_steps`, `logo_light` (read again within 2 s of a change; `omacvm apply` sets `external_brightness` and `logo_light` from the features) |
-| VM client | `guest/omacvm-bridge` (bash + curl; the token never shows in `ps`, and goes only to a Bridge that proved it knows it, see API) |
+| VM client | `guest/omacvm-bridge` (bash: the commands), which becomes `guest/omacvm-bridge-http` (C, built in the VM by `guest/install.sh`: the proof, then the request) and starts nothing else (docs/adr/0078). The token never shows in `ps`, and goes only to a Bridge that proved it knows it, see API |
 | VM popups | `guest/omacvm-bridge-osd`, user service: the Mac's volume/brightness changes as Omarchy's own OSD |
 | Shared event stream | `guest/omacvm-bridge-events`, user socket `omacvm-bridge-events.socket` (`$XDG_RUNTIME_DIR/omacvm-bridge-events.sock`): one `/events` connection to the Mac per VM; `omacvm-bridge events` reads from it, so the widgets and the OSD keep their interface (see Events) |
 | Night light | `guest/omarchy-toggle-nightlight` in `/usr/local/bin`, linked from `/usr/local/lib/omacvm/omarchy-overrides`. Omarchy's `envs.lua` puts its own bin first on the session's PATH, so `../guest/omacvm_vm.lua` puts that folder ahead of it. Then Omarchy's menu (Nightlight) switches the Mac's Night Shift, and on Omarchy 4.0 so does Super+Ctrl+N. On 4.5 Super+Ctrl+N is Omarchy's Network panel and stays so: the menu and the bar's Night Shift drive the Mac there. Bridge off: the link goes, Omarchy's own toggle runs again |
@@ -232,7 +232,8 @@ changes made on the Mac only to clients that asked with `GET /events?osd=externa
 
 In the VM, the bar widgets and the OSD follower share one stream:
 `omacvm-bridge events` connects to `omacvm-bridge-events` (a user service
-started by its socket), which keeps a single `omacvm-bridge events --direct`
+started by its socket; each reader is one `omacvm-bridge-http` that sleeps until
+an event comes), which keeps a single `omacvm-bridge events --direct`
 to the Mac (the proof and the token as for every request). A new reader
 first gets the latest event of each kind, as from the Mac. The Mac stream is
 opened with `?osd=external` while a reader asks for it (reopened when that
