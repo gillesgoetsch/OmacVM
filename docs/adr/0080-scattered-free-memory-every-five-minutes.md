@@ -57,6 +57,12 @@ an earlier version of the step. On 7.4 that one also took files out of the cache
 - **What it's worth.** It helps after something big closed. The average over a
   run was the same with and without it, because the next build or browser took
   the memory again.
+- **How much it joins varies.** In a 16 GB VM on Linux 7.4, with 4 to 7 GB in
+  which 16 KB in use and 16 KB free took turns, nine compactions joined 1.8 of
+  2.7 GB on average, between 0.3 and 2.6 GB. The kernel ends one early at a
+  large folio that it finds no free block for (`mm_compaction_end` says
+  `contended`). Two and three in a row joined 1.85 and 1.9 GB, which is within
+  the spread, so a step runs one.
 - **What it can't join** lies beside pages of the kernel that can't move, about
   half of what was left in a 14 GB VM.
 
