@@ -1662,11 +1662,13 @@ def retry_wait(outage):
 
 def serve(pad, keys, glide, run=run, sleep=time.sleep, clock=time.monotonic):
     """run() for good: after a lost connection let go of what is held and
-    connect again, at once when the way to the Mac changed, else after
-    retry_wait(). One log line per outage (the next comes with "connected")."""
+    connect again, at once when the way to the Mac changed or a connection
+    that held is gone (the Mac slept), else after retry_wait(). One log line
+    per outage (the next comes with "connected")."""
     since = None
     while True:
         CONNECTED.clear()
+        began = clock()
         try:
             run(pad, keys, glide)
         except (OSError, ConnectionError) as err:
@@ -1682,6 +1684,8 @@ def serve(pad, keys, glide, run=run, sleep=time.sleep, clock=time.monotonic):
                 since = clock()
                 print(f"omacvm-gestures: {err}; trying again (every {RETRY_FIRST:g} s, "
                       f"after {RETRY_FAST_FOR:g} s every {RETRY_SLOW:g} s)", file=sys.stderr, flush=True)
+                if CONNECTED.is_set() and since - began >= RETRY_FIRST:
+                    continue
             sleep(retry_wait(clock() - since))
 
 

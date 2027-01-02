@@ -4,6 +4,8 @@ serve() with run() replaced, a made-up clock and no sleeping. No VM, no uinput.
   - without the Mac's helper: a try every 2 s for the first 30 s, then every 10 s;
   - one log line per outage, not one per try;
   - after the helper took a connection, the next outage starts quick again;
+  - a connection that held and went (the Mac slept) comes back without a wait,
+    one that the helper closes at once doesn't (no loop without a pause);
   - "the way to the Mac changed" connects again at once, without a wait.
 """
 import contextlib
@@ -52,7 +54,8 @@ def expect(what, ok, got=""):
 
 def session(script, tries):
     """Run serve() over `script`: a list of 'refused', 'connected' (the helper
-    took it, then it went) or 'moved'. Returns the waits and the log."""
+    took it, then it went), 'held' (the same after a minute) or 'moved'.
+    Returns the waits and the log."""
     now = [0.0]
     waits = []
     steps = iter(script)
@@ -61,8 +64,9 @@ def session(script, tries):
         step = next(steps, None)
         if step is None:
             raise Done()
-        if step == "connected":
+        if step in ("connected", "held"):
             g.CONNECTED.set()
+            now[0] += 60 if step == "held" else 0
             raise ConnectionError("helper closed the connection")
         if step == "moved":
             raise g.Moved("the way to the Mac changed (now 10.0.2.2): connecting again")
@@ -95,6 +99,13 @@ waits, log = session(["refused"] * 20 + ["connected"] + ["refused"] * 3, 30)
 expect("before the helper came: slow at the end", waits[19] == 10.0, waits[15:21])
 expect("after a connection: quick tries again", waits[20:23] == [2.0, 2.0, 2.0], waits[20:24])
 expect("one line per outage (two outages)", len(log) == 2, log)
+
+# The Mac slept: the first try comes at once, the next ones after 2 s.
+waits, log = session(["held", "held", "refused", "refused"], 5)
+expect("a connection that held: tried again without a wait", waits == [2.0, 2.0], waits)
+expect("a connection that held: one line per outage", len(log) == 2, log)
+waits, log = session(["connected"] * 4, 5)
+expect("closed at once each time: 2 s between the tries", waits == [2.0] * 4, waits)
 
 # The way to the Mac changed: at once, no wait, and it is no outage.
 waits, log = session(["moved", "refused", "refused"], 5)
