@@ -156,6 +156,7 @@ d1e93fd303777f424d7b11522fcf44bf726058901e85de3920c33e9083f301ea  qemu-hda-full-
 4493c8cc297f8480cee366fd34acfe6af643b29ff2bd6ddb317ba1707fcb2c5f  qemu-hvf-vcpu-clock-saver-logic.patch
 108fe75fa7108be2eca28ba3671672b7b503e1ae4445dfc06dfc58c6bedebcb8  qemu-hvf-vcpu-clock-saver.patch
 88598546079e5e42bb942dd74923595d53bb85e234ef393d1b1d53d5acef1c3e  qemu-hvf-vcpu-stall-note.patch
+308f7ee5b493f656c65b2f953b31b3466b78f78491cf2481803aa32ee22e6e7c  qemu-hvf-vcpu-timers.patch
 59b8ec2d9b57f9a7511501eb1ed98a11140133cf7a6bea729941705f4a2e05ce  qemu-hvf-virgl-blob-subregion.patch
 64727c812cca1d2f7870e7381b699c8313e47ce9b46c83fa36e0cb125875936c  qemu-mac-mic-logic.patch
 f6ebb8a788cbec749cb0772e89d0ee338cf7d00f4ba8daf6c30fbaad2fc650e1  qemu-mac-mic.patch

@@ -1,0 +1,58 @@
+From: OmacVM
+Subject: [PATCH] hvf: the guest's timers on time
+
+What: every vCPU thread takes macOS's latency tier 0 at its start, so macOS
+lets its timed waits end late by an eighth of the wait and 1 ms at most.
+
+Why: a vCPU that sleeps waits in the kernel for its guest's next timer, and
+macOS ends the timed wait of an ordinary thread by up to a quarter of the
+wait and 5 ms late, twice that while nobody uses the Mac. The VM's desktop
+draws on such a timer. Real time would be late by 0.01 ms, but a vCPU that
+works in real time stalls the Mac. ADR 0083 has the numbers.
+
+Upstream: not sent (a Darwin policy choice, as the main loop's QoS).
+Test: app/runtime/Tests/vcpu/test-vcpu-timers.sh (the function on threads
+like QEMU's vCPU threads, in CI).
+
+--- a/accel/hvf/hvf-accel-ops.c
++++ b/accel/hvf/hvf-accel-ops.c
+@@ -58,6 +58,7 @@
+ #include "system/cpus.h"
+ #include "system/hvf.h"
+ #include "system/hvf_int.h"
++#include <mach/mach.h>
+ #include <mach/mach_time.h>
+ #include "qemu/error-report.h"
+ #include "qemu/omacvm-vcpu-clock-saver.h"
+@@ -207,6 +208,22 @@ void omacvm_vcpu_clock_saver_set(bool on, const char *why)
+     }
+ }
+ 
++/*
++ * OmacVM: the guest's timers on time (ADR 0083). A vCPU that sleeps waits in
++ * macOS's kernel until its guest's next timer is due, and macOS ends the
++ * timed wait of an ordinary thread by up to a quarter of the wait late, 5 ms
++ * at most. In latency tier 0 it is an eighth and 1 ms at most. Both double
++ * while nobody uses the Mac. The guest's vblank is such a timer. The thread's
++ * priority stays as it is.
++ */
++static void omacvm_vcpu_timers_on_time(void)
++{
++    thread_latency_qos_policy_data_t p = { .thread_latency_qos_tier = LATENCY_QOS_TIER_0 };
++
++    thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_LATENCY_QOS_POLICY,
++                      (thread_policy_t)&p, THREAD_LATENCY_QOS_POLICY_COUNT);
++}
++
+ /*
+  * The HVF-specific vCPU thread function. This one should only run when the host
+  * CPU supports the VMX "unrestricted guest" feature.
+@@ -230,6 +247,8 @@ static void *hvf_cpu_thread_fn(void *arg)
+     hvf_init_vcpu(cpu);
+     /* OmacVM: a vCPU made while the clock saver is on joins at once (ADR 0073). */
+     omacvm_vcs_follow(&omacvm_vcs_self, omacvm_vcs_on);
++    /* OmacVM: the guest's timers on time (ADR 0083). */
++    omacvm_vcpu_timers_on_time();
+ 
+     /* signal CPU creation */
+     cpu_thread_signal_created(cpu);
