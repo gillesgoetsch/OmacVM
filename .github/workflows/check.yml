@@ -535,6 +535,9 @@ jobs:
           app/runtime/Tests/vcpu/test-vcpu-clock-saver.sh
           src/tests/vcpu-clock-saver-check.sh
 
+      - name: The VM's timers on time (ADR 0083; latency tier 0, priority kept)
+        run: app/runtime/Tests/vcpu/test-vcpu-timers.sh
+
       - name: Graphics memory guard keeps a part for the desktop (the rules)
         run: app/runtime/Tests/virgl/test-gpu-guard-policy.sh
 

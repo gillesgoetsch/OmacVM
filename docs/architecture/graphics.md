@@ -159,6 +159,7 @@ and no render server process on macOS (ADR 0012).
  +-------------------------------------------------------------------------+
  | vCPU threads (HVF) x N                                                  |
  |   guest runs; a queue kick is an MMIO exit -> takes the BQL             |
+ |   latency tier 0: up to 1 ms of slack for their timed waits (ADR 0083)  |
  |   VM CPU clock saver on: a thread group of their own (ADR 0073)         |
  |                                                                         |
  | QEMU main loop  [BQL]                                                   |
@@ -203,6 +204,11 @@ Rules:
   The main loop, vrend-sync, the present queue, the display link and the
   sound thread stay in the app's thread group with their own QoS; they share
   the performance cluster's clock, which is lower while the vCPUs are light.
+- The vCPU threads are in macOS's latency tier 0 and never real time or above
+  the default priority (ADR 0083). The guest's vblank is a timer, and macOS allows
+  itself 1 ms of delay for it (2 ms while nobody uses the Mac) instead of 5. A
+  vCPU that works in real time stalls the Mac, and one above the default priority
+  starves the Mac's ordinary threads during a build.
 - Head windows (one per extra display) share the main view's GL context
   (`gl_view_ctx`); all their drawing happens under the same rules.
 

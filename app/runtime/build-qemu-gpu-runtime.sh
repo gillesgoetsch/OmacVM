@@ -1335,6 +1335,9 @@ patch -d "$source_dir" -p1 -f -i "$native_dir/patches/omacvm-cocoa-vcpu-clock-sa
 vcs_users="$(cd "$source_dir" && { grep -rl --include='*.c' --include='*.m' --include='*.h' 'qemu/omacvm-vcpu-clock-saver.h' . || true; } | sed 's|^\./||' | sort | tr '\n' ' ')"
 [ "$vcs_users" = "accel/hvf/hvf-accel-ops.c ui/cocoa.m " ] || \
   die "only accel/hvf/hvf-accel-ops.c and ui/cocoa.m may include qemu/omacvm-vcpu-clock-saver.h (found: $vcs_users)"
+# OmacVM: the guest's timers on time (ADR 0083): the vCPU threads in macOS's
+# latency tier 0. After the clock saver, whose lines it goes between.
+patch -d "$source_dir" -p1 -f -i "$native_dir/patches/qemu-hvf-vcpu-timers.patch"
 # OmacVM: no frame shown in surfaces of the other colour (PQ in 8-bit sRGB
 # ones or sRGB in PQ ones: held until the right ones are made), and HDR only
 # in full screen (experimental, ADR 0074): the app's switch, the layout's
