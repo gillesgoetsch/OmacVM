@@ -5,14 +5,18 @@ Venus work (vkQueueSubmit/2, the fence and timeline semaphore waits and
 queries, vkr's own sync submit and fence thread, vkDeviceWaitIdle at
 teardown), vkr counts a lost device and refuses vkCreateDevice for a while
 (VK_ERROR_INITIALIZATION_FAILED, one log line naming the app and the wait):
-10 s after the first, doubling for each further one within 30 min, at most
-10 min; reports within 2 s of the last counted one are the same loss.
+nothing after the first two, 10 s after the third, doubling for each further
+one within 30 min, at most 10 min; reports within 2 s of the last counted one
+are the same loss.
 Devices that exist go on. One state per QEMU process (one VM), under a
 mutex; the rules are src/venus/vkr_restart_guard.h, without vkr.
 Why: an app in the VM that a harness or a service starts again and again
 after each lost device went straight back to the Mac's driver every time.
 A short, growing wait between rounds keeps that loop from hammering the
-driver; apps that do not lose devices never see it.
+driver; apps that do not lose devices never see it. The first two are free
+because Chrome on Vulkan (ADR 0084) starts its GPU process again at once after
+a page lost the device, and draws without the GPU until it is closed when the
+new process gets no device.
 Upstream: OmacVM policy, not sent.
 Tests: Tests/virgl/test-venus-restart-guard.sh (CI and the runtime build:
 the header's rules on the CPU).
@@ -232,14 +236,15 @@ new file mode 100644
 index 0000000..0dd764d
 --- /dev/null
 +++ b/src/venus/vkr_restart_guard.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,67 @@
 +/* OmacVM (virgl-venus-device-lost-backoff.patch): when the Mac's driver reports a lost
 + * device (VK_ERROR_DEVICE_LOST on work of this VM), vkr refuses new Venus devices for a
 + * while, so a guest app that its harness or the guest starts again and again after each
-+ * lost device does not go straight back to the driver. The first lost device holds new
-+ * devices back for 10 s; each further one within 30 min doubles that, up to 10 min; 30 min
-+ * without one starts at 10 s again. Reports within 2 s of the last counted one are the
-+ * same loss (every queue, fence and context of the VM sees it) and count once. Devices that
++ * lost device does not go straight back to the driver. The first two lost devices hold
++ * nothing back: a browser whose page lost one starts its GPU process again at once and draws
++ * without the GPU until it is closed when that fails. The third holds new devices back for
++ * 10 s; each further one within 30 min of the last doubles that, up to 10 min; 30 min without
++ * one starts over. Reports within 2 s of the last counted one are the same loss (every queue, fence and context of the VM sees it) and count once. Devices that
 + * exist go on; the driver ends the ones it lost. The rules only: vkr_device.c keeps one state per
 + * QEMU process (one VM) under a mutex; Tests/virgl/test-venus-restart-guard.c checks them. */
 +#ifndef VKR_RESTART_GUARD_H
@@ -249,6 +254,7 @@ index 0000000..0dd764d
 +#include <stdint.h>
 +
 +#define VKR_RESTART_GUARD_SEC 1000000000ull
++#define VKR_RESTART_GUARD_FREE 2u /* lost devices that hold nothing back */
 +#define VKR_RESTART_GUARD_FIRST_NS (10ull * VKR_RESTART_GUARD_SEC)
 +#define VKR_RESTART_GUARD_MAX_NS (600ull * VKR_RESTART_GUARD_SEC)
 +#define VKR_RESTART_GUARD_FORGET_NS (1800ull * VKR_RESTART_GUARD_SEC)
@@ -265,8 +271,10 @@ index 0000000..0dd764d
 +static inline uint64_t
 +vkr_restart_guard_hold_ns(uint32_t strikes)
 +{
++   if (strikes <= VKR_RESTART_GUARD_FREE)
++      return 0;
 +   uint64_t hold = VKR_RESTART_GUARD_FIRST_NS;
-+   for (uint32_t i = 1; i < strikes && hold < VKR_RESTART_GUARD_MAX_NS; i++)
++   for (uint32_t i = VKR_RESTART_GUARD_FREE + 1; i < strikes && hold < VKR_RESTART_GUARD_MAX_NS; i++)
 +      hold *= 2;
 +   return hold < VKR_RESTART_GUARD_MAX_NS ? hold : VKR_RESTART_GUARD_MAX_NS;
 +}

@@ -296,6 +296,9 @@ run_test("test-vulkan-window-restride", "vrend_blitter.c")
 # GL work that crosses vrend's contexts is seen by the other one (virgl-darwin-context-switch-flush.patch,
 # #499): the re-stride's window texture in the guest's next draw, bound each draw or once.
 run_test("test-vulkan-window-handover", "vrend_blitter.c", envs=(None, {"OMACVM_TEST_BIND": "once"}))
+# A GL texture Venus imports (virgl-venus-classic-import.patch): both copies, byte by byte, and
+# transfers outside a submit.
+run_test("test-venus-classic-import", "vrend_blitter.c", sources=("virglrenderer.c",))
 run_api_test("test-empty-framebuffer")
 run_api_test("test-sampler-limit")
 # No capset bit the guest's Mesa reads as a GBM query this build cannot answer (Mesa 26.3's

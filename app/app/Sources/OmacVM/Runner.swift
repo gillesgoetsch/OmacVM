@@ -105,6 +105,14 @@ final class Runner {
         // with MoltenVK and with KosmicKrisp: the guest then keeps Mesa's normal Vulkan present,
         // not the software copy (omacvm-vulkan-present); the Mac copies each frame into GL.
         a += ["-smbios", "type=11,value=omacvm.vkwindows=1"]
+        // Chrome, Chromium and Brave on Vulkan (virgl-venus-classic-import.patch, ADR 0084):
+        // KosmicKrisp takes the OpenGL buffers these browsers show, the same way Vulkan windows
+        // go without a copy, so the guest switches them over (venus/browser.sh). Not in an HDR
+        // start (10-bit and half-float buffers) or with Show frames directly (scanout
+        // buffers in IOSurfaces of their own): those are not shared.
+        if g.venus, Runner.vulkanDriverKind == .kosmicKrisp, Settings.vkWindowsNoCopy, !hdr.on, !direct.on {
+            a += ["-smbios", "type=11,value=omacvm.vkbrowser=1"]
+        }
         // This runtime moves the guest's pointer up into Omanotch's hidden NOTCH
         // output when the Mac's pointer leaves for the strip (omacvm-cocoa-notch-park):
         // notchcast then never hides the guest's cursor (that lagged by Hyprland's tick).

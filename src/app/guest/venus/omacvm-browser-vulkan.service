@@ -1,0 +1,12 @@
+[Unit]
+Description=OmacVM.app: browsers draw with Vulkan when the Mac's app can show it
+# host.env says so; browsers read their flags files when they start
+After=local-fs.target omacvm-app-host.service
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/share/omacvm/app/guest/venus/browser.sh
+
+[Install]
+WantedBy=multi-user.target

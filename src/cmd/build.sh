@@ -48,7 +48,7 @@ linux_name() {
 }
 TYPE=app; VM="Omarchy"; RES=""; CPUS=""; MEM_GB=""; DISK_GB=""; HOME_GB=""; U=$(linux_name "$(id -un)"); FULL=""; HOST="omarchy"
 [[ -n $U ]] || U=omarchy
-BRIDGE=1; WALLPAPER=1; GESTURES=1; GLIDE=1; OMANOTCH=""; MAC_CLOCK=1; CAMERA=1; BATTERY=""; LOGO=""; EXT_BRIGHTNESS=1; CHROMIUM_VIDEO=1; GPU_COMPUTE=1; NO_IDLE_LOCK=0; AUTOLOGIN=0; THP=0; CONTROL=1; X86=0
+BRIDGE=1; WALLPAPER=1; GESTURES=1; GLIDE=1; OMANOTCH=""; MAC_CLOCK=1; CAMERA=1; BATTERY=""; LOGO=""; EXT_BRIGHTNESS=1; CHROMIUM_VIDEO=1; GPU_COMPUTE=1; BROWSER_VULKAN=1; NO_IDLE_LOCK=0; AUTOLOGIN=0; THP=0; CONTROL=1; X86=0
 YES=0; DRY=0; PLAN=0; JSON=0; IMAGE=0; SOURCE=""
 usage() { echo "omacvm build: $*" >&2; exit 2; }
 needs_person() { printf '\033[1;31mneeds you:\033[0m %s\n' "$*" >&2; exit 3; }
@@ -69,6 +69,7 @@ feature_flag() {   # NAME on|off
     external-brightness) EXT_BRIGHTNESS=$v ;;
     chromium-video) CHROMIUM_VIDEO=$v ;;
     gpu-compute) GPU_COMPUTE=$v ;;
+    browser-vulkan) BROWSER_VULKAN=$v ;;
     no-idle-lock) NO_IDLE_LOCK=$v ;;
     autologin) AUTOLOGIN=$v ;;
     thp-kernel) THP=$v ;;
@@ -401,7 +402,7 @@ esac
 (( IMAGE )) && { KB=us; KB_NOTE=""; KB_SHOWN=us; TZ_MAC=UTC; LANG_VM=en_US.UTF-8; }
 
 FEATS=(bridge "$BRIDGE" wallpaper "$WALLPAPER" gestures "$GESTURES" scroll-momentum "$GLIDE" omanotch "$OMANOTCH"
-       mac-clock "$MAC_CLOCK" camera "$CAMERA" battery "$BATTERY" logo-light "$LOGO" external-brightness "$EXT_BRIGHTNESS" chromium-video "$CHROMIUM_VIDEO" gpu-compute "$GPU_COMPUTE" no-idle-lock "$NO_IDLE_LOCK" autologin "$AUTOLOGIN" thp-kernel "$THP"
+       mac-clock "$MAC_CLOCK" camera "$CAMERA" battery "$BATTERY" logo-light "$LOGO" external-brightness "$EXT_BRIGHTNESS" chromium-video "$CHROMIUM_VIDEO" gpu-compute "$GPU_COMPUTE" browser-vulkan "$BROWSER_VULKAN" no-idle-lock "$NO_IDLE_LOCK" autologin "$AUTOLOGIN" thp-kernel "$THP"
        control-centre "$CONTROL" x86-apps "$X86")
 # The one-time steps only a person can do on the Mac, one per line.
 human_steps() {

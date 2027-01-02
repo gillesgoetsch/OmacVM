@@ -460,7 +460,15 @@ commit 82927e9. Changes here:
   `build-kosmickrisp.sh` in name order (their hash is in its stamp).
   `mesa-kosmickrisp-shared-align.patch` declares a compute shader's shared
   memory 16-byte aligned; as a plain char array the MSL compiler made every
-  access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895)
+  access to it slow (WebGPU matmul in a VM on an M2: ~256 -> ~757 GFLOPS, MoltenVK ~895).
+  `mesa-kosmickrisp-linear-attachments.patch` lets it draw into linear images
+  (Mesa !44990, in review), ADR 0084
+- `patches/virgl-venus-classic-import.patch`: a GL texture that the guest imports
+  into Vulkan gets an IOSurface beside it that KosmicKrisp imports, and the GPU
+  copies the picture over when one side wrote it. Chrome's windows and video
+  frames with ANGLE on Vulkan need it. With `OMACVM_VK_WINDOWS=iosurface` and
+  KosmicKrisp only. Checked by `Tests/virgl/test-venus-classic-import.c` (both
+  copies, every byte) and `test-venus-robust.c` (s-, p-), ADR 0084
 - `patches/virgl-test-shader-fault.patch`: test runtimes only
   (`OMACVM_RUNTIME_TEST_HOOKS=1 ./build-qemu-gpu-runtime.sh`): refuse shaders
   whose GLSL contains `OMACVM_VIRGL_TEST_FAIL_GLSL`. Such a runtime is marked

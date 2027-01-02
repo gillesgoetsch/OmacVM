@@ -8,7 +8,7 @@
 #                    [--graphics opengl|vulkan] [--kernel-new build|keep]
 # Features: the list in ../features.tsv (bridge, wallpaper, gestures, scroll-momentum,
 # omanotch, mac-clock, camera, no-idle-lock, autologin, thp-kernel, battery, logo-light, external-brightness,
-# control-centre, fast-network, chromium-video, youtube-vp9, gpu-compute, vulkan, x86-apps, touch-id, mac-ime,
+# control-centre, fast-network, chromium-video, youtube-vp9, gpu-compute, browser-vulkan, vulkan, x86-apps, touch-id, mac-ime,
 # drag-drop, security-key, mission-control, fewer-animations) with its defaults; a feature
 # needing another one is off without it. Choices are kept in /etc/omacvm/env,
 # so a later run without --feature keeps them.
@@ -487,6 +487,11 @@ fi
 # brings its own. Its own step, so the control centre can switch it alone.
 if want gpu-compute && [[ $TYPE == app ]]; then
   "$R/app/guest/venus/compute.sh" "${F[gpu-compute]}" || not_set_up gpu-compute "WebGPU and GPU compute"
+fi
+# Chrome, Chromium and Brave on the VM's Vulkan: their switches, now and before
+# the desktop of each start. After the steps that may bring the Venus driver.
+if want browser-vulkan && [[ $TYPE == app ]]; then
+  "$R/app/guest/venus/browser.sh" "${F[browser-vulkan]}" || not_set_up browser-vulkan "Browsers on Vulkan"
 fi
 # x86 apps: box64, built once in the VM as a pacman package. Every route.
 if want x86-apps; then

@@ -20,6 +20,7 @@ fast-network	net/**
 chromium-video	vdec/**
 youtube-vp9	youtube-vp9/**
 gpu-compute	app/guest/venus/compute.sh app/guest/venus/opencl.sh app/guest/venus/webgpu.sh app/guest/venus/omacvm-chromium-webgpu* app/guest/venus/omacvm-webgpu.js
+browser-vulkan	app/guest/venus/browser.sh app/guest/venus/omacvm-browser-vulkan.service
 vulkan	app/guest/venus/**
 x86-apps	x86/**
 mac-ime	ime/**
