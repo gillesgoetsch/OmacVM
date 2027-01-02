@@ -35,11 +35,13 @@ def key(v):
 a, b = key(sys.argv[1]), key(sys.argv[2])
 print((a > b) - (a < b))
 EOF
-# ldd: what the driver links ($LDD_MISSING: a library that went away).
+# ldd: what the driver links, a line each as the real one writes them ($LDD_MISSING: a library that went away).
 cat > "$T/ldd" <<'EOF'
 #!/bin/bash
 echo "	libdrm.so.2 => /usr/lib/libdrm.so.2"
 [[ -z ${LDD_MISSING:-} ]] || echo "	$LDD_MISSING => not found"
+sleep 0.1
+echo "	libc.so.6 => /usr/lib/libc.so.6"
 EOF
 # GNU install -D (macOS's has no -D): the last argument is the target.
 cat > "$T/install" <<'EOF'
@@ -111,8 +113,13 @@ rd() { PATH="$T:$PATH" HAVE=$1 OMACVM_MESA_ICD=$T/${2:-none}.json "$D/vulkan-vir
 [[ $(rd "") == 1 ]] && pass "--ready: no driver is not" || fail "--ready said yes without a driver"
 [[ $(rd 1:26.2.4-0.1) == 0 ]] && pass "--ready: ours" || fail "--ready said no to 26.2.4-0.1"
 [[ $(rd 1:26.3.0-1) == 0 ]] && pass "--ready: a newer distro Mesa" || fail "--ready said no to 26.3.0"
+: > "$OMACVM_VENUS_LIB"
+[[ $(LDD_MISSING=libLLVM.so.22 rd 1:26.2.4-0.1) == 1 ]] && pass "--ready: a library it links is gone" || fail "--ready said yes to a driver that cannot load"
+rm "$OMACVM_VENUS_LIB"
 : > "$T/icd.json"
 [[ $(rd 1:26.2.3-1 icd) == 0 ]] && pass "--ready: OmacVM's Mesa (vulkan feature)" || fail "--ready said no with OmacVM's Mesa"
+echo "{ \"ICD\": { \"library_path\": \"$T/icd.json\" } }" > "$T/icd.json"
+[[ $(LDD_MISSING=libLLVM.so.22 rd 1:26.2.3-1 icd) == 1 ]] && pass "--ready: a library OmacVM's Mesa links is gone" || fail "--ready said yes to an OmacVM Mesa that cannot load"
 out=$(PATH="$T:$PATH" OMACVM_VENUS_PROBE="venus=0 blob_alignment=0" HAVE=$O OMACVM_MESA_ICD=$T/none.json "$D/vulkan-virtio.sh" --want 2>&1); rc=$?
 [[ $rc == 0 && -z $out ]] && pass "--want, driver there, no Venus yet: silent" || fail "--want with the driver: rc $rc, said '$out'"
 out=$(PATH="$T:$PATH" OMACVM_VENUS_PROBE="venus=0 blob_alignment=0" HAVE=1:26.3.1-2 OMACVM_MESA_ICD=$T/none.json "$D/vulkan-virtio.sh" --want 2>&1); rc=$?

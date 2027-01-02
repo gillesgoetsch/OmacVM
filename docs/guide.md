@@ -171,6 +171,8 @@ path on this Mac; Vulkan adds Vulkan for Vulkan apps next to OpenGL
 "Chromium (WebGPU)" menu entry) on the Mac's GPU. Their switch is the VM
 window's General › WebGPU and GPU compute, the control centre or
 `omacvm disable gpu-compute --vm Omarchy`; Vulkan stays as Graphics says.
+On macOS 26 and newer Google Chrome, Chromium and Brave draw with Vulkan too.
+`omacvm disable browser-vulkan --vm Omarchy` puts them back on OpenGL.
 
 ## Change CPUs and memory
 

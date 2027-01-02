@@ -994,6 +994,15 @@ app)
     why=$(missing_pkgs opencl-mesa clinfo)
     bad "WebGPU and GPU compute" "on, but not set up: ${why:-r on this row (omacvm apply on the Mac; its log says why)}"
   else skip "Vulkan, WebGPU, GPU compute" "off: Graphics gives this VM OpenGL only (omacvm graphics; macOS 15: omacvm enable vulkan)"; fi
+  # Chrome, Chromium and Brave on that Vulkan (venus/browser.sh).
+  FEATURE=browser-vulkan
+  r=$(/usr/local/share/omacvm/app/guest/venus/browser.sh --status 2>/dev/null || echo "needed its status did not run: omacvm apply")
+  case $r in
+    "ok "*) ok "browsers on Vulkan" "${r#ok } (from their next start)" ;;
+    off) skip "browsers on Vulkan" "off (omacvm enable browser-vulkan)" ;;
+    "off "*) skip "browsers on Vulkan" "OpenGL: ${r#off }" ;;
+    *) bad "browsers on Vulkan" "${r#needed }" ;;
+  esac
   # mpv: vo=gpu, with OpenGL while the VM has Venus (Graphics Vulkan or the vulkan feature: venus/mpv.sh).
   FEATURE=""
   if [[ ${OMACVM_GRAPHICS:-} == vulkan || ${OMACVM_FEATURE_vulkan:-off} == on ]]; then mpv_row vulkan; else mpv_row; fi

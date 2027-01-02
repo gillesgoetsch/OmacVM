@@ -176,7 +176,9 @@ lacks) with Chrome's defaults on Wayland, as OmacVM ships it.
   `VK_EXT_transform_feedback` (Zink needs it for GL 3.0 and ES 3.0) and no geometry
   shaders (GL 3.2, ES 3.2). Custom border colours are behind
   `MESA_KK_EXPERIMENTAL=custom_border`. glmark2-es2 runs; anything needing GL 3+ does not.
-- **Chrome, ANGLE on Vulkan: works, but only with flags.** See the numbers above for the
+- **Chrome, ANGLE on Vulkan: works, but only with flags.** Solved since: on
+  Wayland, without these flags and on by default
+  ([ADR 0084](../adr/0084-browsers-on-vulkan.md)). As it was: see the numbers above for the
   three conditions. Measured with `--ozone-platform=x11 --use-angle=vulkan
   --disable-angle-features=supportsPrimitiveTopologyListRestart
   --disable-native-gpu-memory-buffers --disable-zero-copy` and `MESA_VK_WSI_DEBUG=sw`

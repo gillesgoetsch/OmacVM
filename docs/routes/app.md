@@ -190,9 +190,19 @@ VM runs, and goes back by itself when a new version does not start
   half the WebGL and scroll speed and about 40 % of a 60 fps video's frames
   dropped in a full-size window on a large Retina display, as video decodes
   on the CPU there (measured by @rubas, #863); and Chrome's other
-  route, ANGLE on Vulkan, has no WebGL 2 on Venus); Firefox gets WebGPU on
+  route, ANGLE on Vulkan, gives pages no WebGPU); Firefox gets WebGPU on
   (`dom.webgpu.enabled`; Omarchy has no Firefox, it counts once you add
   it). `omacvm check` has a "WebGPU in Chromium" row.
+  Google Chrome, Chromium and Brave draw with Vulkan as well (feature
+  `browser-vulkan`, on by default; [ADR 0084](../adr/0084-browsers-on-vulkan.md)).
+  [`venus/browser.sh`](../../src/app/guest/venus/browser.sh) puts
+  `--use-angle=vulkan --disable-angle-features=supportsPrimitiveTopologyListRestart`
+  into `~/.config/chrome-flags.conf`, `chromium-flags.conf` and
+  `brave-flags.conf`, and a browser reads them at its next start. It does so
+  only when the app can share the browsers' buffers with Vulkan: on KosmicKrisp,
+  without HDR, **Show frames directly** and GPU safe mode. A unit checks that
+  before each desktop start and takes the line out when it no longer holds. An
+  `--use-angle` of your own stays. `omacvm check` has a "browsers on Vulkan" row.
   Vulkan's host memory window (Venus' `hostmem`) comes from the VM's memory
   plan: what the Mac has beyond the VM's memory and macOS's reserve (4 GB up
   to 16 GB of memory, 6 GB up to 36 GB, 8 GB above), 4 to 32 GB; what Vulkan

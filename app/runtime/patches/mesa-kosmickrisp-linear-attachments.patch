@@ -1,0 +1,409 @@
+mesa/mesa!44990, commits 1, 2 and 5. ADR 0084.
+
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+index 5f56abc877d..731ae81f78a 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -68,9 +68,12 @@ get_sampled_image_view_desc(VkDescriptorType descriptor_type,
+       plane_count = view->plane_count;
+       for (uint8_t plane = 0; plane < plane_count; plane++) {
+          if (is_input_attachment) {
+-            assert(view->planes[plane].sampled_gpu_resource_id);
++            assert(view->planes[plane].input_gpu_resource_id ||
++                   view->planes[plane].input_2d_gpu_resource_id);
+             desc[plane].image_gpu_resource_id =
+                view->planes[plane].input_gpu_resource_id;
++            desc[plane].input_2d_gpu_resource_id =
++               view->planes[plane].input_2d_gpu_resource_id;
+          } else {
+             assert(view->planes[plane].sampled_gpu_resource_id);
+             desc[plane].image_gpu_resource_id =
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+index 3c0f8b8b79a..f4ac79c2f43 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_types.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+@@ -28,7 +28,14 @@ struct kk_sampled_image_descriptor {
+ 
+    uint16_t pad_to_64_bits;
+    uint32_t border[4];
+-   uint64_t pad_to_power_2[3];
++
++   /* Single-sample input attachments only: a 2D view of the first layer,
++    * read instead of image_gpu_resource_id by pipelines that render one layer
++    * (see kk_input_read). Linear images have no array view, so their
++    * image_gpu_resource_id is 0.
++    */
++   uint64_t input_2d_gpu_resource_id;
++   uint64_t pad_to_power_2[2];
+ };
+ 
+ static_assert(sizeof(struct kk_sampled_image_descriptor) == 64,
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index de27a6d6e28..ac5d45f127a 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -60,8 +60,7 @@ kk_get_image_plane_format_features(struct kk_physical_device *pdev,
+    }
+ 
+    /* We disable A8 format due to lower blend pass issues */
+-   if (va_format->color && tiling != VK_IMAGE_TILING_LINEAR &&
+-       vk_format != VK_FORMAT_A8_UNORM) {
++   if (va_format->color && vk_format != VK_FORMAT_A8_UNORM) {
+       features |= VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT;
+       features |= VK_FORMAT_FEATURE_2_BLIT_DST_BIT;
+       // TODO_KOSMICKRISP Support snorm formats once the following spec issue is
+@@ -270,16 +269,8 @@ kk_GetPhysicalDeviceImageFormatProperties2(
+        pImageFormatInfo->type == VK_IMAGE_TYPE_3D)
+       return VK_ERROR_FORMAT_NOT_SUPPORTED;
+ 
+-   /* TODO_KOSMICKRISP Linear images cannot be used as color attachments as long
+-    * as input attachments are changed to arrays. Vulkan specifies that any
+-    * image format supporting the color attachment feature also supports being
+-    * used as an input attachment, and Metal disallows arrays for linear
+-    * textures.
+-    */
+    if (pImageFormatInfo->tiling == VK_IMAGE_TILING_LINEAR &&
+-       (pImageFormatInfo->usage &
+-        (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+-         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
++       (pImageFormatInfo->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+       return VK_ERROR_FORMAT_NOT_SUPPORTED;
+ 
+    if (ycbcr_info && pImageFormatInfo->type != VK_IMAGE_TYPE_2D)
+diff --git a/src/kosmickrisp/vulkan/kk_image_layout.c b/src/kosmickrisp/vulkan/kk_image_layout.c
+index f91bfa8f6cc..1131f0b546c 100644
+--- a/src/kosmickrisp/vulkan/kk_image_layout.c
++++ b/src/kosmickrisp/vulkan/kk_image_layout.c
+@@ -24,9 +24,12 @@ vk_image_to_mtl_texture_type(const struct vk_image *image)
+    switch (image->image_type) {
+    case VK_IMAGE_TYPE_1D:
+    case VK_IMAGE_TYPE_2D:
+-      /* We require input attachments to be arrays */
++      /* We require input attachments to be arrays, except linear ones: Metal
++       * has no linear arrays, so those are read as 2D textures.
++       */
+       if (array_layers > 1 ||
+-          (image->usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))
++          ((image->usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) &&
++           image->tiling == VK_IMAGE_TILING_OPTIMAL))
+          return samples > 1u ? MTL_TEXTURE_TYPE_2D_ARRAY_MULTISAMPLE
+                              : MTL_TEXTURE_TYPE_2D_ARRAY;
+       return samples > 1u ? MTL_TEXTURE_TYPE_2D_MULTISAMPLE
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+index 90eb6f6304c..e120e57a0e0 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -201,7 +201,8 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+       }
+ 
+       if (view->vk.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+-                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
++                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
++                            VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)) {
+          bool requires_type_change =
+             view_layout.view_type != VK_IMAGE_VIEW_TYPE_3D &&
+             view_layout.view_type != VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+@@ -212,22 +213,46 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+           * 0, 1) for d/s attachments and render targets cannot have swizzle
+           * according to Metal...
+           */
+-         if (requires_type_change || requires_format_change) {
+-            view_layout.view_type = requires_type_change
+-                                       ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+-                                       : original_type;
+-            view->planes[view_plane].mtl_handle_input =
++         if ((view->vk.usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) &&
++             image->vk.samples == VK_SAMPLE_COUNT_1_BIT &&
++             view_layout.view_type != VK_IMAGE_VIEW_TYPE_3D) {
++            /* Read by pipelines that render one layer (see kk_input_read),
++             * the only ones that can read linear images. Always a view: the
++             * image's texture has no swizzle. 3D views can't be input
++             * attachments, and Metal has no 2D view of a 3D texture.
++             */
++            uint32_t original_len = view_layout.array_len;
++            view_layout.view_type = VK_IMAGE_VIEW_TYPE_2D;
++            view_layout.array_len = 1u;
++            view->planes[view_plane].mtl_handle_input_2d =
+                mtl_new_texture_view_with(mtl_handle, &view_layout);
+-         } else
+-            view->planes[view_plane].mtl_handle_input = mtl_retain(mtl_handle);
+-         view->planes[view_plane].input_gpu_resource_id =
+-            mtl_texture_get_gpu_resource_id(
+-               view->planes[view_plane].mtl_handle_input);
++            view->planes[view_plane].input_2d_gpu_resource_id =
++               mtl_texture_get_gpu_resource_id(
++                  view->planes[view_plane].mtl_handle_input_2d);
++            view_layout.view_type = original_type;
++            view_layout.array_len = original_len;
++         }
++
++         /* Metal can't view linear textures as arrays */
++         if (!plane->layout.linear) {
++            if (requires_type_change || requires_format_change) {
++               view_layout.view_type = requires_type_change
++                                          ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
++                                          : original_type;
++               view->planes[view_plane].mtl_handle_input =
++                  mtl_new_texture_view_with(mtl_handle, &view_layout);
++            } else
++               view->planes[view_plane].mtl_handle_input = mtl_retain(mtl_handle);
++            view->planes[view_plane].input_gpu_resource_id =
++               mtl_texture_get_gpu_resource_id(
++                  view->planes[view_plane].mtl_handle_input);
++         }
+ 
+          /* Handle mutable formats */
+          view->planes[view_plane].render_is_view = requires_format_change;
+          if (requires_format_change) {
+-            view_layout.view_type = original_type;
++            view_layout.view_type =
++               plane->layout.linear ? VK_IMAGE_VIEW_TYPE_2D : original_type;
+             view->planes[view_plane].mtl_handle_render =
+                mtl_new_texture_view_with_no_swizzle(mtl_handle, &view_layout);
+          } else /* Subresource indices will be set in attachment descriptor */
+@@ -251,6 +276,9 @@ kk_image_view_finish(struct kk_device *dev, struct kk_image_view *view)
+       if (view->planes[plane].mtl_handle_input)
+          mtl_release(view->planes[plane].mtl_handle_input);
+ 
++      if (view->planes[plane].mtl_handle_input_2d)
++         mtl_release(view->planes[plane].mtl_handle_input_2d);
++
+       if (view->planes[plane].mtl_handle_render)
+          mtl_release(view->planes[plane].mtl_handle_render);
+ 
+@@ -309,6 +337,8 @@ kk_image_view_set_label(struct kk_image_view *iview, const char *label)
+          mtl_resource_set_label(iview->planes[i].mtl_handle_storage, label);
+       if (iview->planes[i].mtl_handle_subres)
+          mtl_resource_set_label(iview->planes[i].mtl_handle_subres, label);
++      if (iview->planes[i].mtl_handle_input_2d)
++         mtl_resource_set_label(iview->planes[i].mtl_handle_input_2d, label);
+       /* mtl_handle_render and mtl_handle_input might be the VkImage's handle */
+    }
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.h b/src/kosmickrisp/vulkan/kk_image_view.h
+index 16ef4047d6c..57b30654b1b 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.h
++++ b/src/kosmickrisp/vulkan/kk_image_view.h
+@@ -38,15 +38,20 @@ struct kk_image_view {
+       bool render_is_view;
+ 
+       /* Input attachment handle. Required since input attachments needs to be
+-       * arrays, and sampled may not be */
++       * arrays, and sampled may not be. NULL for linear images, which Metal
++       * can't view as arrays */
+       mtl_texture *mtl_handle_input;
+ 
++      /* Single-sample input attachments only: a 2D view of the first layer */
++      mtl_texture *mtl_handle_input_2d;
++
+       /* Used if view has to create its own alias of a specific subresource */
+       mtl_texture *mtl_handle_subres;
+ 
+       uint64_t sampled_gpu_resource_id;
+       uint64_t storage_gpu_resource_id;
+       uint64_t input_gpu_resource_id;
++      uint64_t input_2d_gpu_resource_id;
+    } planes[3];
+ };
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+index 050206a2f01..ca540592027 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -27,6 +27,7 @@ struct lower_descriptors_ctx {
+    const struct kk_descriptor_set_layout *set_layouts[KK_MAX_SETS];
+ 
+    bool clamp_desc_array_bounds;
++   enum kk_input_read input_read;
+    nir_address_format ubo_addr_format;
+    nir_address_format ssbo_addr_format;
+ };
+@@ -550,6 +551,10 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+    {
+       unsigned offs =
+          offsetof(struct kk_sampled_image_descriptor, image_gpu_resource_id);
++      if ((tex->backend_flags & KK_TEXTURE_FLAG_INPUT_SELECTED) &&
++          !tex->is_array)
++         offs = offsetof(struct kk_sampled_image_descriptor,
++                         input_2d_gpu_resource_id);
+ 
+       nir_def *resource_addr = load_resource_addr(
+          b, 1, 64, nir_src_as_deref(nir_src_for_ssa(texture)),
+@@ -606,6 +611,35 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+    return true;
+ }
+ 
++/* Picks each input attachment read as a texture's 2D or array read, see
++ * kk_input_read.
++ */
++static bool
++lower_input_attachment_select(nir_builder *b, nir_tex_instr *tex, void *_data)
++{
++   const struct lower_descriptors_ctx *ctx = _data;
++
++   if (ctx->input_read != KK_INPUT_READ_2D || tex->op != nir_texop_txf ||
++       !tex->is_array || tex->is_shadow ||
++       (tex->backend_flags & KK_TEXTURE_FLAG_INPUT_SELECTED))
++      return false;
++
++   nir_deref_instr *deref = nir_get_tex_deref(tex, nir_tex_src_texture_deref);
++   if (!deref ||
++       glsl_get_sampler_dim(deref->type) != GLSL_SAMPLER_DIM_SUBPASS)
++      return false;
++
++   b->cursor = nir_before_instr(&tex->instr);
++
++   int coord = nir_tex_instr_src_index(tex, nir_tex_src_coord);
++   tex->backend_flags |= KK_TEXTURE_FLAG_INPUT_SELECTED;
++   tex->is_array = false;
++   tex->coord_components = 2;
++   nir_src_rewrite(&tex->src[coord].src,
++                   nir_trim_vector(b, tex->src[coord].src.ssa, 2));
++   return true;
++}
++
+ static bool
+ try_lower_descriptors_instr(nir_builder *b, nir_instr *instr, void *_data)
+ {
+@@ -778,7 +812,8 @@ bool
+ kk_nir_lower_descriptors(nir_shader *nir,
+                          const struct vk_pipeline_robustness_state *rs,
+                          uint32_t set_layout_count,
+-                         struct vk_descriptor_set_layout *const *set_layouts)
++                         struct vk_descriptor_set_layout *const *set_layouts,
++                         enum kk_input_read input_read)
+ {
+    struct lower_descriptors_ctx ctx = {
+       .clamp_desc_array_bounds =
+@@ -787,6 +822,7 @@ kk_nir_lower_descriptors(nir_shader *nir,
+          rs->uniform_buffers !=
+             VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED ||
+          rs->images != VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DISABLED,
++      .input_read = input_read,
+       .ssbo_addr_format = kk_buffer_addr_format(rs->storage_buffers),
+       .ubo_addr_format = kk_buffer_addr_format(rs->uniform_buffers),
+    };
+@@ -797,6 +833,9 @@ kk_nir_lower_descriptors(nir_shader *nir,
+          ctx.set_layouts[s] = vk_to_kk_descriptor_set_layout(set_layouts[s]);
+    }
+ 
++   bool pass_input_select = nir_shader_tex_pass(
++      nir, lower_input_attachment_select, nir_metadata_none, &ctx);
++
+    /* First lower everything but complex SSBOs, then lower complex SSBOs.
+     *
+     * TODO: See if we can unify this, not sure if the fast path matters on
+@@ -808,7 +847,7 @@ kk_nir_lower_descriptors(nir_shader *nir,
+    bool pass_lower_ssbo = nir_shader_intrinsics_pass(
+       nir, lower_ssbo_descriptor, nir_metadata_control_flow, &ctx);
+ 
+-   return pass_lower_descriptors || pass_lower_ssbo;
++   return pass_input_select || pass_lower_descriptors || pass_lower_ssbo;
+ }
+ 
+ static bool
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 157dda2db4f..c76e51c44c1 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -682,7 +682,7 @@ kk_lower_nir(struct kk_device *dev, nir_shader *nir, bool emulated_stage,
+              uint32_t set_layout_count,
+              struct vk_descriptor_set_layout *const *set_layouts,
+              const struct vk_graphics_pipeline_state *state,
+-             enum kk_feature_key features)
++             enum kk_feature_key features, enum kk_input_read input_read)
+ {
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+ 
+@@ -799,7 +799,7 @@ kk_lower_nir(struct kk_device *dev, nir_shader *nir, bool emulated_stage,
+     * the lower descriptor pass
+     */
+    NIR_PASS(_, nir, kk_nir_lower_descriptors, rs, set_layout_count,
+-            set_layouts);
++            set_layouts, input_read);
+ 
+    /* KK_WORKAROUND_16 - must be called after kk_nir_lower_descriptors(), which
+     * lowers all image intrinsics to be bindless */
+@@ -1184,7 +1184,8 @@ get_empty_nir(struct kk_device *dev, mesa_shader_stage stage,
+       .null_uniform_buffer_descriptor = false,
+       .null_storage_buffer_descriptor = false,
+    };
+-   kk_lower_nir(dev, nir, false, &no_robustness, 0u, NULL, state, features);
++   kk_lower_nir(dev, nir, false, &no_robustness, 0u, NULL, state, features,
++                KK_INPUT_READ_2D);
+    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+ 
+    return nir;
+@@ -1546,6 +1547,24 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+       }
+    }
+ 
++   /* Whole pipelines are compiled together, so the layers they render are
++    * known: the view mask's, or the ones a pre-rasterization stage picks.
++    */
++   enum kk_input_read input_read = KK_INPUT_READ_2D;
++   uint32_t view_mask = state && state->mv ? state->mv->view_mask : 0u;
++   if (view_mask > 1u) {
++      input_read = KK_INPUT_READ_ARRAY;
++   } else if (!view_mask) {
++      /* The last pre-rasterization stage picks the layer */
++      for (uint32_t i = shader_count; i-- > 0u;) {
++         if (infos[i].stage == MESA_SHADER_FRAGMENT)
++            continue;
++         if (infos[i].nir->info.outputs_written & VARYING_BIT_LAYER)
++            input_read = KK_INPUT_READ_ARRAY;
++         break;
++      }
++   }
++
+    /* Lower shaders, notably lowering IO. This is a prerequisite for intershader
+     * optimization. */
+    const struct vk_pipeline_robustness_state *vertex_robustness = &rs_none;
+@@ -1559,7 +1578,8 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+ 
+       msl_preprocess_nir_workarounds(nir, pdev->settings.disabled_workarounds);
+       kk_lower_nir(dev, nir, emulated_stage, info->robustness,
+-                   info->set_layout_count, info->set_layouts, state, features);
++                   info->set_layout_count, info->set_layouts, state, features,
++                   input_read);
+ 
+       if (nir->info.stage == MESA_SHADER_VERTEX)
+          vertex_robustness = info->robustness;
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 3949b59c9c2..0428470d114 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -156,11 +156,23 @@ kk_buffer_addr_format(VkPipelineRobustnessBufferBehaviorEXT robustness)
+    }
+ }
+ 
++/* How input attachments read as textures are read. They're 2D arrays, but
++ * Metal can't view linear textures as arrays, so linear images only have a 2D
++ * view. Every single-sample input attachment has one.
++ */
++enum kk_input_read {
++   /* The pipeline only renders layer 0 */
++   KK_INPUT_READ_2D,
++   /* The pipeline can render other layers */
++   KK_INPUT_READ_ARRAY,
++};
++
+ bool
+ kk_nir_lower_descriptors(nir_shader *nir,
+                          const struct vk_pipeline_robustness_state *rs,
+                          uint32_t set_layout_count,
+-                         struct vk_descriptor_set_layout *const *set_layouts);
++                         struct vk_descriptor_set_layout *const *set_layouts,
++                         enum kk_input_read input_read);
+ 
+ /* KK_WORKAROUND_18 */
+ bool kk_nir_add_device_barrier_workaround(nir_shader *nir);
+@@ -175,6 +187,8 @@ bool kk_nir_lower_fs_multiview(nir_shader *nir, uint32_t view_mask);
+ 
+ /* Indicates that the sampler should be overridden to clamp to 0 instead of 1 */
+ #define KK_TEXTURE_FLAG_CLAMP_TO_0 (1 << 0)
++/* Input attachment read already turned into its 2D read */
++#define KK_TEXTURE_FLAG_INPUT_SELECTED (1 << 1)
+ 
+ bool kk_nir_lower_custom_border(nir_shader *nir);
+ bool kk_nir_lower_image_view_min_lod(nir_shader *nir);

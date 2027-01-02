@@ -32,9 +32,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <CoreFoundation/CoreFoundation.h>
 #include "virgl_context.h"
 #include "virgl_util.h"
 #include "virglrenderer.h"
+#include "vrend/vrend_metal.h"
 #include "vkr_buffer.h"
 #include "vkr_context.h"
 #include "vkr_device.h"
@@ -346,6 +348,8 @@ static uint32_t memory_type(uint32_t bits, uint32_t want, int not_in)
    return UINT32_MAX;
 }
 
+static uint64_t dedicated_image; /* of the next memory(), instead of a buffer */
+
 /* memory: 0 when the driver or vkr refuses it (*ret says why); export_types,
  * import_res (VkImportMemoryResourceInfoMESA) and dedicated_buffer are optional */
 static uint64_t memory(uint64_t size, uint32_t type, uint32_t export_types, uint32_t import_res,
@@ -360,7 +364,7 @@ static uint64_t memory(uint64_t size, uint32_t type, uint32_t export_types, uint
    if (export_types) {
       ptr(1); i32(VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
    }
-   if (dedicated_buffer) {
+   if (dedicated_buffer || dedicated_image) {
       ptr(1); i32(VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO);
    }
    if (import_res) {
@@ -369,8 +373,8 @@ static uint64_t memory(uint64_t size, uint32_t type, uint32_t export_types, uint
    ptr(0);
    if (import_res)
       u32(import_res);
-   if (dedicated_buffer) {
-      u64(0); u64(dedicated_buffer);
+   if (dedicated_buffer || dedicated_image) {
+      u64(dedicated_image); u64(dedicated_buffer);
    }
    if (export_types)
       u32(export_types);
@@ -894,6 +898,283 @@ static int import_case(int oversize)
    return outcome();
 }
 
+/* an image of a DRM format modifier (LINEAR, the only one vkr knows) or OPTIMAL, as ANGLE
+ * and Mesa's GBM-backed windows make them; 0 when vkr or the driver refuses it */
+static uint64_t modifier_image(uint32_t w, uint32_t h, VkFormat format, int optimal)
+{
+   const uint64_t id = next_id++;
+   seek(0);
+   cmd(VK_COMMAND_TYPE_vkCreateImage_EXT, 1);
+   u64(DEV_ID); ptr(1);
+   i32(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+   ptr(1); i32(VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
+   if (!optimal) {
+      ptr(1); i32(VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT); ptr(0);
+      u32(1); u64(1); u64(0); /* DRM_FORMAT_MOD_LINEAR */
+   } else {
+      ptr(0);
+   }
+   u32(VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+   u32(0); i32(VK_IMAGE_TYPE_2D); i32(format);
+   u32(w); u32(h); u32(1);
+   u32(1); u32(1); i32(VK_SAMPLE_COUNT_1_BIT);
+   i32(optimal ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT);
+   u32(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+   i32(VK_SHARING_MODE_EXCLUSIVE); u32(0); u64(0);
+   i32(VK_IMAGE_LAYOUT_UNDEFINED);
+   ptr(0); ptr(1); u64(id);
+   const uint8_t *r = reply_call();
+   printf("vkCreateImage(%ux%u format %d, %s) = %d\n", w, h, format, optimal ? "optimal" : "linear",
+          r ? ret_of(r) : -1);
+   return r && !ret_of(r) ? id : 0;
+}
+
+/* who else has the IOSurface, once the queues are done with what was freed */
+static long holders(const void *surface)
+{
+   usleep(200000);
+   return (long)CFGetRetainCount(surface) - 1;
+}
+
+static bool held(const char *when, const void *surface, long want)
+{
+   const long n = holders(surface);
+   if (n != want)
+      printf("%s: the IOSurface has %ld holders, not %ld\n", when, n, want);
+   return n == want;
+}
+
+static void destroy(VkCommandTypeEXT type, uint64_t id)
+{
+   cmd(type, 0);
+   u64(DEV_ID); u64(id); ptr(0);
+   submit();
+}
+
+/* the image says what the format query says: memory of its own (Zink asks here) */
+static bool wants_dedicated(uint64_t img)
+{
+   uint32_t words[2] = { 0 };
+   seek(0);
+   cmd(VK_COMMAND_TYPE_vkGetImageMemoryRequirements2_EXT, 1);
+   u64(DEV_ID);
+   ptr(1); i32(VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2); ptr(0); u64(img);
+   ptr(1); i32(VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2);
+   ptr(1); i32(VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS); ptr(0);
+   const bool ok = reply_call() && reply_struct_words(VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS, words) &&
+                   words[0] == 1 && words[1] == 1;
+   if (!ok)
+      printf("dedicated memory: preferred %u, required %u\n", words[0], words[1]);
+   return ok;
+}
+
+/* a share on its way to a worker: taken once, or gone with its owner */
+static int parked_case(void)
+{
+   const int owner = 0, other = 0;
+   uint64_t size = 4096, refused = 0;
+   struct virgl_resource_share share = { .iosurface = virgl_metal_linear_iosurface_create(&size),
+                                         .charge = virgl_gpu_charge_create(size, &refused) };
+   if (!share.iosurface || !share.charge)
+      return BROKEN;
+   const void *surface = CFRetain(share.iosurface);
+   uint64_t number = virgl_resource_share_park(&owner, &share);
+   if (!number || virgl_resource_share_take(number + 1, &share) ||
+       !virgl_resource_share_take(number, &share) || virgl_resource_share_take(number, &share) ||
+       !held("taken", surface, 1))
+      return BROKEN;
+   number = virgl_resource_share_park(&owner, &share);
+   virgl_resource_share_drop(&other);
+   if (!held("another context ended", surface, 1))
+      return BROKEN;
+   virgl_resource_share_drop(&owner);
+   return held("its context ended", surface, 0) && !virgl_resource_share_take(number, &share)
+             ? ALIVE : BROKEN;
+}
+
+/* a GL texture of 300x200 BGRA (a GBM buffer) as vrend shares it (virgl-venus-classic-import.patch),
+ * imported for an image: the same size works, whatever does not lie in it as the texture does is
+ * refused, and the context lives: the guest picks sizes and formats */
+static int share_case(const char *c)
+{
+   const unsigned w = 300, h = 200;
+   if (strcmp(c, "s-no-host-import"))
+      setenv("OMACVM_VK_WINDOWS", "iosurface", 1);
+   setup(VK_API_VERSION_1_1, 0, NULL);
+   if (!kosmickrisp)
+      return SKIP;
+   struct virgl_resource_share share = {
+      .stride = virgl_metal_linear_stride(w, 4), .texel_size = 4, .width = w, .height = h };
+   uint64_t refused = 0;
+   const uint64_t used = (uint64_t)share.stride * h;
+   share.size = used;
+   share.iosurface = virgl_metal_linear_iosurface_create(&share.size);
+   share.charge = virgl_gpu_charge_create(share.size, &refused);
+   if (!strcmp(c, "s-stride"))
+      share.stride += 256; /* as if the driver's rows were other ones than vrend's */
+   if (!share.iosurface || !share.charge || !vkr_context_import_share(ctx, 7, &share))
+      return BROKEN;
+   const void *surface = CFRetain(share.iosurface);
+   if (vkr_context_import_share(ctx, 7, &share)) {
+      printf("resource 7 imported twice\n");
+      return BROKEN;
+   }
+   uint64_t img = 0, buf = 0, req[3];
+   if (!strcmp(c, "s-buffer"))
+      buf = buffer(w * h * 4, 0, 0, req);
+   else if (!strcmp(c, "s-wide"))
+      img = modifier_image(w + 1, h, VK_FORMAT_B8G8R8A8_UNORM, 0);
+   else if (!strcmp(c, "s-high"))
+      img = modifier_image(w, h + 1, VK_FORMAT_B8G8R8A8_UNORM, 0);
+   else if (!strcmp(c, "s-format"))
+      img = modifier_image(w, h, VK_FORMAT_R8_UNORM, 0);
+   else if (!strcmp(c, "s-optimal"))
+      img = modifier_image(w, h, VK_FORMAT_B8G8R8A8_UNORM, 1);
+   else
+      img = modifier_image(w, h, VK_FORMAT_B8G8R8A8_UNORM, 0);
+   if ((!img && !buf) || (!strcmp(c, "s-ok") && !wants_dedicated(img)))
+      return BROKEN;
+   const uint64_t size = !strcmp(c, "s-big") ? share.size * 1024 : used;
+   int32_t ret;
+   dedicated_image = img;
+   const uint64_t mem = memory(size, memory_type(~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0), 0, 7,
+                               buf, &ret);
+   dedicated_image = 0;
+   if (!mem)
+      return vkr_context_get_fatal(ctx) ? ENDED : REFUSED;
+   /* the guest may drop its GBM buffer first: the memory keeps the pages */
+   vkr_context_destroy_resource(ctx, 7);
+   for (int i = 0; i < (strcmp(c, "s-twice") ? 1 : 2); i++) {
+      seek(0);
+      cmd(VK_COMMAND_TYPE_vkBindImageMemory_EXT, 1);
+      u64(DEV_ID); u64(img); u64(mem); u64(0);
+      const uint8_t *r = reply_call();
+      if (!r || ret_of(r))
+         return outcome();
+   }
+   /* the image reads the pages until it goes, also when the memory went before it */
+   if (!strcmp(c, "s-free-first")) {
+      destroy(VK_COMMAND_TYPE_vkFreeMemory_EXT, mem);
+      if (!held("memory freed", surface, 1))
+         return BROKEN;
+      destroy(VK_COMMAND_TYPE_vkDestroyImage_EXT, img);
+   } else {
+      destroy(VK_COMMAND_TYPE_vkDestroyImage_EXT, img);
+      destroy(VK_COMMAND_TYPE_vkFreeMemory_EXT, mem);
+   }
+   return held("all gone", surface, 0) ? outcome() : BROKEN;
+}
+
+/* a decoded picture (NV12, 300x200) as ANGLE imports it: a GL texture for each plane, an
+ * image without VK_IMAGE_CREATE_DISJOINT_BIT, one memory of the whole image's size for each
+ * texture, bound as MEMORY_PLANE_n */
+static int planes_case(const char *c)
+{
+   setenv("OMACVM_VK_WINDOWS", "iosurface", 1);
+   setup(VK_API_VERSION_1_1, 0, NULL);
+   if (!kosmickrisp)
+      return SKIP;
+   const int wrong = !strcmp(c, "p-format");
+   const void *surfaces[2];
+   uint32_t strides[2];
+   for (unsigned i = 0; i < 2; i++) {
+      struct virgl_resource_share share = {
+         .texel_size = wrong ? 4 : 1 + i, .width = 300 >> i, .height = 200 >> i };
+      uint64_t refused = 0;
+      share.stride = virgl_metal_linear_stride(share.width, share.texel_size);
+      share.size = (uint64_t)share.stride * share.height;
+      share.iosurface = virgl_metal_linear_iosurface_create(&share.size);
+      share.charge = virgl_gpu_charge_create(share.size, &refused);
+      if (!share.iosurface || !share.charge || !vkr_context_import_share(ctx, 7 + i, &share))
+         return BROKEN;
+      surfaces[i] = CFRetain(share.iosurface);
+      strides[i] = share.stride;
+   }
+   const uint64_t img = next_id++;
+   seek(0);
+   cmd(VK_COMMAND_TYPE_vkCreateImage_EXT, 1);
+   u64(DEV_ID); ptr(1);
+   i32(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+   ptr(1); i32(VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
+   ptr(1); i32(VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT); ptr(0);
+   u64(0); u32(2); u64(2); /* DRM_FORMAT_MOD_LINEAR, two planes */
+   for (unsigned i = 0; i < 2; i++) {
+      u64(0); u64(0); u64(300); u64(0); u64(0);
+   }
+   u32(VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
+   u32(0); i32(VK_IMAGE_TYPE_2D); i32(VK_FORMAT_G8_B8R8_2PLANE_420_UNORM);
+   u32(300); u32(200); u32(1);
+   u32(1); u32(1); i32(VK_SAMPLE_COUNT_1_BIT);
+   i32(VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT);
+   u32(VK_IMAGE_USAGE_SAMPLED_BIT);
+   i32(VK_SHARING_MODE_EXCLUSIVE); u32(0); u64(0);
+   i32(VK_IMAGE_LAYOUT_UNDEFINED);
+   ptr(0); ptr(1); u64(img);
+   const uint8_t *r = reply_call();
+   if (!r || ret_of(r))
+      return BROKEN;
+   seek(0);
+   cmd(VK_COMMAND_TYPE_vkGetImageMemoryRequirements_EXT, 1);
+   u64(DEV_ID); u64(img); ptr(1);
+   r = reply_call();
+   uint64_t size = 0;
+   if (r)
+      memcpy(&size, r + 12, sizeof(size)); /* after the command and the pointer */
+   if (size < 300 * 200 * 3 / 2) {
+      printf("the two planes need %llu bytes\n", (unsigned long long)size);
+      return BROKEN;
+   }
+   for (unsigned i = 0; i < 2 && !wrong; i++) {
+      seek(0);
+      cmd(VK_COMMAND_TYPE_vkGetImageSubresourceLayout_EXT, 1);
+      u64(DEV_ID); u64(img); ptr(1); u32(VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << i); u32(0); u32(0);
+      ptr(1);
+      uint64_t layout[3] = { 0 }; /* offset, size, rowPitch */
+      if ((r = reply_call()))
+         memcpy(layout, r + 12, sizeof(layout));
+      if (layout[0] || layout[2] != strides[i]) {
+         printf("plane %u: offset %llu, %llu bytes a row, not %u\n", i, (unsigned long long)layout[0],
+                (unsigned long long)layout[2], strides[i]);
+         return BROKEN;
+      }
+   }
+   uint64_t mem[2];
+   for (unsigned i = 0; i < 2; i++) {
+      int32_t ret;
+      dedicated_image = img;
+      mem[i] = memory(size, memory_type(~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0), 0, 7 + i, 0,
+                      &ret);
+      dedicated_image = 0;
+      if (!mem[i])
+         return vkr_context_get_fatal(ctx) ? ENDED : REFUSED;
+   }
+   seek(0);
+   cmd(VK_COMMAND_TYPE_vkBindImageMemory2_EXT, 1);
+   u64(DEV_ID); u32(2); u64(2);
+   for (unsigned i = 0; i < 2; i++) {
+      i32(VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO);
+      if (!strcmp(c, "p-whole")) {
+         ptr(0);
+      } else {
+         ptr(1); i32(VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO); ptr(0);
+         i32(strcmp(c, "p-third") ? VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << i
+                                  : VK_IMAGE_ASPECT_MEMORY_PLANE_2_BIT_EXT);
+      }
+      u64(img); u64(mem[strcmp(c, "p-swapped") ? i : 1 - i]); u64(0);
+   }
+   r = reply_call();
+   if (!r || ret_of(r))
+      return outcome();
+   for (unsigned i = 0; i < 2; i++) {
+      vkr_context_destroy_resource(ctx, 7 + i);
+      destroy(VK_COMMAND_TYPE_vkFreeMemory_EXT, mem[i]);
+      if (!held("a plane's memory freed", surfaces[i], 1))
+         return BROKEN;
+   }
+   destroy(VK_COMMAND_TYPE_vkDestroyImage_EXT, img);
+   return held("all gone", surfaces[0], 0) && held("all gone", surfaces[1], 0) ? outcome() : BROKEN;
+}
+
 /* host-visible memory exported for the guest's blob; opaque: asked as OPAQUE_FD (the
  * emulated KHR_external_memory_fd), alone or with DMA_BUF */
 static int export_case(uint32_t export_types)
@@ -1022,6 +1303,24 @@ static const struct test_case cases[] = {
    { "b-sparse", E_ENDED, "a sparse buffer" },
    { "i-import", E_ALIVE, NULL },
    { "i-oversize", E_REFUSED, "vkAllocateMemory refused" },
+   /* a GL texture's storage (KosmicKrisp) */
+   { "s-ok", E_ALIVE, NULL },
+   { "s-free-first", E_ALIVE, NULL },
+   { "s-twice", E_ENDED, "a plane bound already" },
+   { "s-parked", E_ALIVE, NULL },
+   { "s-buffer", E_REFUSED, "not dedicated to an image" },
+   { "s-wide", E_REFUSED, "does not fit the texture" },
+   { "s-high", E_REFUSED, "does not fit the texture" },
+   { "s-format", E_REFUSED, "does not fit the texture" },
+   { "s-optimal", E_REFUSED, "not a plain linear one" },
+   { "s-big", E_REFUSED, "larger than the texture" },
+   { "s-stride", E_REFUSED, "rows lie elsewhere" },
+   { "s-no-host-import", E_REFUSED, "does not import host memory" },
+   { "p-ok", E_ALIVE, NULL },
+   { "p-format", E_REFUSED, "does not fit the texture" },
+   { "p-swapped", E_ENDED, "vkBindImageMemory2 refused" },
+   { "p-third", E_ENDED, "vkBindImageMemory2 refused" },
+   { "p-whole", E_ENDED, "vkBindImageMemory2 refused" },
    /* replies carry zeros where nothing was written */
    { "o-refused-chain", E_ALIVE, "vkGetImageMemoryRequirements2 refused" },
    { "o-unwritten-chain", E_ALIVE, NULL },
@@ -1103,6 +1402,12 @@ static int run_case(const char *name)
       return import_case(0);
    if (IS("i-oversize"))
       return import_case(1);
+   if (IS("s-parked"))
+      return parked_case();
+   if (!strncmp(name, "s-", 2))
+      return share_case(name);
+   if (!strncmp(name, "p-", 2))
+      return planes_case(name);
    if (IS("o-refused-chain"))
       return reply_chain_case(1);
    if (IS("o-unwritten-chain"))
@@ -1273,8 +1578,9 @@ int main(int argc, char **argv)
       }
       bool ok;
       switch (c->expect) {
-      case E_ALIVE: ok = got == ALIVE; break;
-      case E_REFUSED: ok = got == REFUSED; break;
+      /* the cases of shared textures (s-, p-) are KosmicKrisp's */
+      case E_ALIVE: ok = got == ALIVE || (!kk && got == SKIP); break;
+      case E_REFUSED: ok = got == REFUSED || (!kk && got == SKIP); break;
       default: ok = got == ENDED || got == SKIP; break;
       }
       skipped += got == SKIP;

@@ -310,6 +310,8 @@ jobs:
 
       - name: Vulkan (Venus) driver step for app VMs (when it builds Mesa's vulkan-virtio)
         run: src/tests/venus-driver.sh
+      - name: Browsers on Vulkan (the switches in their flags files, when and for whom)
+        run: src/tests/browser-vulkan.sh
       - name: The guest check's Vulkan line without vulkaninfo says "not checked" (#332)
         run: src/tests/vulkaninfo-missing.sh
 

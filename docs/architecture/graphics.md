@@ -103,7 +103,8 @@ on CGL, not on ANGLE.
 | Venus on MoltenVK | built: `gpu-venus`, merged into `gpu-native`, hidden switch | see section 6 |
 | KosmicKrisp on macOS 26 | built, in release builds (3.0.0, ADR 0035) | `virgl-darwin-vulkan-beside.patch` + `virgl-darwin-kosmickrisp-fallback.patch` |
 | OpenCL (rusticl on Zink), WebGPU in Firefox and Chromium | built: `webgpu-compute`; feature `vulkan` (`gpu-next`, opt-in) | section 6, ADR 0022 |
-| Zink as GL driver, ANGLE-on-Vulkan in Chrome | blocked: on KosmicKrisp (Mesa e5f0687) Zink gives GL 2.1 / ES 2.0 (no transform feedback or geometry shaders; float64 is no limit, Zink reports doubles itself); with OmacVM.app 3.2.13 and older a guest app on Zink with a forced 4.3, or `glxinfo` with `LIBGL_KOPPER_DISABLE=1`, aborted QEMU (a linear image Metal takes as a 2D array in KosmicKrisp's `vkBindImageMemory2`), from 3.2.14 vkr reports that image as unsupported and the VM goes on; on MoltenVK GL 2.1, no `VK_EXT_provoking_vertex`; one exception, Ghostty with its experimental switch (next rows) | ADR 0064, 0065 |
+| Chrome, Chromium and Brave with ANGLE on Vulkan, on Wayland, their window buffers and video frames without a copy on the CPU | built: `browser-vulkan`; feature `browser-vulkan`, on by default with Vulkan on KosmicKrisp | `virgl-venus-classic-import.patch`, `mesa-kosmickrisp-linear-attachments.patch`, `src/app/guest/venus/browser.sh`, ADR 0084 |
+| Zink as GL driver | blocked: on KosmicKrisp (Mesa e5f0687) Zink gives GL 2.1 / ES 2.0 (no transform feedback or geometry shaders; float64 is no limit, Zink reports doubles itself); with OmacVM.app 3.2.13 and older a guest app on Zink with a forced 4.3, or `glxinfo` with `LIBGL_KOPPER_DISABLE=1`, aborted QEMU (a linear image Metal takes as a 2D array in KosmicKrisp's `vkBindImageMemory2`), from 3.2.14 vkr reports that image as unsupported and the VM goes on; on MoltenVK GL 2.1, no `VK_EXT_provoking_vertex`; one exception, Ghostty with its experimental switch (next rows) | ADR 0064, 0065 |
 | Ghostty (needs OpenGL 4.3; virgl gives 4.1) on Mesa's llvmpipe, Ghostty alone, its children on the GPU | built: `issue-598` (3.2.14) | `src/app/guest/omacvm_egl.c`, ADR 0064 |
 | Ghostty on Zink over Venus with a forced OpenGL 4.3, Ghostty alone, KosmicKrisp only (typing about twice as fast, a tenth of the CPU while output scrolls; a lost Venus context hangs that Ghostty); its Zink displays name no dma-buf export (Mesa answers it without an fd) | built: `ghostty-zink` (3.2.18), off by default (experimental switch "Ghostty on the Mac's GPU", `ghosttyGPU`, SMBIOS `omacvm.glzink=1`) | `src/app/guest/omacvm_egl.c`, `OmacVMWindow/GhosttyGPU.swift`, ADR 0064's amendment |
 | VideoToolbox decode | built: `video-decode` | `virgl-videotoolbox-decode.patch` |
@@ -629,7 +630,9 @@ Patches (all in `app/runtime/patches`, one per concern):
   queries) unless the format's linear tiling has an attachment feature, also
   under `VK_IMAGE_CREATE_EXTENDED_USAGE_BIT`, where KosmicKrisp's own query checks
   no usage and says yes. Mesa 26.3's Zink asks that way for X11 windows (through
-  Xwayland), and Metal ended QEMU at the bind. Cases `zink-extended*` and
+  Xwayland), and Metal ended QEMU at the bind. Since ADR 0084's Mesa patch
+  KosmicKrisp makes such an image for the formats it can draw into and has the
+  feature, so those pass; the rest is still refused. Cases `zink-extended*` and
   `linear-extended` in `test-venus-image-limits.c`.
 - `virgl-venus-missing-entries.patch`, `virgl-venus-guest-asserts.patch`,
   `virgl-venus-buffer-binds.patch` (ADR 0065's amendment, 3.2.15): what still
@@ -736,6 +739,23 @@ Patches (all in `app/runtime/patches`, one per concern):
   context switches flush first (`virgl-darwin-context-switch-flush.patch`,
   section 4): before 3.1.32 Hyprland drew each new frame's buffer with its
   previous frame once (#499).
+- `virgl-venus-classic-import.patch` (ADR 0084, the same switch, KosmicKrisp
+  only): the other direction. Chrome with ANGLE on Vulkan imports buffers that
+  its GBM made and the planes of decoded pictures, which are GL textures of
+  vrend. When a Venus context attaches such a texture, vrend gives it an
+  IOSurface laid out as KosmicKrisp lays out a linear image (Metal's
+  `minimumLinearTextureAlignmentForPixelFormat`), and vkr imports its pages for
+  the one image the memory is dedicated to, after it checked type, tiling,
+  format, size and row pitch. The GPU copies the picture over: into the
+  IOSurface at the end of a submit, upload or decoded picture that wrote the
+  texture, before the guest's fence, and back before vrend reads the texture.
+  Plain 2D textures in 8-bit BGRA, RGBA, R and RG and 16-bit R and RG.
+  ANGLE binds the planes of NV12 and P010 pictures one by one without
+  `VK_IMAGE_CREATE_DISJOINT_BIT`, so vkr makes those images `DISJOINT` and
+  reads `MEMORY_PLANE_n` as `PLANE_n`. qemu.log says "Venus imports GL textures
+  as IOSurfaces" at the first one and why when it can't.
+  `mesa-kosmickrisp-linear-attachments.patch` (Mesa !44990, in review) lets
+  KosmicKrisp draw into linear images.
 
 Switch: the VM's Graphics setting (ADR 0035; up to 2.9 the hidden `venus`
 default, moved into it at the first 3.0.0 launch) adds
@@ -778,10 +798,11 @@ qemu.log of the failed start stays as `logs/qemu-vulkan-fallback.log`;
 
 Limits: MoltenVK has no `nullDescriptor`, no geometry shaders, no logicOp,
 no float64, no `VK_EXT_provoking_vertex`. So Zink as a GL driver and
-ANGLE-on-Vulkan in Chrome do not work; they wait for KosmicKrisp, which
-needs Metal 4 (macOS 26). See ADR 0013. On KosmicKrisp, Zink's shared render
-targets (LINEAR with COLOR and INPUT_ATTACHMENT) are reported unsupported from
-3.2.14; up to 3.2.13 making one ended the VM (#598, ADR 0065). Zink for compute (rusticl) works
+ANGLE-on-Vulkan in Chrome do not work there. Chrome has the latter on
+KosmicKrisp, which needs Metal 4 (macOS 26): ADR 0013, 0084. Zink's shared
+render targets on KosmicKrisp (LINEAR with COLOR and INPUT_ATTACHMENT) ended the
+VM up to 3.2.13, were reported unsupported from 3.2.14 (#598, ADR 0065) and work
+since ADR 0084's Mesa patch. Zink for compute (rusticl) works
 with patches: next section, ADR 0022. With fences polled every 1 ms each
 vkmark frame waited about 1.3 ms: vkmark ~730-800 was latency, not GPU.
 With the sync thread's fences (`gpu-native`) the same runtime gives about
@@ -843,7 +864,8 @@ With the sync thread's fences (`gpu-native`) the same runtime gives about
   fast as its software path. WebGL stays on virgl and is copied into the
   compositor; the cost grows with the window (close to normal in a small
   window, less than half the speed in a full-size one on a large Retina
-  display, #863), so the default Chromium is unchanged.
+  display, #863), so the default Chromium stays on Chrome's GL compositor,
+  which ANGLE draws on Vulkan (ADR 0084).
 - Copying a WebGPU canvas into a 2D canvas returns zeros in every Chrome
   mode in the VM (also the default): open.
 - Kernel launches cross the Venus ring like draw calls: launch-heavy
